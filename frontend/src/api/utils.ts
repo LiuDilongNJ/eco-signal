@@ -14,6 +14,13 @@ export function getApiData<T>(res: { code?: number; message?: string; data?: T }
     return res.data
 }
 
+export interface CollectionAssignmentExportParams {
+    project_id: number
+    collection_id?: number
+    order_by?: "site_id" | "media_id" | "collection_id"
+    order_dir?: "asc" | "desc"
+}
+
 /** Shared shapes for GET /v1/.../filter-options (Data module column filter dropdowns). */
 export interface FilterOptionUser {
     user_id: number

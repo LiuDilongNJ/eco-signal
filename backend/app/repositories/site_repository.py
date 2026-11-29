@@ -1,4 +1,5 @@
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
@@ -722,6 +723,27 @@ class SiteRepository(BaseRepository[Site, SiteCreate, SiteUpdate]):
         elif skip:
             query = query.offset(skip)
         return query
+
+    def list_collection_assignments(
+        self,
+        session: Session,
+        collection_ids: list[int],
+        *,
+        order_by: Literal["site_id", "collection_id"],
+        order_dir: Literal["asc", "desc"],
+    ) -> Sequence[tuple[int, int]]:
+        if not collection_ids:
+            return []
+        sort_fields = {
+            "site_id": SiteCollection.site_id,
+            "collection_id": SiteCollection.collection_id,
+        }
+        stmt = select(SiteCollection.site_id, SiteCollection.collection_id).where(
+            SiteCollection.collection_id.in_(collection_ids)
+        )
+        tie_break = SiteCollection.collection_id if order_by == "site_id" else SiteCollection.site_id
+        stmt = apply_ordering(stmt, order_by, order_dir, sort_fields, SiteCollection.site_id, tie_break)
+        return session.exec(stmt).all()
 
     def list_filtered(
         self,

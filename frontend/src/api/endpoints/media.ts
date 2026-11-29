@@ -1,6 +1,6 @@
 import { apiClient } from "../client"
 import { getApiData } from "../utils"
-import type { FilterOptionLabel, FilterOptionUser } from "../utils"
+import type { CollectionAssignmentExportParams, FilterOptionLabel, FilterOptionUser } from "../utils"
 import type { MediaCapabilities } from "../capabilities"
 
 export interface MediaPublic {
@@ -451,6 +451,20 @@ export const mediaApi = {
     exportPhotoCsv(params: GetMediaParams) {
         const { project_id, collection_id, order_by, order_dir } = params
         return apiClient.download("/v1/photos/exports", {
+            params: { project_id, collection_id, order_by, order_dir },
+        })
+    },
+
+    exportAudioCollectionAssignmentsCsv(params: CollectionAssignmentExportParams) {
+        const { project_id, collection_id, order_by, order_dir } = params
+        return apiClient.download("/v1/audios/collection-links/exports", {
+            params: { project_id, collection_id, order_by, order_dir },
+        })
+    },
+
+    exportPhotoCollectionAssignmentsCsv(params: CollectionAssignmentExportParams) {
+        const { project_id, collection_id, order_by, order_dir } = params
+        return apiClient.download("/v1/photos/collection-links/exports", {
             params: { project_id, collection_id, order_by, order_dir },
         })
     },

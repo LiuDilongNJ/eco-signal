@@ -37,7 +37,8 @@ import { submitTabularImport } from "@/api/tabularImport"
 import { IMPORT_RESOURCE_CONFIGS, type ImportResourceKey } from "@/features/imports/importConfigs"
 import { useTabularImport } from "@/features/imports/useTabularImport"
 import { useProjectStore } from "../../stores/useProjectStore"
-import { Checkbox, Combobox, ConfigProvider, DataTable, DatePicker, DropdownMenu, FormHelpIcon, getTooltipText, Input, RowActions, TableToolbar, Tooltip, theme as antdTheme } from "@/components/ui"
+import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
+import { Checkbox, Combobox, ConfigProvider, DataTable, DatePicker, DropdownMenu, FormHelpIcon, getTooltipText, Input, message, RowActions, TableToolbar, Tooltip, theme as antdTheme } from "@/components/ui"
 import type { ThemeConfig } from "@/components/ui"
 import {
     UUID_COLUMN_WIDTH_COLLAPSED,
@@ -48,6 +49,9 @@ import {
 import type { CapabilityValues } from "@/api/capabilities"
 import type { MenuProps } from "@/components/ui"
 import { INTERNAL_COL_DEFINE } from "@/components/ui"
+import type { DownloadResponse } from "@/api/client"
+import type { CollectionAssignmentExportParams } from "@/api/utils"
+import { downloadFile } from "@/utils/download"
 import "./styles/DataPageLayout.css"
 
 const { RangePicker } = DatePicker
@@ -56,6 +60,10 @@ const { RangePicker } = DatePicker
 export const SELECTION_COL_W = 50
 
 const SELECTION_COL_PX = `${SELECTION_COL_W}px`
+
+type ExportConfirmation =
+    | { kind: "table"; count: number }
+    | { kind: "assignments"; params: CollectionAssignmentExportParams; scopeLabel: string }
 
 function DataToolbarTooltips({ children }: { children: ReactNode }) {
     return (
@@ -369,7 +377,11 @@ export interface DataPageLayoutProps {
     /** Render function for custom actions inserted after Edit */
     renderCustomActions?: (selectedRows: Set<Key>) => React.ReactNode
     /** Custom handler for Export CSV button */
-    onExportCustom?: () => void
+    onExportCustom?: () => void | Promise<void>
+    collectionAssignmentExport?: {
+        resourceId: "site_id" | "media_id"
+        download: (params: CollectionAssignmentExportParams) => Promise<DownloadResponse>
+    }
     /** Hide the Export button completely */
     hideExport?: boolean
     /** Optional synchronous CSV/TXT/JSON import endpoint for this list. */
@@ -462,6 +474,7 @@ export function DataPageLayout({
     deleteConfirmation,
     renderCustomActions,
     onExportCustom,
+    collectionAssignmentExport,
     renderAfterExportActions,
     hideExport = false,
     importConfig,
@@ -488,6 +501,7 @@ export function DataPageLayout({
     antdThemeOverride,
 }: DataPageLayoutProps) {
     const isDark = useAppStore((s) => s.effectiveTheme === "dark")
+    const assignmentMenuTheme = useAntdBrandConfig(isDark)
     const currentProjectId = useProjectStore((s) => s.currentProjectId)
     const currentCollectionId = useProjectStore((s) => s.currentCollectionId)
     const [brandPrimary, setBrandPrimary] = useState("var(--brand)")
@@ -751,8 +765,24 @@ export function DataPageLayout({
     const [aiModelsOpen, setAiModelsOpen] = useState(false)
     const [indicesOpen, setIndicesOpen] = useState(false)
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
-    const [exportConfirmOpen, setExportConfirmOpen] = useState(false)
-    const [exportConfirmCount, setExportConfirmCount] = useState(0)
+    const [exportConfirmation, setExportConfirmation] = useState<ExportConfirmation | null>(null)
+    const [exportPending, setExportPending] = useState(false)
+    const exportProjectId = Number(currentProjectId)
+    const selectedCollectionId = Number(currentCollectionId)
+    const exportCollectionId = Number.isSafeInteger(selectedCollectionId) && selectedCollectionId > 0
+        ? selectedCollectionId
+        : undefined
+    const hasExportProject = Number.isSafeInteger(exportProjectId) && exportProjectId > 0
+    const hasExportMenu = Boolean(collectionAssignmentExport)
+    const assignmentConfirmation = exportConfirmation?.kind === "assignments" &&
+        exportConfirmation.params.project_id === exportProjectId &&
+        exportConfirmation.params.collection_id === exportCollectionId
+        ? exportConfirmation
+        : null
+
+    useEffect(() => {
+        if (hasExportMenu) setExportConfirmation(null)
+    }, [hasExportMenu, currentProjectId, currentCollectionId])
     const [internalNavFilter, setInternalNavFilter] = useState<DataNavFilter>(defaultNavFilter)
     const navFilter = navFilterValue ?? internalNavFilter
     const [columnFilters, setColumnFilters] = useState<Record<string, string>>({})
@@ -835,9 +865,48 @@ export function DataPageLayout({
     const handleExportClick = useCallback(() => {
         if (!onExportCustom) return
         const count = serverSide ? totalRows : filteredRows.length
-        setExportConfirmCount(count)
-        setExportConfirmOpen(true)
+        setExportConfirmation({ kind: "table", count })
     }, [filteredRows.length, onExportCustom, serverSide, totalRows])
+
+    const handleAssignmentExportClick = () => {
+        if (!collectionAssignmentExport || !hasExportProject) return
+        const { resourceId } = collectionAssignmentExport
+        const supportedSort = sortKey === resourceId || sortKey === "collection_id"
+        const projectStore = useProjectStore.getState()
+        const scopeLabel = exportCollectionId === undefined
+            ? `project "${projectStore.currentProject()?.name || exportProjectId}"`
+            : `collection "${projectStore.currentCollection()?.name || exportCollectionId}"`
+        setExportConfirmation({
+            kind: "assignments",
+            scopeLabel,
+            params: {
+                project_id: exportProjectId,
+                collection_id: exportCollectionId,
+                order_by: supportedSort ? sortKey : resourceId,
+                order_dir: supportedSort && sortDir === "desc" ? "desc" : "asc",
+            },
+        })
+    }
+
+    const confirmExport = async () => {
+        if (exportPending || !exportConfirmation) return
+        if (!collectionAssignmentExport) {
+            void onExportCustom?.()
+            return
+        }
+        setExportPending(true)
+        try {
+            if (assignmentConfirmation) {
+                downloadFile(await collectionAssignmentExport.download(assignmentConfirmation.params))
+            } else if (exportConfirmation.kind === "table") {
+                await onExportCustom?.()
+            }
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "Failed to export collection assignments")
+        } finally {
+            setExportPending(false)
+        }
+    }
 
     const getRecordKey = useCallback((record: RowData): Key => {
         if (typeof rowKey === "function") return rowKey(record)
@@ -1534,7 +1603,7 @@ export function DataPageLayout({
                                             placement="bottomLeft"
                                             transitionName=""
                                             disabled={actionBlocked}
-                                            overlayClassName="data-add-dropdown"
+                                            overlayClassName="data-toolbar-dropdown"
                                         >
                                             <ESButton appearance="unstyled" type="button" className="data-btn" title={addDropdownTooltip} disabled={actionBlocked}>
                                                 {importOnly ? <FileUp size={14} /> : <Plus size={14} />} {importOnly ? "Import" : "Add"}
@@ -1583,11 +1652,29 @@ export function DataPageLayout({
                                     <Trash2 size={14} /> Delete
                                 </ESButton>
                             )}
-                            {!hideExport && (
+                            {!hideExport && (collectionAssignmentExport ? (
+                                <ConfigProvider theme={assignmentMenuTheme}>
+                                    <DropdownMenu
+                                        items={[
+                                            { key: "table", label: "Export table data", disabled: !onExportCustom, onClick: handleExportClick },
+                                            { key: "assignments", label: "Export collection assignments", disabled: !hasExportProject, onClick: handleAssignmentExportClick },
+                                        ]}
+                                        placement="bottomLeft"
+                                        transitionName=""
+                                        overlayClassName="data-toolbar-dropdown"
+                                        disabled={exportPending}
+                                    >
+                                        <ESButton appearance="unstyled" type="button" className="data-btn" disabled={exportPending}>
+                                            <Download size={14} /> Export CSV
+                                            <ChevronDown size={14} className="data-btn__dropdown-icon" aria-hidden />
+                                        </ESButton>
+                                    </DropdownMenu>
+                                </ConfigProvider>
+                            ) : (
                                 <ESButton appearance="unstyled" className="data-btn" title="Download the current table as a CSV file" onClick={handleExportClick}>
                                     <Download size={14} /> Export CSV
                                 </ESButton>
-                            )}
+                            ))}
                             {renderAfterExportActions?.(selectedRows)}
                             {extraToolbar}
                             </DataToolbarTooltips>
@@ -1729,13 +1816,15 @@ export function DataPageLayout({
                     }}
                 />
                 <ConfirmDialog
-                    open={exportConfirmOpen}
-                    onClose={() => setExportConfirmOpen(false)}
-                    title="Export Records"
-                    message={`Records to export: ${exportConfirmCount.toLocaleString()}. Continue?`}
+                    open={Boolean(assignmentConfirmation || exportConfirmation?.kind === "table")}
+                    onClose={() => setExportConfirmation(null)}
+                    title={assignmentConfirmation ? "Export Collection Assignments" : "Export Records"}
+                    message={assignmentConfirmation
+                        ? `Export collection assignments for ${assignmentConfirmation.scopeLabel}?`
+                        : `Records to export: ${exportConfirmation?.kind === "table" ? exportConfirmation.count.toLocaleString() : "0"}. Continue?`}
                     confirmLabel="Export"
                     cancelLabel="Cancel"
-                    onConfirm={() => onExportCustom?.()}
+                    onConfirm={() => void confirmExport()}
                 />
             </div>
         </ConfigProvider>

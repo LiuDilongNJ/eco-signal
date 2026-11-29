@@ -7,6 +7,7 @@ from fastapi import APIRouter, File, Form, Query, UploadFile
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.responses import csv_response
 from app.csv_import import attach_import_metadata, parse_import_upload
+from app.repositories.collection_scope import resolve_project_collection_scope
 from app.schemas.device import SiteOption
 from app.schemas.response import ApiResponse, PagedApiResponse, api_success
 from app.schemas.site import (
@@ -265,6 +266,34 @@ def export_sites(
         **filters,
     )
     return csv_response(csv_content, "sites.csv")
+
+
+@router.get(
+    "/collections/exports",
+    summary="导出站点集合分配 / Export Site Collection Assignments",
+)
+def export_site_collection_assignments(
+    session: SessionDep,
+    current_user: CurrentUser,
+    project_id: int = Query(..., gt=0, description="项目 ID / Project ID"),
+    collection_id: int | None = Query(None, gt=0, description="集合 ID / Collection ID"),
+    order_by: Literal["site_id", "collection_id"] = Query("site_id", description="排序字段 / Sort field"),
+    order_dir: Literal["asc", "desc"] = Query("asc", description="排序方向 / Sort direction"),
+):
+    """导出当前项目中可读集合的站点分配。 / Export site assignments in readable collections under the project."""
+    collection_ids = resolve_project_collection_scope(
+        session,
+        project_id=project_id,
+        collection_id=collection_id,
+        user_id=current_user.user_id,
+        resource_type="site",
+        action="read",
+        is_admin=authorization_service.is_admin(current_user),
+    )
+    content = site_service.export_site_collection_assignments_csv(
+        session, collection_ids, order_by=order_by, order_dir=order_dir
+    )
+    return csv_response(content, "site_collections.csv")
 
 
 @router.get(

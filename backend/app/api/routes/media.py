@@ -22,6 +22,7 @@ from app.api.responses import build_download_content_disposition, csv_response
 from app.core.config import settings
 from app.csv_import import attach_import_metadata, parse_import_upload
 from app.models import User
+from app.repositories.collection_scope import resolve_project_collection_scope
 from app.schemas.media import (
     AudioFileMetadataPublic,
     MediaBatchOperationResponse,
@@ -200,6 +201,69 @@ def export_photos(
         order_dir=order_dir,
     )
     return csv_response(csv_content, "photos.csv")
+
+
+def _export_media_collection_assignments(
+    session: SessionDep,
+    current_user: CurrentUser,
+    *,
+    project_id: int,
+    collection_id: int | None,
+    media_type: Literal["audio", "photo"],
+    order_by: Literal["media_id", "collection_id"],
+    order_dir: Literal["asc", "desc"],
+):
+    collection_ids = resolve_project_collection_scope(
+        session,
+        project_id=project_id,
+        collection_id=collection_id,
+        user_id=current_user.user_id,
+        resource_type="media",
+        action="read",
+        is_admin=authorization_service.is_admin(current_user),
+    )
+    content = media_service.export_media_collection_assignments_csv(
+        session, collection_ids, media_type=media_type, order_by=order_by, order_dir=order_dir
+    )
+    return csv_response(content, f"{media_type}_collections.csv")
+
+
+@router_views.get(
+    "/audios/collection-links/exports",
+    summary="导出音频集合分配 / Export Audio Collection Assignments",
+)
+def export_audio_collection_assignments(
+    session: SessionDep,
+    current_user: CurrentUser,
+    project_id: int = Query(..., gt=0, description="项目 ID / Project ID"),
+    collection_id: int | None = Query(None, gt=0, description="集合 ID / Collection ID"),
+    order_by: Literal["media_id", "collection_id"] = Query("media_id", description="排序字段 / Sort field"),
+    order_dir: Literal["asc", "desc"] = Query("asc", description="排序方向 / Sort direction"),
+):
+    """导出当前项目中可读集合的音频分配。 / Export audio assignments in readable collections under the project."""
+    return _export_media_collection_assignments(
+        session, current_user, project_id=project_id, collection_id=collection_id,
+        media_type="audio", order_by=order_by, order_dir=order_dir,
+    )
+
+
+@router_views.get(
+    "/photos/collection-links/exports",
+    summary="导出照片集合分配 / Export Photo Collection Assignments",
+)
+def export_photo_collection_assignments(
+    session: SessionDep,
+    current_user: CurrentUser,
+    project_id: int = Query(..., gt=0, description="项目 ID / Project ID"),
+    collection_id: int | None = Query(None, gt=0, description="集合 ID / Collection ID"),
+    order_by: Literal["media_id", "collection_id"] = Query("media_id", description="排序字段 / Sort field"),
+    order_dir: Literal["asc", "desc"] = Query("asc", description="排序方向 / Sort direction"),
+):
+    """导出当前项目中可读集合的照片分配。 / Export photo assignments in readable collections under the project."""
+    return _export_media_collection_assignments(
+        session, current_user, project_id=project_id, collection_id=collection_id,
+        media_type="photo", order_by=order_by, order_dir=order_dir,
+    )
 
 
 @router_views.get("/media-options", response_model=ApiResponse[list[MediaOption]], summary="媒体下拉选项 / Media Options")

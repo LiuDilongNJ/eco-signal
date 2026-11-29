@@ -1,5 +1,5 @@
 import { apiClient } from "../client"
-import type { FilterOptionUser } from "../utils"
+import type { CollectionAssignmentExportParams, FilterOptionUser } from "../utils"
 import type { GetMediaParams } from "./media"
 
 /** POST /v1/sites — matches backend SiteCreate */
@@ -129,6 +129,13 @@ export const sitesApi = {
     /** 导出站点 CSV */
     exportCsv(params: any) {
         return apiClient.download("/v1/sites/exports", { params })
+    },
+
+    exportCollectionAssignmentsCsv(params: CollectionAssignmentExportParams) {
+        const { project_id, collection_id, order_by, order_dir } = params
+        return apiClient.download("/v1/sites/collections/exports", {
+            params: { project_id, collection_id, order_by, order_dir },
+        })
     },
     
     /** 获取站点分页列表 */

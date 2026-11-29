@@ -3410,6 +3410,23 @@ def export_media_csv(
     return export_columns_csv(columns, data)
 
 
+def export_media_collection_assignments_csv(
+    session: Session,
+    collection_ids: list[int],
+    *,
+    media_type: Literal["audio", "photo"],
+    order_by: Literal["media_id", "collection_id"],
+    order_dir: Literal["asc", "desc"],
+) -> str:
+    rows = media_repository.list_collection_assignments(
+        session, collection_ids, media_type=media_type, order_by=order_by, order_dir=order_dir
+    )
+    return export_columns_csv(
+        [CsvColumn("media_id", lambda row: row[0]), CsvColumn("collection_id", lambda row: row[1])],
+        rows,
+    )
+
+
 def get_media_options(
     session: Session,
     user: User | None,

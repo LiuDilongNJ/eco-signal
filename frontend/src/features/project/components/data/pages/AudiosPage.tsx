@@ -532,6 +532,7 @@ export function AudiosPage() {
                     )
                 }}
                 onExportCustom={handleExport}
+                collectionAssignmentExport={{ resourceId: "media_id", download: mediaApi.exportAudioCollectionAssignmentsCsv }}
                 onViewCustom={handleView}
                 viewRequiresSingle={false}
                 hideView={!canReadMedia}

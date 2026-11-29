@@ -135,10 +135,10 @@
     flex-shrink: 0;
 }
 
-.data-add-dropdown .ant-dropdown-menu-item:hover,
-.data-add-dropdown .ant-dropdown-menu-submenu-title:hover,
-.data-add-dropdown .ant-dropdown-menu-item-active,
-.data-add-dropdown .ant-dropdown-menu-submenu-title-active {
+.data-toolbar-dropdown .ant-dropdown-menu-item:hover,
+.data-toolbar-dropdown .ant-dropdown-menu-submenu-title:hover,
+.data-toolbar-dropdown .ant-dropdown-menu-item-active,
+.data-toolbar-dropdown .ant-dropdown-menu-submenu-title-active {
     background: var(--brand-tint) !important;
 }
 

@@ -374,6 +374,7 @@ export function SitesPage() {
                 onEditCustom={handleEdit}
                 onDeleteCustom={handleDelete}
                 onExportCustom={handleExport}
+                collectionAssignmentExport={{ resourceId: "site_id", download: sitesApi.exportCollectionAssignmentsCsv }}
                 hideView={true}
                 canAdd={canWriteSite}
                 canEditRecord={(record) => rowCan(record, "edit")}

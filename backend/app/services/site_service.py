@@ -1080,6 +1080,22 @@ def export_site_csv(
     return export_columns_csv(_SITE_EXPORT_COLUMNS, site_list)
 
 
+def export_site_collection_assignments_csv(
+    session: Session,
+    collection_ids: list[int],
+    *,
+    order_by: Literal["site_id", "collection_id"],
+    order_dir: Literal["asc", "desc"],
+) -> str:
+    rows = site_repository.list_collection_assignments(
+        session, collection_ids, order_by=order_by, order_dir=order_dir
+    )
+    return export_columns_csv(
+        [CsvColumn("site_id", lambda row: row[0]), CsvColumn("collection_id", lambda row: row[1])],
+        rows,
+    )
+
+
 def get_iucn_options(
     session: Session,
     current_user: User | None = None,

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -642,6 +643,30 @@ class MediaRepository(BaseRepository[Media, dict, MediaUpdate]):
             Media.media_id,
             tie_break_col=Media.media_id,
         )
+
+    def list_collection_assignments(
+        self,
+        session: Session,
+        collection_ids: list[int],
+        *,
+        media_type: Literal["audio", "photo"],
+        order_by: Literal["media_id", "collection_id"],
+        order_dir: Literal["asc", "desc"],
+    ) -> Sequence[tuple[int, int]]:
+        if not collection_ids:
+            return []
+        sort_fields = {
+            "media_id": MediaCollection.media_id,
+            "collection_id": MediaCollection.collection_id,
+        }
+        stmt = (
+            select(MediaCollection.media_id, MediaCollection.collection_id)
+            .join(Media, Media.media_id == MediaCollection.media_id)
+            .where(MediaCollection.collection_id.in_(collection_ids), Media.media_type == media_type)
+        )
+        tie_break = MediaCollection.collection_id if order_by == "media_id" else MediaCollection.media_id
+        stmt = apply_ordering(stmt, order_by, order_dir, sort_fields, MediaCollection.media_id, tie_break)
+        return session.exec(stmt).all()
 
     def list_filtered(
         self,

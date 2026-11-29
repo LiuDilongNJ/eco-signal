@@ -323,6 +323,7 @@ export function PhotosPage() {
                     )
                 }}
                 onExportCustom={handleExport}
+                collectionAssignmentExport={{ resourceId: "media_id", download: mediaApi.exportPhotoCollectionAssignmentsCsv }}
                 onViewCustom={handleView}
                 viewRequiresSingle={false}
                 hideView={!canReadMedia}
