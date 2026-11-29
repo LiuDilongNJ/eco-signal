@@ -22,7 +22,7 @@ _FILTER_SPECS: list[FilterSpec] = [
     ("reviewer_id",   AnnotationReview.reviewer_id,                         FilterOp.EQ),
     ("status_id",     AnnotationReview.annotation_review_status_id,         FilterOp.EQ),
     ("taxon_id",      AnnotationReview.taxon_id,                            FilterOp.EQ),
-    ("media_name",    Media.filename,                                       FilterOp.LIKE),
+    ("media_name",    Media.name,                                           FilterOp.LIKE),
     ("media_type",    Media.media_type,                                     FilterOp.EQ),
     ("note",          AnnotationReview.note,                                FilterOp.LIKE),
     ("creation_date", AnnotationReview.creation_date,                       FilterOp.DATE_RANGE),
@@ -30,7 +30,7 @@ _FILTER_SPECS: list[FilterSpec] = [
 
 _SORT_FIELDS: dict[str, Any] = {
     "annotation_id": AnnotationReview.annotation_id,
-    "media_name":    Media.filename,
+    "media_name":    Media.name,
     "media_type":    Media.media_type,
     "reviewer_name": User.username,
     "status_name":   AnnotationReviewStatus.name,
@@ -77,7 +77,7 @@ class ReviewRepository(BaseRepository[AnnotationReview, Any, Any]):
         stmt = (
             select(
                 AnnotationReview,
-                Media.filename.label("media_name"),
+                Media.name.label("media_name"),
                 Media.media_type.label("media_type"),
                 User.name.label("reviewer_name"),
                 AnnotationReviewStatus.name.label("status_name"),

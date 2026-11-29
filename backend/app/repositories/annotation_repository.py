@@ -37,7 +37,7 @@ _FILTER_SPECS: list[FilterSpec] = [
     ("creator_type", Annotation.creator_type, FilterOp.LIKE),
     ("animal_sound_type", Annotation.animal_sound_type, FilterOp.LIKE),
     ("soundscape_component", SoundClassification.soundscape_component, FilterOp.LIKE),
-    ("media_name", Media.filename,     FilterOp.LIKE),
+    ("media_name", Media.name,         FilterOp.LIKE),
     ("media_type", Media.media_type,   FilterOp.EQ),
     ("comments",   Annotation.comments, FilterOp.LIKE),
     # Date range (creation_date_from / creation_date_to)
@@ -57,7 +57,7 @@ _FILTER_SPECS: list[FilterSpec] = [
 _SORT_FIELDS: dict[str, Any] = {
     "annotation_id":  Annotation.annotation_id,
     "uuid":           Annotation.uuid,
-    "media_name":     Media.filename,
+    "media_name":     Media.name,
     "media_type":     Media.media_type,
     "min_x":          Annotation.min_x,
     "max_x":          Annotation.max_x,
@@ -396,7 +396,7 @@ class AnnotationRepository(BaseRepository[Annotation, Any, Any]):
         return (
             select(
                 Annotation,
-                Media.filename.label("media_name"),
+                Media.name.label("media_name"),
                 Media.media_type.label("media_type"),
                 Taxon.cached_scientific_name.label("taxon_scientific_name"),
                 Taxon.cached_common_name.label("taxon_common_name"),

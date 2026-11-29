@@ -5,6 +5,7 @@ import csv
 import datetime
 
 import jwt as pyjwt
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
@@ -16,7 +17,7 @@ from app.models.media import Media, MediaCollection, PhotoSetting
 from app.models.project import Project, ProjectCollection
 from app.models.taxon import SoundClassification
 from app.models.user import User
-from tests.utils.csv import read_csv_header
+from tests.utils.csv import read_csv_dict_rows, read_csv_header
 from tests.utils.utils import random_lower_string
 
 
@@ -268,6 +269,58 @@ def test_list_reviews_filters_by_collection_id(
         and r["reviewer_id"] == superuser_id
         for r in items
     )
+
+
+@pytest.mark.parametrize("resource", ["annotations", "reviews"])
+def test_media_name_uses_display_name_in_list_and_export(
+    client: TestClient, superuser_token_headers: dict[str, str], db: Session, resource: str
+) -> None:
+    _, status, collection, media, project = create_test_review_env(db, reviewer_id=1)
+    media.name = "Blind sample B"
+    media.filename = "a-recording.flac"
+    db.add(media)
+    photo_setting = PhotoSetting()
+    db.add(photo_setting)
+    db.flush()
+
+    for name, filename, media_type in [
+        ("Blind sample A", "z-recording.png", "photo"),
+        (None, "unnamed-recording.flac", "audio"),
+    ]:
+        item = Media(
+            name=name, filename=filename, uploader_id=1, media_type=media_type, is_metadata=True,
+            photo_setting_id=photo_setting.photo_setting_id if media_type == "photo" else None,
+        )
+        db.add(item)
+        db.flush()
+        db.add(MediaCollection(media_id=item.media_id, collection_id=collection.collection_id, added_by=1))
+        annotation = Annotation(
+            media_id=item.media_id, sound_id=1 if media_type == "audio" else None,
+            object_type="other" if media_type == "photo" else None,
+            min_x=0, max_x=2, min_y=0, max_y=500, creator_type="user", creator_id=1,
+        )
+        db.add(annotation)
+        db.flush()
+        db.add(AnnotationReview(
+            annotation_id=annotation.annotation_id, reviewer_id=1,
+            annotation_review_status_id=status.annotation_review_status_id,
+        ))
+    db.commit()
+
+    url = f"{settings.API_V1_STR}/{resource}"
+    params = {"project_id": project.project_id, "order_by": "media_name", "order_dir": "asc"}
+    response = client.get(url, headers=superuser_token_headers, params=params)
+    assert response.status_code == 200
+    assert [row["media_name"] for row in response.json()["data"]] == ["Blind sample A", "Blind sample B", None]
+
+    for search, expected in [("Blind sample B", ["Blind sample B"]), ("recording", [])]:
+        response = client.get(url, headers=superuser_token_headers, params={**params, "media_name": search})
+        assert response.status_code == 200
+        assert [row["media_name"] for row in response.json()["data"]] == expected
+
+    response = client.get(f"{url}/exports", headers=superuser_token_headers, params=params)
+    assert response.status_code == 200
+    assert [row["media_name"] for row in read_csv_dict_rows(response.text)] == ["Blind sample A", "Blind sample B", ""]
 
 
 def test_export_reviews(

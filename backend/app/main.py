@@ -156,12 +156,14 @@ async def strip_empty_query_params(request: Request, call_next):
     POST/PUT/PATCH 请求不做处理，避免影响通过 query 参数传递置空意图的场景。
     """
     if request.method == "GET":
+        # The assignee-options endpoint validates an explicitly empty ID list itself.
+        is_assignee_options = request.url.path.rstrip("/") == f"{settings.API_V1_STR}/tasks/assignee-options"
         params = [
             (k, v)
             for k, v in parse_qsl(
                 request.scope["query_string"].decode("utf-8"), keep_blank_values=True
             )
-            if v != ""
+            if v != "" or (is_assignee_options and k == "media_ids")
         ]
         request.scope["query_string"] = urlencode(params).encode("utf-8")
     return await call_next(request)

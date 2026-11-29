@@ -9,6 +9,7 @@ Covers:
 import csv
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
@@ -844,16 +845,26 @@ class TestBatchAssignableUsers:
         r = client.get(f"{settings.API_V1_STR}/tasks/assignee-options?project_id=1&media_ids=1")
         assert r.status_code == 401
 
+    @pytest.mark.parametrize("raw", ["", " , ", "abc", "1,-2", "0"])
     def test_invalid_media_ids_rejected(
+        self, client: TestClient, superuser_token_headers: dict, raw: str
+    ) -> None:
+        r = client.get(
+            f"{settings.API_V1_STR}/tasks/assignee-options",
+            params={"project_id": 1, "media_ids": raw},
+            headers=superuser_token_headers,
+        )
+        assert r.status_code == 400
+
+    def test_missing_media_ids_rejected(
         self, client: TestClient, superuser_token_headers: dict
     ) -> None:
-        for raw in ["", " , ", "abc", "1,-2", "0"]:
-            r = client.get(
-                f"{settings.API_V1_STR}/tasks/assignee-options",
-                params={"project_id": 1, "media_ids": raw},
-                headers=superuser_token_headers,
-            )
-            assert r.status_code == 400
+        r = client.get(
+            f"{settings.API_V1_STR}/tasks/assignee-options",
+            params={"project_id": 1},
+            headers=superuser_token_headers,
+        )
+        assert r.status_code == 422
 
     def test_media_not_found(
         self, client: TestClient, superuser_token_headers: dict
