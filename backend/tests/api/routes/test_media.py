@@ -25,9 +25,11 @@ from app.models import (
     ProjectCollection,
     Queue,
     Role,
+    Task,
     User,
     UserPermission,
 )
+from app.models.annotation import Annotation, AnnotationReview, AnnotationReviewStatus
 from app.models.device import Camera, Lens, Microphone, Recorder, Sensor
 from app.models.label import Label, LabelMedia
 from app.models.media import (
@@ -4377,6 +4379,128 @@ from sqlmodel import Session
 from app.core.config import settings
 from app.models.collection import Collection
 from app.models.media import Media, MediaCollection
+
+
+@pytest.fixture
+def media_deletion_selection(db: Session):
+    collection = Collection(name="Media deletion collection", creator_id=1, public_access=True)
+    db.add(collection)
+    db.flush()
+    project_id = _ensure_project_for_collection(db, collection.collection_id)
+    media = Media(name="Selected recording", media_type="audio", is_metadata=True, uploader_id=1)
+    other_media = Media(name="Other recording", media_type="audio", is_metadata=True, uploader_id=1)
+    db.add_all([media, other_media])
+    db.flush()
+    db.add_all([
+        MediaCollection(media_id=item.media_id, collection_id=collection.collection_id, added_by=1)
+        for item in (media, other_media)
+    ])
+    db.flush()
+    return media, other_media, collection, project_id
+
+
+def test_media_deletion_counts_and_removes_associated_records(
+    client: TestClient, normal_user_token_headers: dict, db: Session, media_deletion_selection,
+) -> None:
+    media, other_media, collection, project_id = media_deletion_selection
+    normal_user = db.exec(select(User).where(User.email == settings.EMAIL_TEST_USER)).one()
+    media_write = db.exec(select(Permission).where(Permission.name == "media:write")).one()
+    other_project = Project(name="Other linked project", creator_id=1, public=False)
+    other_collection = Collection(name="Other linked collection", creator_id=1, public_access=False)
+    db.add_all([other_project, other_collection])
+    db.flush()
+    db.add_all([
+        UserPermission(user_id=normal_user.user_id, project_id=project_id,
+                       collection_id=collection.collection_id, permission_id=media_write.permission_id),
+        ProjectCollection(project_id=other_project.project_id, collection_id=other_collection.collection_id),
+        MediaCollection(media_id=media.media_id, collection_id=other_collection.collection_id, added_by=1),
+    ])
+    annotation = Annotation(
+        media_id=media.media_id, creator_id=1, creator_type="user", sound_id=1,
+        min_x=0, max_x=2, min_y=0, max_y=500,
+    )
+    db.add(annotation)
+    db.flush()
+    status = db.exec(select(AnnotationReviewStatus)).first()
+    db.add_all([
+        AnnotationReview(annotation_id=annotation.annotation_id, reviewer_id=reviewer_id,
+                         annotation_review_status_id=status.annotation_review_status_id)
+        for reviewer_id in (1, normal_user.user_id)
+    ])
+    tasks = [
+        Task(type="media", media_id=media.media_id, assigner_id=1, assignee_id=1),
+        Task(type="annotation", media_id=media.media_id, annotation_id=annotation.annotation_id,
+             assigner_id=1, assignee_id=1),
+        Task(type="annotation", annotation_id=annotation.annotation_id,
+             assigner_id=1, assignee_id=normal_user.user_id),
+        Task(type="media", media_id=other_media.media_id, assigner_id=1, assignee_id=1),
+        Task(type="media", assigner_id=1, assignee_id=1),
+    ]
+    db.add_all(tasks)
+    db.flush()
+    task_ids = [task.task_id for task in tasks]
+    annotation_id = annotation.annotation_id
+
+    response = client.post(
+        f"{settings.API_V1_STR}/media/deletion-previews",
+        params={"project_id": project_id},
+        json={"media_ids": [media.media_id, media.media_id]},
+        headers=normal_user_token_headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["data"] == {
+        "media_count": 1, "annotation_count": 1, "review_count": 2, "task_count": 3, "shared_media_count": 1,
+    }
+
+    response = client.delete(
+        f"{settings.API_V1_STR}/media/{media.media_id}",
+        params={"project_id": project_id},
+        headers=normal_user_token_headers,
+    )
+    assert response.status_code == 200
+    assert db.exec(select(Annotation.annotation_id).where(Annotation.annotation_id == annotation_id)).first() is None
+    assert not db.exec(select(AnnotationReview).where(AnnotationReview.annotation_id == annotation_id)).all()
+    remaining_task_ids = db.exec(select(Task.task_id).where(Task.task_id.in_(task_ids))).all()
+    assert set(remaining_task_ids) == set(task_ids[3:])
+
+
+def test_media_deletion_preview_reports_zero_related_records(
+    client: TestClient, superuser_token_headers: dict, media_deletion_selection,
+) -> None:
+    media, other_media, _, project_id = media_deletion_selection
+    response = client.post(
+        f"{settings.API_V1_STR}/media/deletion-previews", params={"project_id": project_id},
+        json={"media_ids": [media.media_id, other_media.media_id]}, headers=superuser_token_headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["data"] == {
+        "media_count": 2, "annotation_count": 0, "review_count": 0, "task_count": 0, "shared_media_count": 0,
+    }
+
+
+@pytest.mark.parametrize(("project_offset", "admin", "expected"), [(0, False, 403), (100000, True, 404)])
+def test_media_deletion_preview_and_delete_require_project_access(
+    client: TestClient, superuser_token_headers: dict, normal_user_token_headers: dict,
+    media_deletion_selection, project_offset: int, admin: bool, expected: int,
+) -> None:
+    media, _, _, project_id = media_deletion_selection
+    headers = superuser_token_headers if admin else normal_user_token_headers
+    params = {"project_id": project_id + project_offset}
+    preview = client.post(f"{settings.API_V1_STR}/media/deletion-previews", params=params,
+                          json={"media_ids": [media.media_id]}, headers=headers)
+    assert preview.status_code == expected
+    assert preview.json().get("data") is None
+    deletion = client.delete(f"{settings.API_V1_STR}/media/{media.media_id}", params=params, headers=headers)
+    assert deletion.status_code == expected
+
+
+@pytest.mark.parametrize("media_ids", [[], [0], [-1], list(range(1, 2002))])
+def test_media_deletion_preview_validates_ids(client: TestClient, superuser_token_headers: dict, media_ids) -> None:
+    response = client.post(
+        f"{settings.API_V1_STR}/media/deletion-previews", params={"project_id": 1},
+        json={"media_ids": media_ids}, headers=superuser_token_headers,
+    )
+    assert response.status_code == 422
 
 
 def test_delete_media_with_collection_scope(

@@ -165,4 +165,5 @@ class AnnotationDeletionPreviewRequest(SQLModel):
 
 class AnnotationDeletionPreview(SQLModel):
     annotation_count: int
+    review_count: int
     task_count: int

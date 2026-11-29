@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "../../modals/ConfirmDialog"
 import { Input as ESInput, Button as ESButton } from "@/components/ui"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { message } from "@/components/ui"
@@ -19,6 +20,7 @@ import {
     selectedMediaIds,
 } from "./mediaTablePresentation"
 import { useMediaTableData } from "./useMediaTableData"
+import { useMediaDeletionConfirmation } from "./useMediaDeletionConfirmation"
 import { useMediaUploadQueue } from "./useMediaUploadQueue"
 import { isAbortError, pollAnalysisQueues } from "../../modals/utils/analysisQueuePolling"
 import { useCreatorOptions } from "./useCreatorOptions"
@@ -94,6 +96,9 @@ export function PhotosPage() {
         handleTableChange,
         refresh,
     } = useMediaTableData("photo", currentProjectId, currentCollectionId)
+    const deletion = useMediaDeletionConfirmation(
+        currentProjectId ? Number(currentProjectId) : null, currentCollectionId, "photo", refresh,
+    )
     const uploadQueue = useMediaUploadQueue("photo", currentCollectionId)
     const { creatorOptions, currentUserId } = useCreatorOptions(currentProjectId, currentCollectionId)
     const { can } = usePermissions(currentProjectId, currentCollectionId)
@@ -260,24 +265,8 @@ export function PhotosPage() {
                     }
                     setEditMediaId(Number(selectedRows[0]))
                 }}
-                onDeleteCustom={async (selectedRowKeys) => {
-                    const hideLoading = message.loading(
-                        `Deleting ${selectedRowKeys.length} photos...`,
-                        0,
-                    )
-                    try {
-                        for (const id of selectedRowKeys) {
-                            await mediaApi.deleteMedia(Number(id))
-                        }
-                        message.success(`Successfully deleted ${selectedRowKeys.length} photos`)
-                        refresh()
-                    } catch (error) {
-                        console.error("Photo deletion failed:", error)
-                        message.error(error instanceof Error ? error.message : "Failed to delete photos")
-                    } finally {
-                        hideLoading()
-                    }
-                }}
+                onDeleteRequest={deletion.requestDeletion}
+                deleteRequestPending={deletion.pending}
                 renderCustomActions={(selectedRows) => {
                     const ids = selectedMediaIds(selectedRows)
                     const photoActionBlockedByMediaType = selectedRowsContainNonPhoto(selectedRows)
@@ -389,6 +378,8 @@ export function PhotosPage() {
                     }
                 }}
             />
+
+            <ConfirmDialog {...deletion.dialog} />
 
             <PhotoMediaDrawer
                 mode="edit"

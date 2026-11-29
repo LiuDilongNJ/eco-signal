@@ -3,6 +3,14 @@ import { getApiData } from "../utils"
 import type { CollectionAssignmentExportParams, FilterOptionLabel, FilterOptionUser } from "../utils"
 import type { MediaCapabilities } from "../capabilities"
 
+export interface MediaDeletionPreview {
+    media_count: number
+    annotation_count: number
+    review_count: number
+    task_count: number
+    shared_media_count: number
+}
+
 export interface MediaPublic {
     media_id?: number
     uuid?: string
@@ -420,9 +428,21 @@ export const mediaApi = {
         )
     },
 
+    async getDeletionPreview(mediaIds: number[], projectId: number, signal?: AbortSignal): Promise<MediaDeletionPreview> {
+        const response = await apiClient.post<{ code: number; data: MediaDeletionPreview }>(
+            "/v1/media/deletion-previews",
+            { media_ids: mediaIds },
+            { params: { project_id: projectId }, signal },
+        )
+        return getApiData(response)
+    },
+
     /** 删除媒体记录 */
-    deleteMedia(id: number) {
-        return apiClient.delete<{ code: number; message: string; data: any }>(`/v1/media/${id}`)
+    async deleteMedia(id: number, projectId: number): Promise<void> {
+        const response = await apiClient.delete<{ code: number; message: string }>(
+            `/v1/media/${id}`, { params: { project_id: projectId } },
+        )
+        if (response.code !== 0) throw new Error(response.message)
     },
 
     /** 获取媒体关联集合弹窗数据 */

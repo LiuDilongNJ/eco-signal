@@ -76,6 +76,7 @@ from app.schemas.media import (
     MediaCreate,
     MediaCreateFailedItem,
     MediaCreateResponse,
+    MediaDeletionPreview,
     MediaListPublic,
     MediaNavigation,
     MediaNavigationItem,
@@ -3305,30 +3306,12 @@ def _sanitize_media_update_payload(media: Media, update_data: dict[str, Any]) ->
     return sanitized
 
 
-def delete_media(
-    session: Session, media_id: int, user: User, project_id: int | None = None
-):
-    """
-    Delete a media record and its physical storage files.
+def get_deletion_preview(session: Session, media_ids: list[int]) -> MediaDeletionPreview:
+    return media_repository.get_deletion_preview(session, media_ids)
 
-    Requires media:write on at least one project-local collection path.
 
-    Args:
-        session: Database session
-        media_id: Media ID
-        user: Current user
-
-    Returns:
-        Success response
-    """
-    media_collections = require_media_resource_write(
-        session,
-        user,
-        media_id,
-        project_id=project_id,
-        denied_detail="No audio:write permission on this media",
-    )
-
+def delete_media(session: Session, media_id: int) -> ApiResponse:
+    """Delete a media record and clean up its physical storage after commit."""
     media = session.get(Media, media_id)
     if not media:
         raise HTTPException(status_code=404, detail="Media not found")
@@ -3338,7 +3321,7 @@ def delete_media(
     )
     snapshot = media_storage_cleanup_service.build_media_cleanup_snapshot(
         media,
-        collection_ids=(mc.collection_id for mc in media_collections),
+        collection_ids=(mc.collection_id for mc in media.media_collections),
         previews=previews,
     )
 

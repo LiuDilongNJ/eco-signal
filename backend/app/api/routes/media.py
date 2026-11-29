@@ -32,6 +32,8 @@ from app.schemas.media import (
     MediaCollectionLinksSyncRequest,
     MediaCreate,
     MediaCreateResponse,
+    MediaDeletionPreview,
+    MediaDeletionPreviewRequest,
     MediaListPublic,
     MediaNavigation,
     MediaOption,
@@ -581,19 +583,56 @@ def sync_media_collection_links(
     return api_success(data=data)
 
 
+def _require_project_media_deletion(
+    session: SessionDep, current_user: CurrentUser, project_id: int, media_ids: list[int]
+) -> None:
+    collection_map = authorization_service.media_collection_map(session, set(media_ids), project_id)
+    if any(media_id not in collection_map for media_id in media_ids):
+        raise HTTPException(status_code=404, detail="Media not found in this project")
+    authz = authorization_service.evaluator(session, current_user, project_id)
+    for media_id in media_ids:
+        authz.require(
+            AuthorizationAction.MEDIA_DELETE,
+            authorization_service.AuthorizationSubject(frozenset(collection_map[media_id])),
+        )
+
+
+@router.post(
+    "/deletion-previews",
+    response_model=ApiResponse[MediaDeletionPreview],
+    summary="预览删除媒体的影响 / Preview Media Deletion",
+)
+def preview_media_deletion(
+    session: SessionDep,
+    current_user: CurrentUser,
+    body: MediaDeletionPreviewRequest,
+    project_id: int = Query(..., gt=0, description="项目 ID / Project ID"),
+) -> ApiResponse[MediaDeletionPreview]:
+    """统计整条媒体删除的影响。 / Count the records affected by deleting the media."""
+    media_ids = list(dict.fromkeys(body.media_ids))
+    _require_project_media_deletion(session, current_user, project_id, media_ids)
+    return api_success(data=media_service.get_deletion_preview(session, media_ids))
+
+
 @router.delete("/{media_id}", response_model=ApiResponse, summary="删除媒体 / Delete Media")
 def delete_media(
     session: SessionDep,
     media_id: int,
     current_user: CurrentUser,
-    project_id: int | None = Query(default=None, description="项目 ID / Project ID"),
+    project_id: int | None = Query(default=None, gt=0, description="项目 ID / Project ID"),
 ) -> ApiResponse:
     """
     删除媒体记录。 / Delete a media record.
 
     需要 media:write 权限。 / Requires media:write permission.
     """
-    return media_service.delete_media(session, media_id, current_user, project_id=project_id)
+    if project_id is None:
+        media_service.require_media_resource_write(
+            session, current_user, media_id, project_id=None, denied_detail="No audio:write permission on this media"
+        )
+    else:
+        _require_project_media_deletion(session, current_user, project_id, [media_id])
+    return media_service.delete_media(session, media_id)
 
 
 

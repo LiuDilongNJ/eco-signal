@@ -35,6 +35,7 @@ import { ResampleAudioDrawer } from "../../modals/ResampleAudioDrawer"
 import { downloadFile } from "@/utils/download"
 import { buildMediaQueryParams } from "./mediaQueryParams"
 import { useMediaTableData } from "./useMediaTableData"
+import { useMediaDeletionConfirmation } from "./useMediaDeletionConfirmation"
 import { useMediaUploadQueue } from "./useMediaUploadQueue"
 import { isAbortError, pollAnalysisQueues } from "../../modals/utils/analysisQueuePolling"
 import { useCreatorOptions } from "./useCreatorOptions"
@@ -132,6 +133,9 @@ export function AudiosPage() {
         handleTableChange,
         refresh,
     } = useMediaTableData("audio", currentProjectId, currentCollectionId)
+    const deletion = useMediaDeletionConfirmation(
+        currentProjectId ? Number(currentProjectId) : null, currentCollectionId, "audio", refresh,
+    )
     const uploadQueue = useMediaUploadQueue("audio", currentCollectionId)
     const { creatorOptions, currentUserId } = useCreatorOptions(currentProjectId, currentCollectionId)
     const { can } = usePermissions(currentProjectId, currentCollectionId)
@@ -370,22 +374,8 @@ export function AudiosPage() {
                         message.warning('Please select an item to edit')
                     }
                 }}
-                onDeleteCustom={async (selectedRowKeys) => {
-                    const hideLoading = message.loading(`Deleting ${selectedRowKeys.length} records...`, 0)
-                    try {
-                        for (const id of selectedRowKeys) {
-                            await mediaApi.deleteMedia(id as number)
-                        }
-                        message.success(`Successfully deleted ${selectedRowKeys.length} records`)
-                        refresh()
-                    } catch (error: unknown) {
-                        console.error('[deleteMedia] failed:', error)
-                        message.error(error instanceof Error ? error.message : 'Failed to delete records')
-
-                    } finally {
-                        hideLoading()
-                    }
-                }}
+                onDeleteRequest={deletion.requestDeletion}
+                deleteRequestPending={deletion.pending}
                 renderCustomActions={(selectedRows) => {
                     const audioActionBlockedByMediaType = selectedRowsContainNonAudio(selectedRows)
                     const selectedIds = selectedMediaIds(selectedRows)
@@ -692,6 +682,8 @@ export function AudiosPage() {
                 onClose={() => { setIdxDrawerOpen(false); setIdxMediaIds([]); }}
                 onSuccess={refresh}
             />
+
+            <ConfirmDialog {...deletion.dialog} />
 
             <ConfirmDialog
                 open={downloadConfirmOpen}

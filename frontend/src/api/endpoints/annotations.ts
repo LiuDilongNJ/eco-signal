@@ -54,6 +54,7 @@ export type AnnotationWithReviews = AnnotationPublic
 
 export interface AnnotationDeletionPreview {
     annotation_count: number
+    review_count: number
     task_count: number
 }
 
@@ -227,7 +228,7 @@ export const annotationsApi = {
     },
 
     async getDeletionPreview(annotationIds: number[], projectId: number, signal?: AbortSignal): Promise<AnnotationDeletionPreview> {
-        const preview = { annotation_count: 0, task_count: 0 }
+        const preview = { annotation_count: 0, review_count: 0, task_count: 0 }
         const batchSize = 2000
         for (let offset = 0; offset < annotationIds.length; offset += batchSize) {
             const res = await apiClient.post<{ code: number; message: string; data: AnnotationDeletionPreview }>(
@@ -237,6 +238,7 @@ export const annotationsApi = {
             )
             const data = getApiData(res)
             preview.annotation_count += data.annotation_count
+            preview.review_count += data.review_count
             preview.task_count += data.task_count
         }
         return preview

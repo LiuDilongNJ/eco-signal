@@ -5,6 +5,7 @@ from typing import Optional
 from pydantic import (
     ConfigDict,
     Field,
+    PositiveInt,
     field_serializer,
     field_validator,
     model_validator,
@@ -13,6 +14,18 @@ from sqlmodel import SQLModel
 
 from app.enums import MediaType
 from app.schemas.capability import MediaCapabilities
+
+
+class MediaDeletionPreviewRequest(SQLModel):
+    media_ids: list[PositiveInt] = Field(min_length=1, max_length=2000)
+
+
+class MediaDeletionPreview(SQLModel):
+    media_count: int
+    annotation_count: int
+    review_count: int
+    task_count: int
+    shared_media_count: int
 
 
 class PreviewPublic(SQLModel):

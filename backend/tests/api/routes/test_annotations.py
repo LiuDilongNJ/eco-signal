@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 
 from app.core.config import settings
 from app.models import Permission, Role, Task, UserPermission
-from app.models.annotation import Annotation
+from app.models.annotation import Annotation, AnnotationReview, AnnotationReviewStatus
 from app.models.collection import Collection
 from app.models.media import AudioSetting, Media, MediaCollection, PhotoSetting
 from app.models.project import Project, ProjectCollection
@@ -839,7 +839,7 @@ def test_batch_delete_annotations(
     assert db.exec(select(Task.task_id).where(Task.task_id.in_(task_ids))).all() == [task_ids[1]]
 
 
-def test_preview_annotation_deletion_counts_all_associated_tasks(
+def test_preview_annotation_deletion_counts_reviews_and_tasks(
     client: TestClient, superuser_token_headers: dict[str, str], db: Session,
 ) -> None:
     media, _, project = create_test_media(db)
@@ -856,6 +856,15 @@ def test_preview_annotation_deletion_counts_all_associated_tasks(
         for assignee_id in (1, assignee.user_id)
     ])
     db.add(Task(type="media", media_id=media.media_id, assigner_id=1, assignee_id=1))
+    review_status = db.exec(select(AnnotationReviewStatus)).first()
+    db.add_all([
+        AnnotationReview(
+            annotation_id=annotation.annotation_id,
+            reviewer_id=reviewer_id,
+            annotation_review_status_id=review_status.annotation_review_status_id,
+        )
+        for reviewer_id in (1, assignee.user_id)
+    ])
     db.flush()
 
     response = client.post(
@@ -866,8 +875,18 @@ def test_preview_annotation_deletion_counts_all_associated_tasks(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"] == {"annotation_count": 1, "task_count": 2}
+    assert response.json()["data"] == {"annotation_count": 1, "review_count": 2, "task_count": 2}
     assert len(db.exec(select(Task.task_id).where(Task.annotation_id == annotation.annotation_id)).all()) == 2
+
+    deleted = client.delete(
+        f"{settings.API_V1_STR}/annotations/{annotation.annotation_id}",
+        headers=superuser_token_headers,
+        params={"project_id": project.project_id},
+    )
+    assert deleted.status_code == 200
+    assert not db.exec(select(AnnotationReview).where(
+        AnnotationReview.annotation_id == annotation.annotation_id
+    )).all()
 
 
 def test_preview_annotation_deletion_requires_delete_permission(

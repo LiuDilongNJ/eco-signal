@@ -972,7 +972,7 @@ class TestMediaService:
         media = Media(name="TDelZ", creator_id=admin.user_id, media_type="audio", is_metadata=True)
         db.add(media)
         db.flush()
-        res = media_service.delete_media(db, media.media_id, admin)
+        res = media_service.delete_media(db, media.media_id)
         assert "success" in res.message
 
     def test_get_media_by_id_preview_url_resolves_spectrogram_images_path(
@@ -2559,14 +2559,8 @@ class TestMediaServiceEdgeCases:
         assert exc.value.status_code == 404
 
     def test_delete_media_not_found(self, db: Session):
-        role = Role(name="FinalRole3")
-        db.add(role)
-        db.flush()
-        u = User(username="mu_d", role_id=role.role_id, email="mud@e.com", password="p", name="M")
-        db.add(u)
-        db.flush()
         with pytest.raises(HTTPException) as exc:
-            media_service.delete_media(db, 99999, u)
+            media_service.delete_media(db, 99999)
         assert exc.value.status_code == 404
 
 """Unit tests for MediaService (comprehensive)."""

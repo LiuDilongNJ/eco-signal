@@ -451,7 +451,7 @@ def preview_annotation_deletion(
     body: AnnotationDeletionPreviewRequest,
     project_id: int = Query(..., gt=0, description="项目 ID / Project ID"),
 ) -> Any:
-    """统计可删除的标注和关联任务。 / Count deletable annotations and their associated tasks."""
+    """统计可删除的标注、关联审核和任务。 / Count deletable annotations, their reviews, and tasks."""
     annotation_ids = _require_annotation_deletion(
         session, current_user, project_id, body.annotation_ids, require_all=True
     )

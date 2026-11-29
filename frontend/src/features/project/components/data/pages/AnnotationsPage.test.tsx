@@ -92,7 +92,7 @@ describe("AnnotationsPage deletion", () => {
     })
 
     it("shows the associated task count and deletes the previewed selection only after confirmation", async () => {
-        vi.mocked(annotationsApi.getDeletionPreview).mockResolvedValue({ annotation_count: 2, task_count: 5 })
+        vi.mocked(annotationsApi.getDeletionPreview).mockResolvedValue({ annotation_count: 2, review_count: 3, task_count: 5 })
         vi.mocked(annotationsApi.deleteBatch).mockResolvedValue({ deleted_count: 2 })
         render(<MemoryRouter><div id="app-overlay-root" /><AnnotationsPage /></MemoryRouter>)
         const deleteButton = screen.getByRole("button", { name: "Delete selected annotations" })
@@ -100,7 +100,7 @@ describe("AnnotationsPage deletion", () => {
 
         fireEvent.click(deleteButton)
         const dialog = await screen.findByRole("dialog", { name: "Delete Annotations" })
-        expect(within(dialog).getByText(/Deleting 2 annotations will also delete 5 associated tasks/)).toBeInTheDocument()
+        expect(within(dialog).getByText(/Deleting 2 annotations will also delete 3 associated reviews and 5 associated tasks/)).toBeInTheDocument()
         expect(annotationsApi.getDeletionPreview).toHaveBeenCalledWith([11, 12], 10, expect.any(AbortSignal))
         expect(annotationsApi.deleteBatch).not.toHaveBeenCalled()
 
@@ -111,7 +111,7 @@ describe("AnnotationsPage deletion", () => {
     it("allows retry after preview fails and supports canceling a preview with no associated tasks", async () => {
         vi.mocked(annotationsApi.getDeletionPreview)
             .mockRejectedValueOnce(new Error("Preview unavailable"))
-            .mockResolvedValueOnce({ annotation_count: 2, task_count: 0 })
+            .mockResolvedValueOnce({ annotation_count: 2, review_count: 0, task_count: 0 })
         render(<MemoryRouter><div id="app-overlay-root" /><AnnotationsPage /></MemoryRouter>)
         const deleteButton = screen.getByRole("button", { name: "Delete selected annotations" })
         await waitFor(() => expect(deleteButton).toBeEnabled())

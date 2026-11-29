@@ -13,6 +13,7 @@ from app.repositories import annotation_repository
 from app.repositories.annotation_repository import ResamplingAnnotationImpact
 from app.repositories.media_repository import media_repository
 from app.repositories.permission_repository import permission_repository
+from app.repositories.review_repository import review_repository
 from app.repositories.task_repository import task_repository
 from app.schemas.annotation import (
     AnnotationCreate,
@@ -631,6 +632,7 @@ def get_annotations_for_deletion(session: Session, annotation_ids: list[int]) ->
 def get_deletion_preview(session: Session, annotation_ids: list[int]) -> AnnotationDeletionPreview:
     return AnnotationDeletionPreview(
         annotation_count=len(annotation_ids),
+        review_count=review_repository.count_by_annotation_ids(session, annotation_ids),
         task_count=task_repository.count_by_annotation_ids(session, annotation_ids),
     )
 

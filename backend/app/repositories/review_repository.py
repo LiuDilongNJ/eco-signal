@@ -54,6 +54,12 @@ class ReviewRepository(BaseRepository[AnnotationReview, Any, Any]):
     def __init__(self):
         super().__init__(AnnotationReview)
 
+    def count_by_annotation_ids(self, session: Session, annotation_ids: list[int]) -> int:
+        statement = select(func.count()).select_from(AnnotationReview).where(
+            AnnotationReview.annotation_id.in_(annotation_ids)
+        )
+        return session.exec(statement).one()
+
     def _build_list_query(
         self,
         accessible_collection_ids: list[int] | None = None,

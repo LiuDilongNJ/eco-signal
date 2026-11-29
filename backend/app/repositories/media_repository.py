@@ -8,6 +8,8 @@ from sqlalchemy.orm import aliased, load_only, selectinload
 from sqlmodel import Session, select
 
 from app.models import (
+    Annotation,
+    AnnotationReview,
     AudioSetting,
     Collection,
     IucnGet,
@@ -21,6 +23,7 @@ from app.models import (
     ProjectCollection,
     Sensor,
     Site,
+    Task,
     User,
 )
 from app.repositories.base import BaseRepository
@@ -31,7 +34,7 @@ from app.repositories.query_helpers import (
     apply_filters,
     apply_ordering,
 )
-from app.schemas.media import MediaUpdate
+from app.schemas.media import MediaDeletionPreview, MediaUpdate
 
 
 def _add_one_month(dt: datetime) -> datetime:
@@ -642,6 +645,38 @@ class MediaRepository(BaseRepository[Media, dict, MediaUpdate]):
             _SORT_FIELDS,
             Media.media_id,
             tie_break_col=Media.media_id,
+        )
+
+    def get_deletion_preview(self, session: Session, media_ids: list[int]) -> MediaDeletionPreview:
+        annotations = select(Annotation.annotation_id).where(
+            Annotation.media_id.in_(media_ids)
+        ).cte("affected_annotations")
+        annotation_ids = select(annotations.c.annotation_id)
+        shared_media = (
+            select(MediaCollection.media_id)
+            .join(ProjectCollection, ProjectCollection.collection_id == MediaCollection.collection_id)
+            .where(MediaCollection.media_id.in_(media_ids))
+            .group_by(MediaCollection.media_id)
+            .having(func.count(ProjectCollection.project_id.distinct()) > 1)
+            .subquery()
+        )
+        statement = select(
+            select(func.count()).select_from(annotations).scalar_subquery(),
+            select(func.count()).select_from(AnnotationReview).where(
+                AnnotationReview.annotation_id.in_(annotation_ids)
+            ).scalar_subquery(),
+            select(func.count()).select_from(Task).where(
+                or_(Task.media_id.in_(media_ids), Task.annotation_id.in_(annotation_ids))
+            ).scalar_subquery(),
+            select(func.count()).select_from(shared_media).scalar_subquery(),
+        )
+        annotation_count, review_count, task_count, shared_media_count = session.exec(statement).one()
+        return MediaDeletionPreview(
+            media_count=len(media_ids),
+            annotation_count=annotation_count,
+            review_count=review_count,
+            task_count=task_count,
+            shared_media_count=shared_media_count,
         )
 
     def list_collection_assignments(
