@@ -152,6 +152,7 @@ Summer 2027: v1.1 release including:
 - waveforms and audio silencing (#218 #232)
 - audio data interoperability via federation
 - third-party app integration via PKCE (#100)
+- DarwinCore export
 
 ## Credits and License
 
