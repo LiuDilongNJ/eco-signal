@@ -144,7 +144,7 @@ Summer 2027: v1.1 release including:
 - interactive plots
 - [bacpipe]([url](https://github.com/bioacoustic-ai/bacpipe))
 - S3 integration (#193)
-- deployments (#124)
+- new deployments table (#124) and new collections table fields
 - compatibility with mobile devices (#222)
 - audio calibration (#182)
 - first stage [SC1.7-2026]([url](https://webstore.ansi.org/standards/asa/asaansis3sc12026)) implementation
@@ -152,7 +152,7 @@ Summer 2027: v1.1 release including:
 - waveforms and audio silencing (#218 #232)
 - audio data interoperability via federation
 - third-party app integration via PKCE (#100)
-- DarwinCore export
+- DarwinCore export, EXIF extraction
 
 ## Credits and License
 
