@@ -143,7 +143,7 @@ Summer 2027: v1.1 release including:
 - refactored analytical workflows, [bacpipe]([url](https://github.com/bioacoustic-ai/bacpipe))
 - interactive plots
 - S3 integration (#193)
-- new deployments table (#124) and new collections table fields
+- new deployments table (#124), new organism table (#128), new collections table fields (#266)
 - compatibility with mobile devices (#222), password reset (#11)
 - first stage [SC1.7-2026]([url](https://webstore.ansi.org/standards/asa/asaansis3sc12026)) implementation and audio calibration (#182)
 - streamlined annotation validation and AI model logs (#164 #98)
