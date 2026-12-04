@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -5,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from redis.exceptions import RedisError
 
 from app.enums import QueueStatus
 from app.models import CollectionBundleExport, Queue, User
@@ -188,3 +190,167 @@ def test_remove_artifact_tolerates_empty_path_and_nonempty_parent(
 
     assert not target.exists()
     assert directory.exists()
+
+
+@pytest.mark.anyio
+async def test_create_download_ticket_stores_payload_with_bounded_ttl(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(collection_bundle_export_service, "media_root", lambda: tmp_path)
+    target = tmp_path / "offline_exports" / "ready.zip"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"zip-bytes")
+
+    redis = MagicMock()
+    redis.set = AsyncMock()
+    user = User(user_id=7, username="owner", name="Owner", email="owner@example.com")
+
+    short_record = _record(
+        status="completed",
+        path="offline_exports/ready.zip",
+        filename="ready.zip",
+        expires_at=(datetime.now(UTC) + timedelta(seconds=120)).replace(tzinfo=None),
+    )
+    ticket = await collection_bundle_export_service.create_download_ticket(
+        redis,
+        short_record,
+        current_user=user,
+    )
+    assert ticket.ticket
+    assert 1 <= ticket.expires_in_seconds <= 120
+    key, payload_raw = redis.set.await_args.args
+    assert key.endswith(f":{ticket.ticket}")
+    assert json.loads(payload_raw) == {
+        "export_id": str(short_record.export_id),
+        "user_id": 7,
+    }
+    assert redis.set.await_args.kwargs["ex"] == ticket.expires_in_seconds
+
+    redis.set.reset_mock()
+    long_record = _record(
+        status="completed",
+        path="offline_exports/ready.zip",
+        filename="ready.zip",
+        expires_at=(datetime.now(UTC) + timedelta(hours=2)).replace(tzinfo=None),
+    )
+    long_ticket = await collection_bundle_export_service.create_download_ticket(
+        redis,
+        long_record,
+        current_user=user,
+    )
+    assert long_ticket.expires_in_seconds == collection_bundle_export_service.DOWNLOAD_TICKET_TTL_SECONDS
+
+
+@pytest.mark.anyio
+async def test_create_download_ticket_handles_expired_and_redis_error(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(collection_bundle_export_service, "media_root", lambda: tmp_path)
+    target = tmp_path / "offline_exports" / "ready.zip"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"zip-bytes")
+
+    user = User(user_id=7, username="owner", name="Owner", email="owner@example.com")
+    redis = MagicMock()
+    redis.set = AsyncMock(side_effect=RedisError("redis down"))
+
+    expired_record = _record(
+        status="completed",
+        path="offline_exports/ready.zip",
+        filename="ready.zip",
+        expires_at=(datetime.now(UTC) - timedelta(seconds=1)).replace(tzinfo=None),
+    )
+    with pytest.raises(HTTPException) as expired_exc:
+        await collection_bundle_export_service.create_download_ticket(
+            redis,
+            expired_record,
+            current_user=user,
+        )
+    assert expired_exc.value.status_code == 410
+
+    ready_record = _record(
+        status="completed",
+        path="offline_exports/ready.zip",
+        filename="ready.zip",
+        expires_at=(datetime.now(UTC) + timedelta(hours=1)).replace(tzinfo=None),
+    )
+    with pytest.raises(HTTPException) as redis_exc:
+        await collection_bundle_export_service.create_download_ticket(
+            redis,
+            ready_record,
+            current_user=user,
+        )
+    assert redis_exc.value.status_code == 503
+
+
+@pytest.mark.anyio
+async def test_resolve_download_ticket_user_success_and_error_cases() -> None:
+    export_id = uuid4()
+    active_user = User(
+        user_id=7,
+        username="owner",
+        name="Owner",
+        email="owner@example.com",
+        active=True,
+    )
+    inactive_user = User(
+        user_id=8,
+        username="inactive",
+        name="Inactive",
+        email="inactive@example.com",
+        active=False,
+    )
+    session = MagicMock()
+    session.get.side_effect = lambda _model, uid: {7: active_user, 8: inactive_user}.get(uid)
+
+    redis = MagicMock()
+    redis.get = AsyncMock(
+        return_value=json.dumps({"export_id": str(export_id), "user_id": 7}).encode("utf-8")
+    )
+    resolved = await collection_bundle_export_service.resolve_download_ticket_user(
+        session,
+        redis,
+        export_id=export_id,
+        ticket="valid-ticket",
+    )
+    assert resolved is active_user
+
+    with pytest.raises(HTTPException) as blank_exc:
+        await collection_bundle_export_service.resolve_download_ticket_user(
+            session,
+            redis,
+            export_id=export_id,
+            ticket="   ",
+        )
+    assert blank_exc.value.status_code == 401
+
+    redis.get = AsyncMock(side_effect=RedisError("redis down"))
+    with pytest.raises(HTTPException) as redis_exc:
+        await collection_bundle_export_service.resolve_download_ticket_user(
+            session,
+            redis,
+            export_id=export_id,
+            ticket="valid-ticket",
+        )
+    assert redis_exc.value.status_code == 503
+
+    for bad_raw in [
+        None,
+        b"not-json",
+        json.dumps(["not-a-dict"]).encode("utf-8"),
+        json.dumps({"export_id": str(uuid4()), "user_id": 7}).encode("utf-8"),
+        json.dumps({"export_id": str(export_id), "user_id": "7"}).encode("utf-8"),
+        json.dumps({"export_id": str(export_id), "user_id": 8}).encode("utf-8"),
+        json.dumps({"export_id": str(export_id), "user_id": 999}).encode("utf-8"),
+    ]:
+        redis.get = AsyncMock(return_value=bad_raw)
+        with pytest.raises(HTTPException) as bad_exc:
+            await collection_bundle_export_service.resolve_download_ticket_user(
+                session,
+                redis,
+                export_id=export_id,
+                ticket="bad-ticket",
+            )
+        assert bad_exc.value.status_code == 401

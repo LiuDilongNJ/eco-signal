@@ -31,3 +31,13 @@ class CollectionBundleExportPublic(SQLModel):
         if value is None:
             return None
         return value.strftime("%Y-%m-%d %H:%M:%S")
+
+
+class CollectionBundleExportDownloadTicket(SQLModel):
+    ticket: str
+    expires_in_seconds: int
+    expires_at: datetime
+
+    @field_serializer("expires_at")
+    def serialize_expires_at(self, value: datetime, _info) -> str:
+        return value.strftime("%Y-%m-%d %H:%M:%S")

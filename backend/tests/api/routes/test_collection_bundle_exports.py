@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.api.deps import get_task_publisher
+from app.api.deps import get_redis_client, get_task_publisher
 from app.core.config import settings
 from app.enums import QueueStatus, WorkerTaskType
 from app.main import app
@@ -28,6 +28,70 @@ from tests.utils.utils import random_email, random_lower_string
 class FakePublisher:
     def __init__(self) -> None:
         self.enqueue_task = AsyncMock()
+
+
+class FakeRedis:
+    def __init__(self) -> None:
+        self.store: dict[str, bytes] = {}
+        self.ttls: dict[str, int | None] = {}
+
+    async def set(self, key: str, value: str | bytes, ex: int | None = None) -> bool:
+        self.store[key] = value.encode("utf-8") if isinstance(value, str) else value
+        self.ttls[key] = ex
+        return True
+
+    async def get(self, key: str) -> bytes | None:
+        return self.store.get(key)
+
+
+def _override_redis(redis: FakeRedis):
+    async def _dep():
+        yield redis
+
+    return _dep
+
+
+def _seed_completed_export(
+    db: Session,
+    tmp_path: Path,
+    *,
+    project_id: int,
+    collection_id: int,
+    user_id: int = 1,
+    filename: str = "collection.zip",
+    content: bytes = b"bundle-content",
+) -> CollectionBundleExport:
+    queue = Queue(
+        type="offline_export",
+        user_id=user_id,
+        total=1,
+        completed=1,
+        status=QueueStatus.COMPLETED,
+    )
+    db.add(queue)
+    db.commit()
+    db.refresh(queue)
+    relative_path = Path("offline_exports") / str(user_id) / f"{uuid4().hex}-{filename}"
+    target = tmp_path / relative_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+    record = CollectionBundleExport(
+        project_id=project_id,
+        collection_id=collection_id,
+        user_id=user_id,
+        queue_id=queue.queue_id,
+        status="completed",
+        filename=filename,
+        path=relative_path.as_posix(),
+        size_b=target.stat().st_size,
+        creation_date=datetime.now(UTC).replace(tzinfo=None),
+        completion_date=datetime.now(UTC).replace(tzinfo=None),
+        expires_at=(datetime.now(UTC) + timedelta(hours=1)).replace(tzinfo=None),
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
 
 
 def _seed_scope(db: Session) -> tuple[Project, Collection]:
@@ -364,4 +428,215 @@ def test_list_collection_bundle_exports_by_project_and_collection(
     export_ids_col1 = [item["export_id"] for item in col1_exports]
     assert str(record1.export_id) in export_ids_col1
     assert str(record2.export_id) not in export_ids_col1
+
+
+def test_collection_bundle_export_download_with_ticket_and_range(
+    client: TestClient,
+    db: Session,
+    superuser_token_headers: dict[str, str],
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    project, collection = _seed_scope(db)
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    record = _seed_completed_export(
+        db,
+        tmp_path,
+        project_id=project.project_id,
+        collection_id=collection.collection_id,
+        content=b"bundle-streaming-content",
+    )
+    redis = FakeRedis()
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        ticket_response = client.post(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/download-tickets",
+            headers=superuser_token_headers,
+        )
+        assert ticket_response.status_code == 200
+        ticket_data = ticket_response.json()["data"]
+        ticket = ticket_data["ticket"]
+        assert ticket
+        assert ticket_data["expires_in_seconds"] > 0
+        assert ticket_data["expires_at"]
+
+        download_response = client.get(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/file",
+            params={"ticket": ticket},
+        )
+        assert download_response.status_code == 200
+        assert download_response.content == b"bundle-streaming-content"
+        assert download_response.headers["content-type"] == "application/zip"
+        assert "attachment" in download_response.headers["content-disposition"]
+        assert "collection.zip" in download_response.headers["content-disposition"]
+        assert download_response.headers["cache-control"] == "private, no-store"
+        assert download_response.headers["referrer-policy"] == "no-referrer"
+        assert download_response.headers["accept-ranges"] == "bytes"
+
+        range_response = client.get(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/file",
+            params={"ticket": ticket},
+            headers={"Range": "bytes=0-5"},
+        )
+        assert range_response.status_code == 206
+        assert range_response.content == b"bundle"
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+
+def test_collection_bundle_export_download_rejects_unauthenticated_and_cross_export_ticket(
+    client: TestClient,
+    db: Session,
+    superuser_token_headers: dict[str, str],
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    project, collection = _seed_scope(db)
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    record1 = _seed_completed_export(
+        db,
+        tmp_path,
+        project_id=project.project_id,
+        collection_id=collection.collection_id,
+        filename="bundle1.zip",
+    )
+    record2 = _seed_completed_export(
+        db,
+        tmp_path,
+        project_id=project.project_id,
+        collection_id=collection.collection_id,
+        filename="bundle2.zip",
+    )
+    redis = FakeRedis()
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        unauth = client.get(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record1.export_id}/file"
+        )
+        assert unauth.status_code == 401
+
+        invalid = client.get(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record1.export_id}/file",
+            params={"ticket": "missing-ticket"},
+        )
+        assert invalid.status_code == 401
+
+        ticket_response = client.post(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record1.export_id}/download-tickets",
+            headers=superuser_token_headers,
+        )
+        ticket = ticket_response.json()["data"]["ticket"]
+
+        cross_export = client.get(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record2.export_id}/file",
+            params={"ticket": ticket},
+        )
+        assert cross_export.status_code == 401
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+
+def test_collection_bundle_export_download_ticket_permission_and_revocation(
+    client: TestClient,
+    db: Session,
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    project, collection = _seed_scope(db)
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    password = "testpassword123"
+    owner = user_repository.create(
+        session=db,
+        obj_in=UserCreate(
+            username=random_lower_string()[:20],
+            name="Owner User",
+            email=random_email(),
+            password=password,
+        ),
+    )
+    permission = db.exec(select(Permission).where(Permission.name == "project:write")).one()
+    grant = UserPermission(
+        user_id=owner.user_id,
+        project_id=project.project_id,
+        permission_id=permission.permission_id,
+    )
+    db.add(grant)
+    db.commit()
+    owner_headers = user_authentication_headers(
+        client=client,
+        username=owner.username,
+        password=password,
+    )
+    other_headers = _create_user_headers(db, client, project_id=project.project_id)
+
+    record = _seed_completed_export(
+        db,
+        tmp_path,
+        project_id=project.project_id,
+        collection_id=collection.collection_id,
+        user_id=owner.user_id,
+    )
+    redis = FakeRedis()
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        other_ticket = client.post(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/download-tickets",
+            headers=other_headers,
+        )
+        assert other_ticket.status_code == 403
+
+        owner_ticket = client.post(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/download-tickets",
+            headers=owner_headers,
+        )
+        assert owner_ticket.status_code == 200
+        ticket = owner_ticket.json()["data"]["ticket"]
+
+        # Revoke project:write and verify the previously minted ticket is immediately rejected.
+        db.delete(grant)
+        db.commit()
+        revoked_download = client.get(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/file",
+            params={"ticket": ticket},
+        )
+        assert revoked_download.status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+
+def test_collection_bundle_export_download_ticket_rejects_non_ready_and_expired(
+    client: TestClient,
+    db: Session,
+    superuser_token_headers: dict[str, str],
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    project, collection = _seed_scope(db)
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    queue = Queue(type="offline_export", user_id=1, total=1, status=QueueStatus.PENDING)
+    db.add(queue)
+    db.commit()
+    db.refresh(queue)
+    queued = CollectionBundleExport(
+        project_id=project.project_id,
+        collection_id=collection.collection_id,
+        user_id=1,
+        queue_id=queue.queue_id,
+        status="queued",
+        creation_date=datetime.now(UTC).replace(tzinfo=None),
+    )
+    db.add(queued)
+    db.commit()
+    db.refresh(queued)
+
+    redis = FakeRedis()
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        queued_resp = client.post(
+            f"{settings.API_V1_STR}/collection-bundle-exports/{queued.export_id}/download-tickets",
+            headers=superuser_token_headers,
+        )
+        assert queued_resp.status_code == 409
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
 

@@ -26,7 +26,7 @@ import { CustomScrollArea, FormDrawer, LoadingState } from "@/components/ui"
 import { ConfirmDialog } from "./ConfirmDialog"
 import { useAntdBrandConfig } from "@/features/project/hooks/useAntdBrandConfig"
 import { useAppStore } from "@/store/useAppStore"
-import { downloadFile } from "@/utils/download"
+import { downloadFileFromUrl } from "@/utils/download"
 import "./styles/CollectionBundleDrawers.css"
 
 const CHUNK_SIZE = 5 * 1024 * 1024
@@ -518,6 +518,7 @@ export function ExportBundleDrawer({
     const [activeId, setActiveId] = useState<string | null>(null)
     const [loading, setLoading] = useState(false)
     const [creating, setCreating] = useState(false)
+    const [downloadingId, setDownloadingId] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const openCycleRef = useRef(0)
     const isDark = useAppStore((state) => state.effectiveTheme === "dark")
@@ -529,6 +530,7 @@ export function ExportBundleDrawer({
             setExports([])
             setActiveId(null)
             setCreating(false)
+            setDownloadingId(null)
             setError(null)
             setLoading(false)
             return
@@ -625,11 +627,19 @@ export function ExportBundleDrawer({
     }
 
     const download = async (item: CollectionBundleExport) => {
+        setDownloadingId(item.export_id)
         try {
-            const response = await collectionBundleExportsApi.download(item.export_id)
-            downloadFile(response, item.filename ?? `collection-${item.collection_id}.zip`)
+            const response = await collectionBundleExportsApi.createDownloadTicket(item.export_id)
+            const url = collectionBundleExportsApi.getDownloadUrl(
+                item.export_id,
+                response.data.ticket,
+            )
+            downloadFileFromUrl(url, item.filename ?? `collection-${item.collection_id}.zip`)
+            message.info("Download started in your browser.")
         } catch (downloadError: unknown) {
             message.error(errorMessage(downloadError, "Failed to download collection bundle"))
+        } finally {
+            setDownloadingId((current) => (current === item.export_id ? null : current))
         }
     }
 
@@ -715,6 +725,7 @@ export function ExportBundleDrawer({
                                                 <Button
                                                     shape="round"
                                                     icon={<Download size={14} />}
+                                                    loading={downloadingId === item.export_id}
                                                     onClick={() => void download(item)}
                                                 >
                                                     Download

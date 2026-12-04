@@ -9,6 +9,7 @@ import {
 } from "@/api/endpoints/collectionBundleExports"
 import { dataImportsApi, type DataImportStatus } from "@/api/endpoints/dataImports"
 import { APP_OVERLAY_ROOT_ID } from "@/providers/StageOverlayContext"
+import { downloadFileFromUrl } from "@/utils/download"
 import { ExportBundleDrawer, ImportBundleDrawer, formatBundleCounts } from "./CollectionBundleDrawers"
 
 function addOverlayRoot() {
@@ -31,8 +32,16 @@ vi.mock("@/api/endpoints/collectionBundleExports", () => ({
         create: vi.fn(),
         list: vi.fn(),
         get: vi.fn(),
-        download: vi.fn(),
+        createDownloadTicket: vi.fn(),
+        getDownloadUrl: vi.fn(
+            (exportId: string, ticket: string) =>
+                `/api/v1/collection-bundle-exports/${exportId}/file?ticket=${encodeURIComponent(ticket)}`
+        ),
     },
+}))
+
+vi.mock("@/utils/download", () => ({
+    downloadFileFromUrl: vi.fn(),
 }))
 
 describe("ImportCollectionBundleDrawer verification & skip alerts", () => {
@@ -406,6 +415,121 @@ describe("ExportBundleDrawer", () => {
         await waitFor(() => {
             expect(screen.getByText("completed-bundle.zip")).toBeInTheDocument()
         })
+
+        overlay.remove()
+    })
+
+    it("requests a download ticket and starts native browser download on click", async () => {
+        const overlay = addOverlayRoot()
+        vi.mocked(collectionBundleExportsApi.createDownloadTicket).mockReset()
+        vi.mocked(downloadFileFromUrl).mockReset()
+
+        const mockExport: CollectionBundleExport = {
+            export_id: "export-uuid-large",
+            project_id: 1,
+            collection_id: 10,
+            queue_id: 90,
+            status: "completed",
+            filename: "large-collection-6gb.zip",
+            size_b: 6 * 1024 * 1024 * 1024,
+            counts: { media: 200, sites: 5 },
+            warnings: null,
+            error: null,
+            creation_date: "2026-09-20 10:00:00",
+            completion_date: "2026-09-20 10:15:00",
+            expires_at: "2026-09-21 10:15:00",
+        }
+        vi.mocked(collectionBundleExportsApi.list).mockResolvedValueOnce({
+            code: 200,
+            message: "Success",
+            data: [mockExport],
+        })
+        vi.mocked(collectionBundleExportsApi.createDownloadTicket).mockResolvedValueOnce({
+            code: 200,
+            message: "Success",
+            data: {
+                ticket: "short-lived-ticket-123",
+                expires_in_seconds: 600,
+                expires_at: "2026-09-20 10:25:00",
+            },
+        })
+
+        render(
+            <MemoryRouter>
+                <ExportBundleDrawer
+                    open
+                    projectId={1}
+                    collection={{ collection_id: 10, name: "Large Collection" }}
+                    onClose={vi.fn()}
+                />
+            </MemoryRouter>
+        )
+
+        const downloadButton = await screen.findByRole("button", { name: /download/i })
+        await userEvent.click(downloadButton)
+
+        await waitFor(() => {
+            expect(collectionBundleExportsApi.createDownloadTicket).toHaveBeenCalledWith(
+                "export-uuid-large"
+            )
+            expect(downloadFileFromUrl).toHaveBeenCalledWith(
+                "/api/v1/collection-bundle-exports/export-uuid-large/file?ticket=short-lived-ticket-123",
+                "large-collection-6gb.zip"
+            )
+        })
+
+        overlay.remove()
+    })
+
+    it("does not trigger native download when ticket creation fails", async () => {
+        const overlay = addOverlayRoot()
+        vi.mocked(collectionBundleExportsApi.createDownloadTicket).mockReset()
+        vi.mocked(downloadFileFromUrl).mockReset()
+
+        const mockExport: CollectionBundleExport = {
+            export_id: "export-uuid-fail",
+            project_id: 1,
+            collection_id: 10,
+            queue_id: 91,
+            status: "completed",
+            filename: "expired-bundle.zip",
+            size_b: 1024,
+            counts: { media: 1 },
+            warnings: null,
+            error: null,
+            creation_date: "2026-09-20 10:00:00",
+            completion_date: "2026-09-20 10:01:00",
+            expires_at: "2026-09-21 10:01:00",
+        }
+        vi.mocked(collectionBundleExportsApi.list).mockResolvedValueOnce({
+            code: 200,
+            message: "Success",
+            data: [mockExport],
+        })
+        vi.mocked(collectionBundleExportsApi.createDownloadTicket).mockRejectedValueOnce(
+            new Error("Collection bundle export has expired")
+        )
+
+        render(
+            <MemoryRouter>
+                <ExportBundleDrawer
+                    open
+                    projectId={1}
+                    collection={{ collection_id: 10, name: "Expired Collection" }}
+                    onClose={vi.fn()}
+                />
+            </MemoryRouter>
+        )
+
+        const downloadButton = await screen.findByRole("button", { name: /download/i })
+        await userEvent.click(downloadButton)
+
+        await waitFor(() => {
+            expect(collectionBundleExportsApi.createDownloadTicket).toHaveBeenCalledWith(
+                "export-uuid-fail"
+            )
+        })
+        expect(downloadFileFromUrl).not.toHaveBeenCalled()
 
         overlay.remove()
     })

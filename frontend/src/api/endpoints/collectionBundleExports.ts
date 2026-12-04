@@ -16,10 +16,22 @@ export interface CollectionBundleExport {
     expires_at: string | null
 }
 
+export interface CollectionBundleExportDownloadTicket {
+    ticket: string
+    expires_in_seconds: number
+    expires_at: string
+}
+
 type ExportResponse = {
     code: number
     message: string
     data: CollectionBundleExport
+}
+
+type DownloadTicketResponse = {
+    code: number
+    message: string
+    data: CollectionBundleExportDownloadTicket
 }
 
 export const collectionBundleExportsApi = {
@@ -50,7 +62,14 @@ export const collectionBundleExportsApi = {
         )
     },
 
-    download(exportId: string) {
-        return apiClient.download(`/v1/collection-bundle-exports/${exportId}/file`)
+    createDownloadTicket(exportId: string) {
+        return apiClient.post<DownloadTicketResponse>(
+            `/v1/collection-bundle-exports/${exportId}/download-tickets`,
+        )
+    },
+
+    getDownloadUrl(exportId: string, ticket: string) {
+        const params = new URLSearchParams({ ticket })
+        return `/api/v1/collection-bundle-exports/${exportId}/file?${params.toString()}`
     },
 }

@@ -11,3 +11,16 @@ export function downloadFile(response: DownloadResponse, fallbackFilename?: stri
     anchor.remove()
     window.URL.revokeObjectURL(url)
 }
+
+export function downloadFileFromUrl(url: string, filename?: string): void {
+    const anchor = document.createElement("a")
+    anchor.href = url
+    if (filename) {
+        anchor.download = filename
+    }
+    anchor.rel = "noopener noreferrer"
+    anchor.style.display = "none"
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+}

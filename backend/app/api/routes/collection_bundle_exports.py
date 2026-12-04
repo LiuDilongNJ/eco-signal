@@ -5,10 +5,17 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 
-from app.api.deps import CurrentUser, SessionDep, TaskPublisherDep
+from app.api.deps import (
+    CurrentUser,
+    CurrentUserOptional,
+    RedisDep,
+    SessionDep,
+    TaskPublisherDep,
+)
 from app.models import Collection, Project
 from app.schemas.collection_bundle_export import (
     CollectionBundleExportCreate,
+    CollectionBundleExportDownloadTicket,
     CollectionBundleExportPublic,
 )
 from app.schemas.response import ApiResponse, api_success
@@ -121,22 +128,72 @@ def get_collection_bundle_export(
     )
 
 
+@router.post(
+    "/{export_id}/download-tickets",
+    response_model=ApiResponse[CollectionBundleExportDownloadTicket],
+    summary="创建集合离线包下载凭证 / Create Collection Bundle Download Ticket",
+)
+async def create_collection_bundle_download_ticket(
+    export_id: UUID,
+    session: SessionDep,
+    redis: RedisDep,
+    current_user: CurrentUser,
+) -> ApiResponse[CollectionBundleExportDownloadTicket]:
+    """
+    为已完成且未过期的离线包签发短期下载凭证，供浏览器原生流式下载使用。 /
+    Issue a short-lived download ticket for native browser streaming downloads.
+    """
+    record = collection_bundle_export_service.get_export(session, export_id)
+    _require_record_access(current_user, record)
+    _require_project_write(session, current_user, record.project_id)
+    data = await collection_bundle_export_service.create_download_ticket(
+        redis,
+        record,
+        current_user=current_user,
+    )
+    return api_success(data=data)
+
+
 @router.get(
     "/{export_id}/file",
     summary="下载集合离线包 / Download Collection Bundle Export",
 )
-def download_collection_bundle_export(
+async def download_collection_bundle_export(
     export_id: UUID,
     session: SessionDep,
-    current_user: CurrentUser,
+    redis: RedisDep,
+    current_user: CurrentUserOptional,
+    ticket: str | None = Query(
+        None,
+        description="短期下载凭证（供浏览器原生下载使用） / Short-lived download ticket for native browser downloads",
+    ),
 ) -> FileResponse:
     """下载已完成且未过期的离线包。 / Download a completed, non-expired bundle."""
+    if ticket is not None:
+        download_user = await collection_bundle_export_service.resolve_download_ticket_user(
+            session,
+            redis,
+            export_id=export_id,
+            ticket=ticket,
+        )
+    elif current_user is not None:
+        download_user = current_user
+    else:
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     record = collection_bundle_export_service.get_export(session, export_id)
-    _require_record_access(current_user, record)
-    _require_project_write(session, current_user, record.project_id)
+    _require_record_access(download_user, record)
+    _require_project_write(session, download_user, record.project_id)
     path = collection_bundle_export_service.get_download_path(record)
     return FileResponse(
         path,
         media_type="application/zip",
         filename=record.filename,
+        headers={
+            "Cache-Control": "private, no-store",
+            "Referrer-Policy": "no-referrer",
+        },
     )
