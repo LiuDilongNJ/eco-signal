@@ -1,5 +1,5 @@
 import { StorageWarningBanner } from "@/components/storage/StorageMonitor"
-import { useEffect, useLayoutEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { AuthLoginHost } from "@/components/auth/AuthLoginHost"
 import { AuthSessionWatcher } from "@/components/auth/AuthSessionWatcher"
 import { PermissionDeniedWatcher } from "@/components/auth/PermissionDeniedWatcher"
@@ -21,11 +21,20 @@ function readLayoutSize(): ViewportSize {
     }
 }
 
+function measureBannerHeight(el: HTMLDivElement | null): number {
+    if (!el) return 0
+    const rectHeight = el.getBoundingClientRect().height
+    if (rectHeight > 0) return Math.round(rectHeight)
+    return Math.round(el.offsetHeight)
+}
+
 function App() {
     const [layoutViewport, setLayoutViewport] = useState<ViewportSize>(() => ({
         width: DESIGN_WIDTH,
         height: DESIGN_HEIGHT,
     }))
+    const bannerHostRef = useRef<HTMLDivElement>(null)
+    const [bannerHeight, setBannerHeight] = useState(0)
 
     useLayoutEffect(() => {
         const syncViewport = () => {
@@ -44,6 +53,25 @@ function App() {
         }
     }, [])
 
+    useLayoutEffect(() => {
+        const el = bannerHostRef.current
+        if (!el) return
+
+        const syncBannerHeight = () => {
+            const nextHeight = measureBannerHeight(el)
+            setBannerHeight((prev) => (prev === nextHeight ? prev : nextHeight))
+        }
+
+        syncBannerHeight()
+        if (typeof ResizeObserver === "undefined") return
+
+        const observer = new ResizeObserver(syncBannerHeight)
+        observer.observe(el)
+        return () => {
+            observer.disconnect()
+        }
+    }, [])
+
     useEffect(() => {
         const media = window.matchMedia("(prefers-color-scheme: dark)")
         const syncTheme = () => useAppStore.getState().syncEffectiveTheme()
@@ -56,18 +84,21 @@ function App() {
         }
     }, [])
 
+    // Reserve integer CSS pixels for the unzoomed storage banner above the stage
+    // so scaled content keeps an integer vertical origin and height.
+    const availableHeight = Math.max(1, layoutViewport.height - bannerHeight)
     const shouldScale =
-        layoutViewport.width < DESIGN_WIDTH || layoutViewport.height < DESIGN_HEIGHT
+        layoutViewport.width < DESIGN_WIDTH || availableHeight < DESIGN_HEIGHT
     const fitScale = Math.min(
         layoutViewport.width / DESIGN_WIDTH,
-        layoutViewport.height / DESIGN_HEIGHT,
+        availableHeight / DESIGN_HEIGHT,
         1,
     )
     const scale = shouldScale ? fitScale : 1
 
     const contentWidth = scale < 1 ? Math.max(DESIGN_WIDTH, layoutViewport.width / scale) : layoutViewport.width
     const contentHeight =
-        scale < 1 ? Math.max(DESIGN_HEIGHT, layoutViewport.height / scale) : layoutViewport.height
+        scale < 1 ? Math.max(DESIGN_HEIGHT, availableHeight / scale) : availableHeight
 
     const stageWidth = contentWidth * scale
     const stageHeight = contentHeight * scale
@@ -87,39 +118,41 @@ function App() {
 
     return (
         <StageOverlayProvider>
-            <div className="app-fixed-shell">
-                <div
-                    className="app-browser-zoom-neutralizer"
-                    style={{
-                        left: "0px",
-                        top: "0px",
-                        width: `${stageWidth}px`,
-                        height: `${stageHeight}px`,
-                    }}
-                >
-                    <div
-                        className="app-fixed-stage-slot"
-                        style={{ width: `${stageWidth}px`, height: `${stageHeight}px` }}
-                    >
+            <AppProviders>
+                <div className="app-fixed-shell">
+                    <div ref={bannerHostRef} className="app-storage-banner-host">
+                        <StorageWarningBanner />
+                    </div>
+                    <div className="app-stage-host">
                         <div
-                            className="app-fixed-viewport"
-                            style={{ zoom: scale }}
+                            className="app-browser-zoom-neutralizer"
+                            style={{
+                                left: "0px",
+                                top: "0px",
+                                width: `${stageWidth}px`,
+                                height: `${stageHeight}px`,
+                            }}
                         >
-                            <AppProviders>
-                                <div className="app-storage-layout">
-                                    <StorageWarningBanner />
-                                    <div className="app-route-content"><AppRouter /></div>
+                            <div
+                                className="app-fixed-stage-slot"
+                                style={{ width: `${stageWidth}px`, height: `${stageHeight}px` }}
+                            >
+                                <div
+                                    className="app-fixed-viewport"
+                                    style={{ zoom: scale }}
+                                >
+                                    <AppRouter />
+                                    <AuthLoginHost />
+                                    <AuthSessionWatcher />
+                                    <PermissionDeniedWatcher />
+                                    <CookieConsentBanner />
                                 </div>
-                                <AuthLoginHost />
-                                <AuthSessionWatcher />
-                                <PermissionDeniedWatcher />
-                                <CookieConsentBanner />
-                            </AppProviders>
+                                <StageOverlayRoot />
+                            </div>
                         </div>
-                        <StageOverlayRoot />
                     </div>
                 </div>
-            </div>
+            </AppProviders>
         </StageOverlayProvider>
     )
 }
