@@ -256,6 +256,22 @@ def _label_assignment_payload(label_media: LabelMedia) -> dict[str, Any]:
 
 
 def _resolve_media_source(session: Session, media: Media) -> Path:
+    """Resolve the single physical media file for bundle export and duplicate checks.
+
+    Bucket lookup order:
+    1. If ``media.storage_collection_id`` is set, inspect that storage bucket first and
+       stop scanning additional linked buckets once any candidate is found there.
+    2. Otherwise inspect all linked collection buckets; if files are found across
+       multiple buckets, raise HTTP 409 as ambiguous.
+
+    Within each collection bucket:
+    - Audio media checks the exact ``media.filename`` first. When the exact file exists,
+      alternate same-stem extension fallbacks are not consulted.
+    - When the exact audio file is absent, same-stem fallback extensions from
+      ``audio_filename_candidates`` are checked; if multiple fallbacks exist, raise
+      HTTP 409 as ambiguous.
+    - Photo media checks only the exact ``media.filename``.
+    """
     if media.media_type not in {"audio", "photo"}:
         raise HTTPException(
             status_code=409,
@@ -278,19 +294,29 @@ def _resolve_media_source(session: Session, media: Media) -> Path:
     candidates: list[Path] = []
     for linked_collection_id in collection_ids:
         if media.media_type == "audio":
-            for candidate in audio_filename_candidates(media.filename):
-                resolved = resolve_existing_media_path(
+            audio_candidates = audio_filename_candidates(media.filename)
+            if audio_candidates:
+                exact_resolved = resolve_existing_media_path(
                     logical_audio_media_path(
                         linked_collection_id,
                         media.directory,
-                        candidate,
+                        audio_candidates[0],
                     )
                 )
-                if resolved is not None and resolved not in candidates:
-                    candidates.append(resolved)
-            if candidates and linked_collection_id == media.storage_collection_id:
-                break
-            continue
+                if exact_resolved is not None:
+                    if exact_resolved not in candidates:
+                        candidates.append(exact_resolved)
+                else:
+                    for fallback_candidate in audio_candidates[1:]:
+                        resolved = resolve_existing_media_path(
+                            logical_audio_media_path(
+                                linked_collection_id,
+                                media.directory,
+                                fallback_candidate,
+                            )
+                        )
+                        if resolved is not None and resolved not in candidates:
+                            candidates.append(resolved)
         else:
             resolved = resolve_existing_media_path(
                 logical_photo_media_path(
@@ -299,8 +325,8 @@ def _resolve_media_source(session: Session, media: Media) -> Path:
                     media.filename,
                 )
             )
-        if resolved is not None and resolved not in candidates:
-            candidates.append(resolved)
+            if resolved is not None and resolved not in candidates:
+                candidates.append(resolved)
         if candidates and linked_collection_id == media.storage_collection_id:
             break
     if not candidates:

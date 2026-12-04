@@ -364,6 +364,7 @@ LEGACY_FIELD_COVERAGE_SPEC: list[dict[str, object]] = [
             "media_id", "directory", "filename", "name", "creator_id", "uploader_id", "site_id",
             "sensor_id", "license_id", "audio_setting_id", "medium", "duty_cycle_recording",
             "duty_cycle_period", "note", "date_time", "size_b", "md5_hash", "doi", "creation_date",
+            "storage_collection_id",
         ],
     },
     {
@@ -2025,6 +2026,16 @@ def _get_sensor_id_map(pg_conn) -> dict[tuple, int]:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_migrated_storage_collection_id(data_type: Any, col_id: Any) -> int | None:
+    """Return the physical storage collection bucket for migrated audio data rows."""
+    if data_type != "audio data":
+        return None
+    collection_id = safe_int(col_id)
+    if collection_id is None or collection_id <= 0:
+        return None
+    return collection_id
+
+
 def migrate_recordings(mysql_conn, pg_conn, dry_run: bool) -> int:
     """recording → audio_setting + media + media_collection"""
     rows = iter_mysql_rows(
@@ -2124,14 +2135,20 @@ def migrate_recordings(mysql_conn, pg_conn, dry_run: bool) -> int:
                     ),
                 )
             # Create media record (media_id = recording_id)
+            collection_id = safe_int(r["col_id"])
+            storage_collection_id = _resolve_migrated_storage_collection_id(
+                r["data_type"],
+                collection_id,
+            )
             new_uuid = uuid.uuid4()
             media_inserted = pg_exec(
                 pg_conn,
                 """INSERT INTO media (media_id, uuid, media_type, is_metadata, directory, filename, name,
                           creator_id, uploader_id, site_id, sensor_id, license_id,
                           audio_setting_id, date_time, size_b, md5_hash, doi,
-                          duty_cycle_recording, duty_cycle_period, note, medium, creation_date)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                          duty_cycle_recording, duty_cycle_period, note, medium, creation_date,
+                          storage_collection_id)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT DO NOTHING""",
                 (
                     r["recording_id"],
@@ -2156,6 +2173,7 @@ def migrate_recordings(mysql_conn, pg_conn, dry_run: bool) -> int:
                     r["note"],
                     normalize_recording_medium(r["medium"]),
                     r["creation_date"] or now_utc(),
+                    storage_collection_id,
                 ),
             )
             if media_inserted == 0:
@@ -2166,7 +2184,6 @@ def migrate_recordings(mysql_conn, pg_conn, dry_run: bool) -> int:
                     recommended_action="Compare the existing target media row with the source before deciding whether to repair it.",
                 )
             # Create media_collection association (col_id → collection_id)
-            collection_id = safe_int(r["col_id"])
             added_by = safe_int(r["user_id"])
             if (
                 collection_id in valid_collection_ids
@@ -2200,6 +2217,68 @@ def migrate_recordings(mysql_conn, pg_conn, dry_run: bool) -> int:
     if skipped_unknown_data_types:
         log.warning("Skipped %s recordings with unsupported data_type", skipped_unknown_data_types)
     return count
+
+
+def repair_storage_collection_ids(
+    mysql_conn,
+    pg_conn,
+    dry_run: bool = False,
+) -> dict[str, int]:
+    """Backfill missing media.storage_collection_id from source recording.col_id."""
+    stats = {
+        "updated": 0,
+        "unchanged": 0,
+        "skipped_metadata": 0,
+        "skipped_invalid": 0,
+        "missing_target": 0,
+    }
+    with pg_conn.cursor() as cur:
+        cur.execute("SELECT media_id, is_metadata, storage_collection_id FROM media")
+        target_media = {
+            int(media_id): (bool(is_metadata), storage_collection_id)
+            for media_id, is_metadata, storage_collection_id in cur.fetchall()
+        }
+
+    rows = iter_mysql_rows(
+        mysql_conn,
+        "SELECT recording_id, data_type, col_id FROM recording",
+    )
+    processed = 0
+    for r in rows:
+        recording_id = safe_int(r["recording_id"])
+        if recording_id is None or recording_id not in target_media:
+            stats["missing_target"] += 1
+            continue
+        target_is_metadata, existing_storage_id = target_media[recording_id]
+        if r["data_type"] == "meta-data" or target_is_metadata:
+            stats["skipped_metadata"] += 1
+            continue
+        storage_collection_id = _resolve_migrated_storage_collection_id(
+            r["data_type"],
+            r["col_id"],
+        )
+        if storage_collection_id is None:
+            stats["skipped_invalid"] += 1
+            continue
+        if existing_storage_id is not None:
+            stats["unchanged"] += 1
+            continue
+        if not dry_run:
+            pg_exec(
+                pg_conn,
+                """UPDATE media
+                   SET storage_collection_id = %s
+                   WHERE media_id = %s
+                     AND is_metadata = FALSE
+                     AND storage_collection_id IS NULL""",
+                (storage_collection_id, recording_id),
+            )
+        stats["updated"] += 1
+        processed += 1
+        commit_batch(pg_conn, processed, dry_run)
+    if not dry_run:
+        pg_conn.commit()
+    return stats
 
 
 def _mysql_column_names(mysql_conn, table_name: str) -> set[str]:
@@ -2294,7 +2373,7 @@ def print_field_coverage_report(mysql_conn, pg_conn) -> None:
 def compare_media_sample(mysql_conn, pg_conn, media_id: int) -> None:
     legacy_rows = fetch_all(
         mysql_conn,
-        """SELECT recording_id, data_type, directory, filename, name, user_id, site_id, license_id, medium,
+        """SELECT recording_id, data_type, col_id, directory, filename, name, user_id, site_id, license_id, medium,
                   duty_cycle_recording, duty_cycle_period, note, file_date, file_time, file_size, md5_hash, DOI
            FROM recording
            WHERE recording_id = %s""",
@@ -2303,7 +2382,7 @@ def compare_media_sample(mysql_conn, pg_conn, media_id: int) -> None:
     with pg_conn.cursor() as cur:
         cur.execute(
             """SELECT media_id, media_type, is_metadata, audio_setting_id, directory, filename, name, creator_id, site_id, license_id, medium,
-                      duty_cycle_recording, duty_cycle_period, note, date_time, size_b, md5_hash, doi
+                      duty_cycle_recording, duty_cycle_period, note, date_time, size_b, md5_hash, doi, storage_collection_id
                FROM media
                WHERE media_id = %s""",
             (media_id,),
@@ -2321,6 +2400,10 @@ def compare_media_sample(mysql_conn, pg_conn, media_id: int) -> None:
     expected_dt = parse_legacy_date_time(old["file_date"], old["file_time"])
     expected_is_metadata = old["data_type"] == "meta-data"
     expected_audio_setting_id = old["recording_id"]
+    expected_storage_collection_id = _resolve_migrated_storage_collection_id(
+        old["data_type"],
+        old.get("col_id"),
+    )
     checks = [
         ("media_type", "audio", new_row[1]),
         ("is_metadata", expected_is_metadata, new_row[2]),
@@ -2340,6 +2423,8 @@ def compare_media_sample(mysql_conn, pg_conn, media_id: int) -> None:
         ("md5_hash", old["md5_hash"], new_row[16]),
         ("doi", old["DOI"], new_row[17]),
     ]
+    if len(new_row) > 18:
+        checks.append(("storage_collection_id", expected_storage_collection_id, new_row[18]))
     log.info("=" * 60)
     log.info("MEDIA SAMPLE COMPARE (media_id=%s)", media_id)
     mismatches = 0
@@ -3729,6 +3814,35 @@ def verify_recording_media_migration(pg_conn) -> list[str]:
             f"{audio_without_audio_setting}"
         )
 
+    with pg_conn.cursor() as cur:
+        cur.execute(
+            """SELECT COUNT(*)
+               FROM media
+               WHERE is_metadata = TRUE
+                 AND storage_collection_id IS NOT NULL"""
+        )
+        metadata_with_storage_collection = cur.fetchone()[0]
+    if metadata_with_storage_collection:
+        errors.append(
+            "is_metadata media rows should not have storage_collection_id: "
+            f"{metadata_with_storage_collection}"
+        )
+
+    with pg_conn.cursor() as cur:
+        cur.execute(
+            """SELECT COUNT(*)
+               FROM media
+               WHERE media_type = 'audio'
+                 AND is_metadata = FALSE
+                 AND storage_collection_id IS NULL"""
+        )
+        audio_without_storage_collection = cur.fetchone()[0]
+    if audio_without_storage_collection:
+        errors.append(
+            "audio media rows missing storage_collection_id: "
+            f"{audio_without_storage_collection}"
+        )
+
     return errors
 
 
@@ -3778,7 +3892,7 @@ def verify_analysis_audio_files(pg_conn) -> dict[str, int]:
     with pg_conn.cursor() as cur:
         cur.execute(
             """
-            SELECT m.media_id, COALESCE(mc.collection_id, m.audio_setting_id) AS path_root,
+            SELECT m.media_id, COALESCE(m.storage_collection_id, mc.collection_id, m.audio_setting_id) AS path_root,
                    m.directory, m.filename
             FROM media m
             LEFT JOIN LATERAL (
@@ -3868,7 +3982,7 @@ def verify_analysis_audio_files(pg_conn) -> dict[str, int]:
     with pg_conn.cursor() as cur:
         cur.execute(
             """
-            SELECT p.preview_id, COALESCE(mc.collection_id, m.audio_setting_id) AS path_root,
+            SELECT p.preview_id, COALESCE(m.storage_collection_id, mc.collection_id, m.audio_setting_id) AS path_root,
                    m.directory, p.filename
             FROM preview p
             JOIN media m ON m.media_id = p.media_id
@@ -4761,6 +4875,11 @@ def main() -> None:
         help="Normalize existing preview.filename values to basename only",
     )
     parser.add_argument(
+        "--repair-storage-collection-ids",
+        action="store_true",
+        help="Backfill missing media.storage_collection_id values from source recording.col_id",
+    )
+    parser.add_argument(
         "--repair-network-federation",
         action="store_true",
         help="Repair only the local federation node and host URL",
@@ -4831,6 +4950,23 @@ def main() -> None:
                 args.dry_run,
             )
         finally:
+            pg_conn.close()
+    elif args.repair_storage_collection_ids:
+        mysql_conn = get_mysql_conn()
+        pg_conn = get_pg_conn()
+        try:
+            stats = repair_storage_collection_ids(mysql_conn, pg_conn, dry_run=args.dry_run)
+            log.info(
+                "Storage collection repair finished: updated=%d unchanged=%d skipped_metadata=%d skipped_invalid=%d missing_target=%d dry_run=%s",
+                stats["updated"],
+                stats["unchanged"],
+                stats["skipped_metadata"],
+                stats["skipped_invalid"],
+                stats["missing_target"],
+                args.dry_run,
+            )
+        finally:
+            mysql_conn.close()
             pg_conn.close()
     else:
         if args.batch_size < 1:

@@ -39,10 +39,12 @@ from app.schemas.data_import import DataImportSummary
 from app.services import offline_bundle_service
 
 
-def _write_media_file(collection_id: int, directory: int, filename: str, content: bytes) -> None:
+def _write_media_file(collection_id: int, directory: int, filename: str, content: bytes) -> Path:
     target = Path(settings.MEDIA_ROOT) / "sounds" / str(collection_id) / str(directory)
     target.mkdir(parents=True, exist_ok=True)
-    (target / filename).write_bytes(content)
+    path = target / filename
+    path.write_bytes(content)
+    return path
 
 
 def _seed_exportable_collection(db: Session) -> Collection:
@@ -1711,7 +1713,149 @@ def test_export_collection_bundle_preserves_metadata_media_without_files(
         assert len([name for name in archive.namelist() if name.startswith("media/")]) == 1
 
 
-def test_export_collection_bundle_fails_when_audio_source_is_ambiguous(
+def test_export_collection_bundle_prefers_exact_audio_filename_over_companion(
+    tmp_path: Path,
+    db: Session,
+) -> None:
+    collection = Collection(name=f"ExactMatch {uuid.uuid4().hex[:6]}", creator_id=1)
+    setting = AudioSetting(sampling_rate_hz=48000, duration_s=1)
+    db.add(collection)
+    db.add(setting)
+    db.flush()
+    media = Media(
+        media_type="audio",
+        directory=10,
+        filename="recording.flac",
+        name="recording.flac",
+        size_b=10,
+        uploader_id=1,
+        creator_id=1,
+        audio_setting_id=setting.audio_setting_id,
+    )
+    db.add(media)
+    db.flush()
+    db.add(MediaCollection(media_id=media.media_id, collection_id=collection.collection_id, added_by=1))
+    wav_path = _write_media_file(collection.collection_id, 10, "recording.wav", b"wave-companion")
+    flac_path = _write_media_file(collection.collection_id, 10, "recording.flac", b"flac-exact")
+    db.commit()
+
+    output = tmp_path / "exact_match.zip"
+    result = offline_bundle_service.export_collection_bundle(
+        db,
+        collection.collection_id,
+        output_path=output,
+    )
+
+    assert result["counts"]["media"] == 1
+    assert result["counts"]["media_files"] == 1
+    assert wav_path.exists()
+    assert flac_path.exists()
+    with zipfile.ZipFile(output) as archive:
+        media_records = json.loads(archive.read("data/media.json").decode("utf-8"))
+        assert len(media_records) == 1
+        assert media_records[0]["filename"] == "recording.flac"
+        assert archive.read(media_records[0]["bundle_path"]) == b"flac-exact"
+
+
+def test_resolve_media_source_audio_selection_and_ambiguity_rules(db: Session) -> None:
+    col1 = Collection(name=f"ResolveCol1 {uuid.uuid4().hex[:6]}", creator_id=1)
+    col2 = Collection(name=f"ResolveCol2 {uuid.uuid4().hex[:6]}", creator_id=1)
+    db.add_all([col1, col2])
+    db.flush()
+
+    def _create_audio(
+        filename: str,
+        *,
+        directory: int,
+        storage_collection_id: int | None = None,
+        linked_collections: list[int] | None = None,
+    ) -> Media:
+        setting = AudioSetting(sampling_rate_hz=48000, duration_s=1)
+        db.add(setting)
+        db.flush()
+        media = Media(
+            media_type="audio",
+            directory=directory,
+            filename=filename,
+            name=filename,
+            size_b=4,
+            uploader_id=1,
+            creator_id=1,
+            audio_setting_id=setting.audio_setting_id,
+            storage_collection_id=storage_collection_id,
+        )
+        db.add(media)
+        db.flush()
+        for cid in linked_collections or [col1.collection_id]:
+            db.add(MediaCollection(media_id=media.media_id, collection_id=cid, added_by=1))
+        db.flush()
+        return media
+
+    # 1. Exact match wins when same-stem companion exists.
+    exact_media = _create_audio("exact.wav", directory=11)
+    exact_wav = _write_media_file(col1.collection_id, 11, "exact.wav", b"wav-exact")
+    _write_media_file(col1.collection_id, 11, "exact.flac", b"flac-companion")
+    assert offline_bundle_service._resolve_media_source(db, exact_media) == exact_wav
+
+    # 2. Single fallback extension resolves when exact file is absent.
+    single_fallback_media = _create_audio("fallback_one.wav", directory=12)
+    fallback_flac = _write_media_file(col1.collection_id, 12, "fallback_one.flac", b"flac-only")
+    assert offline_bundle_service._resolve_media_source(db, single_fallback_media) == fallback_flac
+
+    # 3. Multiple fallback extensions raise 409 when exact file is absent.
+    multi_fallback_media = _create_audio("fallback_many.mp3", directory=13)
+    _write_media_file(col1.collection_id, 13, "fallback_many.flac", b"flac-a")
+    _write_media_file(col1.collection_id, 13, "fallback_many.wav", b"wav-b")
+    with pytest.raises(HTTPException, match="multiple binary files") as exc_multi_fallback:
+        offline_bundle_service._resolve_media_source(db, multi_fallback_media)
+    assert exc_multi_fallback.value.status_code == 409
+
+    # 4. Multiple linked buckets without storage_collection_id remain ambiguous (409).
+    multi_bucket_media = _create_audio(
+        "shared.flac",
+        directory=14,
+        storage_collection_id=None,
+        linked_collections=[col1.collection_id, col2.collection_id],
+    )
+    _write_media_file(col1.collection_id, 14, "shared.flac", b"bucket-1")
+    _write_media_file(col2.collection_id, 14, "shared.flac", b"bucket-2")
+    with pytest.raises(HTTPException, match="multiple binary files") as exc_multi_bucket:
+        offline_bundle_service._resolve_media_source(db, multi_bucket_media)
+    assert exc_multi_bucket.value.status_code == 409
+
+    # 5. Known storage_collection_id selects its bucket even when other linked buckets contain files.
+    known_bucket_media = _create_audio(
+        "known.flac",
+        directory=15,
+        storage_collection_id=col1.collection_id,
+        linked_collections=[col1.collection_id, col2.collection_id],
+    )
+    col1_known_flac = _write_media_file(col1.collection_id, 15, "known.flac", b"bucket-1-flac")
+    _write_media_file(col1.collection_id, 15, "known.wav", b"bucket-1-wav")
+    _write_media_file(col2.collection_id, 15, "known.flac", b"bucket-2-flac")
+    assert offline_bundle_service._resolve_media_source(db, known_bucket_media) == col1_known_flac
+
+    # 6. Known storage_collection_id with missing exact file and multiple fallbacks raises 409.
+    known_ambiguous_media = _create_audio(
+        "known_missing.mp3",
+        directory=16,
+        storage_collection_id=col1.collection_id,
+        linked_collections=[col1.collection_id, col2.collection_id],
+    )
+    _write_media_file(col1.collection_id, 16, "known_missing.flac", b"bucket-1-flac")
+    _write_media_file(col1.collection_id, 16, "known_missing.wav", b"bucket-1-wav")
+    with pytest.raises(HTTPException, match="multiple binary files") as exc_known_ambiguous:
+        offline_bundle_service._resolve_media_source(db, known_ambiguous_media)
+    assert exc_known_ambiguous.value.status_code == 409
+
+    # 7. Missing binary file raises 409.
+    missing_media = _create_audio("missing.flac", directory=17)
+    with pytest.raises(HTTPException, match="binary file is missing") as exc_missing:
+        offline_bundle_service._resolve_media_source(db, missing_media)
+    assert exc_missing.value.status_code == 409
+
+
+def test_export_collection_bundle_fails_when_audio_fallback_source_is_ambiguous(
     tmp_path: Path,
     db: Session,
 ) -> None:
@@ -1723,8 +1867,8 @@ def test_export_collection_bundle_fails_when_audio_source_is_ambiguous(
     media = Media(
         media_type="audio",
         directory=10,
-        filename="ambiguous.wav",
-        name="ambiguous.wav",
+        filename="ambiguous.mp3",
+        name="ambiguous.mp3",
         size_b=4,
         uploader_id=1,
         creator_id=1,

@@ -88,6 +88,8 @@ class FakeCursor:
             self.result = self.connection.user_rows
         elif normalized == "SELECT media_id FROM media":
             self.result = [(row,) for row in self.connection.media_ids]
+        elif normalized == "SELECT media_id, is_metadata, storage_collection_id FROM media":
+            self.result = self.connection.media_storage_rows
         elif normalized.startswith('INSERT INTO "user"'):
             self.connection.inserted_user_rows.append(params)
             self.result = []
@@ -153,6 +155,10 @@ class FakeCursor:
             self.connection.updated_previews.append(params)
             self.result = []
             self.rowcount = 1
+        elif normalized.startswith("UPDATE media SET storage_collection_id = %s"):
+            self.connection.updated_media_storage_collections.append(params)
+            self.result = []
+            self.rowcount = 1
         elif "FROM media WHERE media_id = %s" in normalized:
             self.result = [self.connection.media_row] if self.connection.media_row else []
         elif "WHERE lower(r.name) = lower(%s)" in normalized:
@@ -179,6 +185,10 @@ class FakeCursor:
             self.result = [(self.connection.metadata_with_photo_setting_count,)]
         elif "WHERE media_type = 'audio'" in normalized and "audio_setting_id IS NULL" in normalized:
             self.result = [(self.connection.audio_without_audio_setting_count,)]
+        elif "WHERE is_metadata = TRUE" in normalized and "storage_collection_id IS NOT NULL" in normalized:
+            self.result = [(self.connection.metadata_with_storage_collection_count,)]
+        elif "WHERE media_type = 'audio'" in normalized and "storage_collection_id IS NULL" in normalized:
+            self.result = [(self.connection.audio_without_storage_collection_count,)]
         elif "SELECT COUNT(*) FROM network_node WHERE is_local = FALSE" in normalized:
             self.result = [(self.connection.remote_network_node_count,)]
         elif "FROM network_node WHERE app_url IS NULL OR app_url = ''" in normalized:
@@ -243,6 +253,9 @@ class FakeConnection:
         self.inserted_user_rows = []
         self.preview_rows = []
         self.updated_previews = []
+        self.media_storage_rows = []
+        self.updated_media_storage_collections = []
+        self.commits = 0
         self.queries = []
         self.mysql_columns = {}
         self.pg_columns = {}
@@ -268,6 +281,8 @@ class FakeConnection:
         self.metadata_without_audio_setting_count = 0
         self.metadata_with_photo_setting_count = 0
         self.audio_without_audio_setting_count = 0
+        self.metadata_with_storage_collection_count = 0
+        self.audio_without_storage_collection_count = 0
         self.remote_network_node_count = 0
         self.empty_network_url_count = 0
         self.duplicate_network_url_count = 0
@@ -276,6 +291,9 @@ class FakeConnection:
 
     def cursor(self):
         return FakeCursor(self)
+
+    def commit(self):
+        self.commits += 1
 
     def close(self):
         return None
@@ -1284,6 +1302,7 @@ def test_migrate_recordings_maps_meta_data_to_metadata_with_audio_setting(monkey
     assert pg_conn.inserted_media_rows[0][3] is True
     assert pg_conn.inserted_media_rows[0][12] == 101
     assert pg_conn.inserted_media_rows[0][20] == "Air"
+    assert pg_conn.inserted_media_rows[0][22] is None
     assert pg_conn.inserted_media_collections == [(101, 10, 7, pg_conn.inserted_media_rows[0][21])]
 
 
@@ -1398,6 +1417,128 @@ def test_migrate_recordings_keeps_audio_rows_bound_to_audio_setting(monkeypatch)
     assert pg_conn.inserted_media_rows[0][2] == "audio"
     assert pg_conn.inserted_media_rows[0][3] is False
     assert pg_conn.inserted_media_rows[0][12] == 202
+    assert pg_conn.inserted_media_rows[0][22] == 10
+
+
+def test_migrate_recordings_preserves_storage_collection_id_independently_of_link(monkeypatch):
+    module = _load_script_module()
+    mysql_conn = FakeConnection()
+    pg_conn = FakeConnection()
+    pg_conn.user_ids = set()
+    pg_conn.collection_ids = {49}
+
+    monkeypatch.setattr(module, "_get_sensor_id_map", lambda conn: {})
+    monkeypatch.setattr(
+        module,
+        "iter_mysql_rows",
+        lambda conn, sql, params=None: [
+            {
+                "recording_id": 401,
+                "data_type": "audio data",
+                "col_id": 49,
+                "directory": "12",
+                "filename": "rec401.flac",
+                "name": "Rec 401",
+                "user_id": 999,
+                "site_id": None,
+                "recorder_id": None,
+                "microphone_id": None,
+                "license_id": None,
+                "type": None,
+                "medium": "air",
+                "recording_gain": None,
+                "duty_cycle_recording": None,
+                "duty_cycle_period": None,
+                "note": None,
+                "file_date": "2024-01-01",
+                "file_time": "12:01:02",
+                "file_size": 123,
+                "md5_hash": "abc",
+                "sampling_rate": 48000,
+                "bitdepth": 16,
+                "channel_num": 1,
+                "duration": 5.0,
+                "DOI": None,
+                "creation_date": module.parse_legacy_date_time("2024-01-02", "03:04:05"),
+            },
+            {
+                "recording_id": 402,
+                "data_type": "audio data",
+                "col_id": 0,
+                "directory": "12",
+                "filename": "rec402.flac",
+                "name": "Rec 402",
+                "user_id": 999,
+                "site_id": None,
+                "recorder_id": None,
+                "microphone_id": None,
+                "license_id": None,
+                "type": None,
+                "medium": "air",
+                "recording_gain": None,
+                "duty_cycle_recording": None,
+                "duty_cycle_period": None,
+                "note": None,
+                "file_date": "2024-01-01",
+                "file_time": "12:01:02",
+                "file_size": 123,
+                "md5_hash": "def",
+                "sampling_rate": 48000,
+                "bitdepth": 16,
+                "channel_num": 1,
+                "duration": 5.0,
+                "DOI": None,
+                "creation_date": module.parse_legacy_date_time("2024-01-02", "03:04:05"),
+            },
+        ],
+    )
+
+    migrated = module.migrate_recordings(mysql_conn, pg_conn, dry_run=False)
+
+    assert migrated == 2
+    assert pg_conn.inserted_media_collections == []
+    assert pg_conn.inserted_media_rows[0][22] == 49
+    assert pg_conn.inserted_media_rows[1][22] is None
+
+
+def test_repair_storage_collection_ids_backfills_only_missing_physical_media(monkeypatch):
+    module = _load_script_module()
+    mysql_conn = FakeConnection()
+    pg_conn = FakeConnection()
+    pg_conn.media_storage_rows = [
+        (1, False, None),
+        (2, False, 88),
+        (3, True, None),
+        (4, False, None),
+    ]
+
+    monkeypatch.setattr(
+        module,
+        "iter_mysql_rows",
+        lambda conn, sql, params=None: [
+            {"recording_id": 1, "data_type": "audio data", "col_id": 49},
+            {"recording_id": 2, "data_type": "audio data", "col_id": 49},
+            {"recording_id": 3, "data_type": "meta-data", "col_id": 49},
+            {"recording_id": 4, "data_type": "audio data", "col_id": 0},
+            {"recording_id": 5, "data_type": "audio data", "col_id": 49},
+        ],
+    )
+
+    dry_stats = module.repair_storage_collection_ids(mysql_conn, pg_conn, dry_run=True)
+    assert dry_stats == {
+        "updated": 1,
+        "unchanged": 1,
+        "skipped_metadata": 1,
+        "skipped_invalid": 1,
+        "missing_target": 1,
+    }
+    assert pg_conn.updated_media_storage_collections == []
+    assert pg_conn.commits == 0
+
+    stats = module.repair_storage_collection_ids(mysql_conn, pg_conn, dry_run=False)
+    assert stats == dry_stats
+    assert pg_conn.updated_media_storage_collections == [(49, 1)]
+    assert pg_conn.commits == 1
 
 
 def test_migrate_recordings_warns_and_skips_unknown_data_type(monkeypatch, caplog):
@@ -1458,6 +1599,7 @@ def test_compare_media_sample_normalizes_medium_before_comparison(caplog):
     mysql_conn.recording_rows = [{
         "recording_id": 21808571,
         "data_type": "audio data",
+        "col_id": 49,
         "directory": "52",
         "filename": "a.wav",
         "name": "A",
@@ -1476,13 +1618,13 @@ def test_compare_media_sample_normalizes_medium_before_comparison(caplog):
     }]
     pg_conn.media_row = (
         21808571, "audio", False, 21808571, "52", "a.wav", "A", 7, 8, 9, "Air",
-        30, 60, "n", module.parse_legacy_date_time("2024-01-01", "12:01:02"), 123, "abc", "doi-x",
+        30, 60, "n", module.parse_legacy_date_time("2024-01-01", "12:01:02"), 123, "abc", "doi-x", 49,
     )
 
     with caplog.at_level("INFO"):
         module.compare_media_sample(mysql_conn, pg_conn, 21808571)
 
-    assert "summary: checked=17 mismatches=0" in caplog.text
+    assert "summary: checked=18 mismatches=0" in caplog.text
 
 
 def test_verify_recording_media_transfer_accepts_valid_state():
@@ -1500,12 +1642,16 @@ def test_verify_recording_media_transfer_reports_invalid_audio_setting_links():
     pg_conn.metadata_without_audio_setting_count = 2
     pg_conn.metadata_with_photo_setting_count = 4
     pg_conn.audio_without_audio_setting_count = 3
+    pg_conn.metadata_with_storage_collection_count = 5
+    pg_conn.audio_without_storage_collection_count = 6
 
     errors = module.verify_recording_media_migration(pg_conn)
 
     assert any("is_metadata media rows missing audio_setting_id: 2" in error for error in errors)
     assert any("is_metadata media rows should not have photo_setting_id: 4" in error for error in errors)
     assert any("audio media rows missing audio_setting_id: 3" in error for error in errors)
+    assert any("is_metadata media rows should not have storage_collection_id: 5" in error for error in errors)
+    assert any("audio media rows missing storage_collection_id: 6" in error for error in errors)
 
 
 def test_values_equivalent_accepts_naive_and_aware_datetime_same_instant():

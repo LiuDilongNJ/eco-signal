@@ -66,6 +66,8 @@ The first submission validates every row without writing data. Review the browse
 
 Open **Data > Collections**, select one collection, and choose **Export Bundle**. The application creates the complete media bundle in the background and provides a download when ready. The file remains available for 24 hours.
 
+For physical media, export resolves the file from the media's storage collection bucket when known (or across linked collection buckets otherwise). For audio files, it checks the exact database filename first and only falls back to same-stem audio formats when the exact file is absent; if multiple fallback files exist or multiple collection buckets remain ambiguous, export aborts with a conflict error.
+
 ### Import
 
 Select the target project, open **Data > Collections**, choose **Import Bundle**, and select one ZIP file. Progress, created and skipped counts, conflicts, and warnings remain available in Queue after the drawer closes.
