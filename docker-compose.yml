@@ -24,12 +24,7 @@ services:
       - POSTGRES_DB=${POSTGRES_DB?Variable not set}
 
   geo_db:
-    build:
-      labels:
-        org.ecosignal.project: ${STACK_NAME:-ecosignal}
-      context: ./geo_db
-      args:
-        POSTGIS_BASE_IMAGE: ${POSTGIS_BASE_IMAGE:-imresamu/postgis:17-3.5}
+    image: ${DOCKER_IMAGE_POSTGIS:-imresamu/postgis:17-3.5}
     restart: always
     ports:
       - "25433:5432"
@@ -47,27 +42,32 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD?Variable not set}
       - POSTGRES_USER=${POSTGRES_USER?Variable not set}
       - POSTGRES_DB=geo_db
+
+  geo_init:
+    build:
+      labels:
+        org.ecosignal.project: ${STACK_NAME:-ecosignal}
+      context: ./geo_db
+      args:
+        POSTGIS_BASE_IMAGE: ${POSTGIS_BASE_IMAGE:-imresamu/postgis:17-3.5}
+    restart: "no"
+    depends_on:
+      geo_db:
+        condition: service_healthy
+    volumes:
+      - ./data:/data
+    environment:
+      - GEO_DB_SERVER=geo_db
+      - GEO_DB_PORT=5432
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD?Variable not set}
+      - POSTGRES_USER=${POSTGRES_USER?Variable not set}
+      - POSTGRES_DB=geo_db
       - GEO_DB_AUTO_DOWNLOAD=${GEO_DB_AUTO_DOWNLOAD:-false}
       - GEO_DB_READY_URL=${GEO_DB_READY_URL}
       - GEO_DB_XR_SEED_URL=${GEO_DB_XR_SEED_URL}
     entrypoint:
       - /bin/bash
-      - -c
-    command:
-      - |
-        set -e
-        if [ -x /usr/local/bin/docker-entrypoint.sh ]; then
-          /usr/local/bin/docker-entrypoint.sh postgres &
-        elif [ -x /docker-entrypoint.sh ]; then
-          /docker-entrypoint.sh postgres &
-        else
-          echo "No postgres entrypoint found; trying postgres binary directly" >&2
-          postgres -D /var/lib/postgresql/data/pgdata &
-        fi
-        sleep 5
-        chmod 755 /usr/local/bin/geo_init.sh || true
-        bash /usr/local/bin/geo_init.sh
-        wait
+      - /usr/local/bin/geo_init.sh
 
   redis:
     image: ${DOCKER_IMAGE_REDIS:-redis:7-alpine}
@@ -119,6 +119,8 @@ services:
       geo_db:
         condition: service_healthy
         restart: true
+      geo_init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       rabbitmq:
@@ -204,6 +206,8 @@ services:
       geo_db:
         condition: service_healthy
         restart: true
+      geo_init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       rabbitmq:

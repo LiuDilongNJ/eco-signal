@@ -62,13 +62,13 @@ docker compose watch
 
 Use `docker compose up --build -d` for a background startup and `docker compose down` to stop the stack. Docker Compose uses `STACK_NAME` as the project name, defaulting to `ecosignal`; keep it consistent for commands that operate on the same stack.
 
-On first startup, the worker downloads BirdNET assets into the shared model volume. The geographical database imports reference data in the background; monitor its progress with:
+On first startup, the worker downloads BirdNET assets into the shared model volume. The `geo_init` service initializes `geo_db` reference data before the backend starts; monitor its progress with:
 
 ```bash
-docker compose logs -f geo_db
+docker compose logs -f geo_init
 ```
 
-The backend can start before the geographical import completes. If Docker Hub is unavailable, configure mirror-backed image variables in `.env`.
+If Docker Hub is unavailable, configure mirror-backed image variables in `.env`.
 
 ### Service addresses
 

@@ -8,17 +8,74 @@ migration_compose_error() {
     printf '[ERROR] %s\n' "$*" >&2
 }
 
+detect_running_compose_files() {
+    local project_name="$1" container_id="" config_files=""
+
+    command -v docker >/dev/null 2>&1 || return 1
+    container_id="$(
+        docker ps \
+            --filter "label=com.docker.compose.project=${project_name}" \
+            --filter "label=com.docker.compose.service=backend" \
+            --format '{{.ID}}' 2>/dev/null | head -n 1
+    )"
+    if [[ -z "$container_id" ]]; then
+        container_id="$(
+            docker ps \
+                --filter "label=com.docker.compose.project=${project_name}" \
+                --filter "label=com.docker.compose.service=frontend" \
+                --format '{{.ID}}' 2>/dev/null | head -n 1
+        )"
+    fi
+    [[ -n "$container_id" ]] || return 1
+
+    config_files="$(
+        docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' \
+            "$container_id" 2>/dev/null || true
+    )"
+    [[ -n "$config_files" ]] || return 1
+    printf '%s\n' "$config_files"
+}
+
 configure_migration_compose() {
     local environment="$1" project_name="$2" media_mode="$3"
+    local running_config_files="" raw_file base_name has_override=false
+    local -a resolved_files=()
 
     DOCKER_COMPOSE=(docker compose --project-name "$project_name")
-    if [[ "$environment" == "staging" || "$environment" == "production" ]]; then
-        DOCKER_COMPOSE+=(--profile production)
+    running_config_files="$(detect_running_compose_files "$project_name" || true)"
+
+    if [[ -n "$running_config_files" ]]; then
+        IFS=',' read -r -a raw_files <<< "$running_config_files"
+        for raw_file in "${raw_files[@]}"; do
+            [[ -n "$raw_file" ]] || continue
+            base_name="$(basename "$raw_file")"
+            if [[ "$base_name" == "docker-compose.media-direct.yml" ]]; then
+                continue
+            fi
+            if [[ "$base_name" == "docker-compose.override.yml" ]]; then
+                has_override=true
+            fi
+            resolved_files+=("$raw_file")
+        done
     fi
-    DOCKER_COMPOSE+=(-f docker-compose.yml)
-    if [[ "$environment" != "staging" && "$environment" != "production" ]]; then
-        DOCKER_COMPOSE+=(-f docker-compose.override.yml)
+
+    if [[ ${#resolved_files[@]} -gt 0 ]]; then
+        if [[ "$has_override" == false ]]; then
+            DOCKER_COMPOSE+=(--profile production)
+        fi
+        for raw_file in "${resolved_files[@]}"; do
+            DOCKER_COMPOSE+=(-f "$raw_file")
+        done
+    else
+        if [[ "$environment" == "staging" || "$environment" == "production" ]]; then
+            DOCKER_COMPOSE+=(--profile production)
+        fi
+        DOCKER_COMPOSE+=(-f docker-compose.yml)
+        if [[ "$environment" != "staging" && "$environment" != "production" ]]; then
+            DOCKER_COMPOSE+=(-f docker-compose.override.yml)
+        fi
     fi
+
     if [[ "$media_mode" == "direct-mount" ]]; then
         DOCKER_COMPOSE+=(-f docker-compose.media-direct.yml)
     fi

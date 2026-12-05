@@ -62,13 +62,13 @@ docker compose watch
 
 如需后台启动，使用 `docker compose up --build -d`；使用 `docker compose down` 停止运行栈。Docker Compose 使用 `STACK_NAME` 作为项目名称，默认是 `ecosignal`；针对同一运行栈的命令应保持一致。
 
-首次启动时，worker 会将 BirdNET 资源下载到共享模型卷。地理数据库会在后台导入参考数据，可用以下命令查看进度：
+首次启动时，worker 会将 BirdNET 资源下载到共享模型卷。`geo_init` 服务会在后端启动前完成 `geo_db` 参考数据初始化，可用以下命令查看进度：
 
 ```bash
-docker compose logs -f geo_db
+docker compose logs -f geo_init
 ```
 
-地理数据导入未完成时后端仍可启动。Docker Hub 不可用时，可在 `.env` 中配置镜像镜像地址。
+Docker Hub 不可用时，可在 `.env` 中配置镜像地址。
 
 ### 服务地址
 

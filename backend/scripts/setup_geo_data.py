@@ -170,13 +170,23 @@ def _run_iho_import(engine) -> None:
             sys.exit(1)
 
 
-def _ensure_taxon_lookup_indexes() -> None:
+def _ensure_taxon_lookup_indexes(*, auto_download: bool = False) -> None:
     # Dictionaries restored from seed SQL never pass through the import script, so indexes are ensured here.
     engine = create_engine(get_geo_db_url(), pool_pre_ping=True, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as conn:
             if not _table_exists(conn, _TAXON_DICTIONARY_TABLE):
-                log.info("Table %s does not exist in geo_db, skip lookup indexes.", _TAXON_DICTIONARY_TABLE)
+                if auto_download:
+                    log.warning(
+                        "Table %s does not exist in geo_db despite GEO_DB_AUTO_DOWNLOAD=true; "
+                        "skipping lookup indexes.",
+                        _TAXON_DICTIONARY_TABLE,
+                    )
+                else:
+                    log.info(
+                        "Table %s does not exist in geo_db, skip lookup indexes.",
+                        _TAXON_DICTIONARY_TABLE,
+                    )
                 return
             ensure_lookup_indexes(conn, concurrently=True)
             log.info("Taxon lookup indexes are ready.")
@@ -187,9 +197,9 @@ def _ensure_taxon_lookup_indexes() -> None:
 
 
 def main() -> None:
-    _ensure_taxon_lookup_indexes()
-
     auto_download = os.getenv("GEO_DB_AUTO_DOWNLOAD", "false").lower() == "true"
+    _ensure_taxon_lookup_indexes(auto_download=auto_download)
+
     if not auto_download:
         log.info("GEO_DB_AUTO_DOWNLOAD is not true, skipping geo auto import.")
         return

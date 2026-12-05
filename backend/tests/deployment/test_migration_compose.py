@@ -77,6 +77,75 @@ printf '%s\n' "${{DOCKER_COMPOSE[@]}}"
         assert value not in arguments
 
 
+def test_configure_migration_compose_preserves_running_production_stack_when_env_is_local(tmp_path):
+    fake_docker = tmp_path / "docker"
+    fake_docker.write_text(
+        """#!/usr/bin/env bash
+case "$1" in
+  ps)
+    printf 'backend-container-id\n'
+    ;;
+  inspect)
+    printf '/app/docker-compose.yml,/app/docker-compose.https-static.yml,/app/docker-compose.media-direct.yml\n'
+    ;;
+esac
+"""
+    )
+    fake_docker.chmod(0o755)
+
+    result = run_bash(
+        f"""set -euo pipefail
+source {shlex.quote(str(HELPER))}
+configure_migration_compose local ecosignal direct-mount
+printf '%s\n' "${{DOCKER_COMPOSE[@]}}"
+""",
+        env={"PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    arguments = result.stdout.splitlines()
+    assert "--profile" in arguments
+    assert "production" in arguments
+    assert "/app/docker-compose.yml" in arguments
+    assert "/app/docker-compose.https-static.yml" in arguments
+    assert "docker-compose.media-direct.yml" in arguments
+    assert "docker-compose.override.yml" not in arguments
+    assert arguments.count("docker-compose.media-direct.yml") == 1
+
+
+def test_configure_migration_compose_preserves_running_dev_stack_override(tmp_path):
+    fake_docker = tmp_path / "docker"
+    fake_docker.write_text(
+        """#!/usr/bin/env bash
+case "$1" in
+  ps)
+    printf 'backend-container-id\n'
+    ;;
+  inspect)
+    printf '/app/docker-compose.yml,/app/docker-compose.override.yml\n'
+    ;;
+esac
+"""
+    )
+    fake_docker.chmod(0o755)
+
+    result = run_bash(
+        f"""set -euo pipefail
+source {shlex.quote(str(HELPER))}
+configure_migration_compose local ecosignal managed
+printf '%s\n' "${{DOCKER_COMPOSE[@]}}"
+""",
+        env={"PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    arguments = result.stdout.splitlines()
+    assert "--profile" not in arguments
+    assert "/app/docker-compose.yml" in arguments
+    assert "/app/docker-compose.override.yml" in arguments
+    assert "docker-compose.media-direct.yml" not in arguments
+
+
 def make_fake_commands(tmp_path: Path) -> tuple[Path, Path]:
     command_log = tmp_path / "commands.log"
     fake_compose = tmp_path / "fake-compose"

@@ -226,11 +226,7 @@ else
 fi
 info "Detected environment: $CURRENT_ENVIRONMENT"
 info "Docker Compose project name: $COMPOSE_PROJECT"
-if [[ "$CURRENT_ENVIRONMENT" == "staging" || "$CURRENT_ENVIRONMENT" == "production" ]]; then
-    info "Using Docker Compose files: docker-compose.yml with the production profile"
-else
-    info "Using Docker Compose files: docker-compose.yml and docker-compose.override.yml"
-fi
+info "Using Docker Compose command: $COMPOSE_DISPLAY"
 [[ -d "$OLD_PROJECT_DIR" ]] || die "Directory not found: $OLD_PROJECT_DIR"
 [[ -f "$OLD_PROJECT_DIR/docker-compose.yml" ]] || die "Missing docker-compose.yml in old project"
 

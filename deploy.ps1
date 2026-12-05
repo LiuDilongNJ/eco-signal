@@ -204,17 +204,17 @@ try {
     Invoke-Compose ($buildArgs + @('backend', 'frontend'))
 
     $images = (& docker @script:composeArgs config --images)
-    $geoDbImage = $images | Where-Object { $_ -match 'geo_db' } | Select-Object -First 1
-    $geoDbExists = $false
-    if ($geoDbImage) {
-        & docker image inspect $geoDbImage *> $null
-        $geoDbExists = $LASTEXITCODE -eq 0
+    $geoInitImage = $images | Where-Object { $_ -match 'geo_init' } | Select-Object -First 1
+    $geoInitExists = $false
+    if ($geoInitImage) {
+        & docker image inspect $geoInitImage *> $null
+        $geoInitExists = $LASTEXITCODE -eq 0
     }
-    if ($GeoDb -or -not $geoDbImage -or -not $geoDbExists) {
-        Write-Host '[2/5] Building geo_db image'
-        Invoke-Compose ($buildArgs + @('geo_db'))
+    if ($GeoDb -or -not $geoInitImage -or -not $geoInitExists) {
+        Write-Host '[2/5] Building geo_init image'
+        Invoke-Compose ($buildArgs + @('geo_init'))
     } else {
-        Write-Host '[2/5] Reusing existing geo_db image'
+        Write-Host '[2/5] Reusing existing geo_init image'
     }
 
     Initialize-Entrypoint
@@ -226,6 +226,8 @@ try {
 
     Write-Host '[3/5] Starting dependencies'
     Invoke-Compose @('up', '-d', '--no-build', '--wait', 'db', 'geo_db', 'redis', 'rabbitmq')
+    Write-Host '[3.5/5] Initializing geo_db'
+    Invoke-Compose @('up', '--no-build', '--no-deps', '--force-recreate', '--exit-code-from', 'geo_init', 'geo_init')
     Write-Host '[4/5] Applying database setup once'
     Invoke-Compose @('run', '--rm', '--no-deps', '-e', 'SKIP_PRESTART=true', 'backend', 'bash', '/app/scripts/prestart.sh')
     Write-Host '[5/5] Starting application services'

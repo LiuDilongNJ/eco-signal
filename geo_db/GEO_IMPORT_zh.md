@@ -17,7 +17,7 @@ geo_db 数据有两类自动导入内容：**geo 基础 SQL 快照**（与 `geo_
 
 说明：
 
-- geo SQL 与 XR seed 的导入都由 `geo_db/geo_init.sh` 处理。
+- geo SQL 与 XR seed 的导入都由一次性 `geo_init` 服务（`geo_db/geo_init.sh`）处理，在 `geo_db` 就绪后、`backend` 启动前完成。
 - 本地 raw GADM 仍由 backend `prestart.sh` 调用 `scripts/import_geo_data.py` 处理（默认导入 `ADM_0..ADM_2`）。
 - 即使其他开发者本地已经有 `adm_0/1/2` 和 `iho_sea_area`，只要 XR 表缺失或为空，启动时仍会继续补导 XR seed。
 
@@ -52,7 +52,7 @@ docker compose exec -T geo_db psql -U "${POSTGRES_USER:-postgres}" -d "${GEO_DB_
 - `data/col_xr_seed.sql` / `data/col_xr_seed.zip`（XR seed 本地优先）
 - `GEO_DB_XR_SEED_URL`（XR seed 最后回退）
 
-容器内的 `geo_init.sh` 负责 geo SQL 快照、XR seed 与 URL 回退分支；backend `prestart.sh` 负责本地 raw GADM 分支（调用 `import_geo_data.py`）。
+`geo_init` 服务（`geo_init.sh`）负责 geo SQL 快照、XR seed 与 URL 回退分支；backend `prestart.sh` 负责本地 raw GADM 分支（调用 `import_geo_data.py`）。
 
 #### 干净恢复（可选）
 

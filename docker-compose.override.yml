@@ -5,6 +5,8 @@ services:
 
   geo_db:
     restart: "no"
+
+  geo_init:
     volumes:
       - ./geo_db/geo_init.sh:/usr/local/bin/geo_init.sh
 

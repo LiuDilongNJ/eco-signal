@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # =============================================================================
-# geo_init.sh (Standalone Script for geo_db container)
+# geo_init.sh (One-shot initialization script for geo_db)
 # =============================================================================
 
 set -e
 
 echo "[geo_init] 🚀 Monitoring database for initialization..."
 
+PG_HOST="${GEO_DB_SERVER:-localhost}"
+PG_PORT="${GEO_DB_PORT:-5432}"
 PG_USER="${POSTGRES_USER:-postgres}"
 PG_DB="${POSTGRES_DB:-geo_db}"
 PG_PASSWORD="${POSTGRES_PASSWORD:-postgres}"
@@ -19,13 +21,13 @@ XR_READY_ZIP="${DATA_DIR}/col_xr_seed.zip"
 XR_READY_SQL="${DATA_DIR}/col_xr_seed.sql"
 GEO_BASE_TABLES=(adm_0 adm_1 adm_2 iho_sea_area)
 
-until pg_isready -h localhost -U "$PG_USER" -d "$PG_DB"; do
-  echo "[geo_init] ⏳ Waiting for database to be ready..."
+until pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB"; do
+  echo "[geo_init] ⏳ Waiting for database (${PG_HOST}:${PG_PORT}/${PG_DB}) to be ready..."
   sleep 2
 done
 
 run_sql() {
-    psql -v ON_ERROR_STOP=1 -h localhost --username "$PG_USER" --dbname "$PG_DB" "$@"
+    psql -v ON_ERROR_STOP=1 -h "$PG_HOST" -p "$PG_PORT" --username "$PG_USER" --dbname "$PG_DB" "$@"
 }
 
 table_exists() {

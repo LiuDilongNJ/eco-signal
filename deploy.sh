@@ -21,7 +21,7 @@ Usage: ./deploy.sh [--pull] [--geo-db] [--dry-run] [--force-unlock] [--maintenan
   --check-certs           Check installed static certificates without changing deployment state.
   --reload-certs          Validate and hot-reload a running static HTTPS frontend.
   --pull                  Pull newer base images before building.
-  --geo-db                Rebuild the geo_db image explicitly.
+  --geo-db                Rebuild the geo_init image explicitly.
   --dry-run               Validate configuration without changing running services or installed certificates.
   --force-unlock          Remove a verified stale deployment lock before continuing.
   --maintenance <action>  Control maintenance mode manually: on, off, status.
@@ -291,12 +291,12 @@ build_services() {
 echo "[1/5] Building application images for ${domain}"
 build_services backend frontend
 
-geo_db_image="$(run_compose config --images | awk '/geo_db/ { print; exit }')"
-if [[ -z "$geo_db_image" ]] || [[ "$build_geo_db" == true ]] || ! docker image inspect "$geo_db_image" >/dev/null 2>&1; then
-    echo "[2/5] Building geo_db image"
-    build_services geo_db
+geo_init_image="$(run_compose config --images | awk '/geo_init/ { print; exit }')"
+if [[ -z "$geo_init_image" ]] || [[ "$build_geo_db" == true ]] || ! docker image inspect "$geo_init_image" >/dev/null 2>&1; then
+    echo "[2/5] Building geo_init image"
+    build_services geo_init
 else
-    echo "[2/5] Reusing existing geo_db image"
+    echo "[2/5] Reusing existing geo_init image"
 fi
 
 prepare_entrypoint
@@ -308,6 +308,8 @@ enable_maintenance
 
 echo "[3/5] Starting dependencies"
 run_compose up -d --no-build --wait db geo_db redis rabbitmq
+echo "[3.5/5] Initializing geo_db"
+run_compose up --no-build --no-deps --force-recreate --exit-code-from geo_init geo_init
 
 echo "[4/5] Applying database setup once"
 run_compose run --rm --no-deps -e SKIP_PRESTART=true backend bash /app/scripts/prestart.sh

@@ -17,7 +17,7 @@ When `GEO_DB_AUTO_DOWNLOAD=true`, startup resolves data in two stages:
 
 Notes:
 
-- Geo SQL and XR seed import are handled by `geo_db/geo_init.sh`.
+- Geo SQL and XR seed import are handled by the one-shot `geo_init` service (`geo_db/geo_init.sh`), which runs after `geo_db` is healthy and before `backend` starts.
 - Local raw GADM is still handled by backend `prestart.sh`, which calls `scripts/import_geo_data.py` (default `ADM_0..ADM_2` import).
 - Even if another developer already has `adm_0/1/2` and `iho_sea_area`, startup will still import XR seed whenever the XR tables are missing or empty.
 
@@ -46,7 +46,7 @@ Set `GEO_DB_AUTO_DOWNLOAD=true` in `.env`. The startup flow resolves sources by 
 - `data/col_xr_seed.sql` / `data/col_xr_seed.zip` (XR local priority)
 - `GEO_DB_XR_SEED_URL` (XR final fallback)
 
-`geo_init.sh` handles geo SQL snapshots, XR seed snapshots, and both remote URL fallbacks; backend `prestart.sh` handles local raw GADM by calling `import_geo_data.py`.
+The `geo_init` service (`geo_init.sh`) handles geo SQL snapshots, XR seed snapshots, and both remote URL fallbacks; backend `prestart.sh` handles local raw GADM by calling `import_geo_data.py`.
 
 #### Clean restore (optional)
 
