@@ -1,19 +1,40 @@
 .storage-warning {
+    --storage-warning-accent: var(--warning);
+
     display: flex;
     flex: 0 0 auto;
     align-items: center;
     flex-wrap: wrap;
-    gap: 4px 16px;
+    gap: 4px 14px;
     min-height: 36px;
-    padding: 8px 20px;
+    padding: 5px 20px;
     box-sizing: border-box;
-    color: var(--text-main);
-    background: color-mix(in srgb, var(--warning) 12%, var(--bg-surface));
-    border-bottom: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border-color));
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-color);
     font-size: 12px;
     line-height: 1.5;
 }
+
+.storage-warning__heading {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-main);
+}
+
+.storage-warning__indicator {
+    display: grid;
+    flex: 0 0 24px;
+    place-items: center;
+    height: 24px;
+    border-radius: 50%;
+    color: color-mix(in srgb, var(--storage-warning-accent) 65%, var(--text-main));
+    background: var(--brand-tint);
+}
+
 .storage-warning--critical {
-    background: color-mix(in srgb, var(--danger) 12%, var(--bg-surface));
-    border-bottom-color: color-mix(in srgb, var(--danger) 45%, var(--border-color));
+    --storage-warning-accent: var(--danger);
+
+    border-bottom-color: color-mix(in srgb, var(--danger) 35%, var(--border-color));
 }

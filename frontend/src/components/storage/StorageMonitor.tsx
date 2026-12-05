@@ -1,3 +1,4 @@
+import { TriangleAlert } from "lucide-react"
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { ApiError } from "@/api/client"
 import { systemApi, type StorageStatus } from "@/api/endpoints/system"
@@ -134,7 +135,10 @@ export function StorageWarningBanner() {
     const affected = storage?.filesystems.filter(item => item.status !== "healthy") ?? []
     return (
         <div className={`storage-warning storage-warning--${storage?.status ?? "unavailable"}`} role="alert">
-            <strong>{error || (storage?.status === "unavailable" ? "Storage status is unavailable" : "Storage space is running low")}</strong>
+            <div className="storage-warning__heading">
+                <span className="storage-warning__indicator" aria-hidden="true"><TriangleAlert size={14} /></span>
+                <strong>{error || (storage?.status === "unavailable" ? "Storage status is unavailable" : "Storage space is running low")}</strong>
+            </div>
             {affected.map(item => (
                 <span key={item.scope}>
                     {item.scope === "media" ? "Media storage" : "Container storage"}: {item.available
