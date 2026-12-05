@@ -140,17 +140,17 @@ Certificate deployment uses one domain: own certificates terminate at Nginx with
 End of November 2026: v1 release with all [ecoSound-web]([url](https://github.com/ecomontec/ecoSound-web/)) functionalities plus photo integration and collection sync (export/import) feature
 
 Summer 2027: v1.1 release including:
-- refactored analytical workflows
+- refactored analytical workflows, [bacpipe]([url](https://github.com/bioacoustic-ai/bacpipe))
 - interactive plots
-- [bacpipe]([url](https://github.com/bioacoustic-ai/bacpipe))
 - S3 integration (#193)
-- compatibility with mobile devices (#222)
-- audio calibration (#182)
-- first stage [SC1.7-2026]([url](https://webstore.ansi.org/standards/asa/asaansis3sc12026)) implementation
+- new deployments table (#124), new organism table (#128), new collections table fields (#266)
+- compatibility with mobile devices (#222), password reset (#11)
+- first stage [SC1.7-2026]([url](https://webstore.ansi.org/standards/asa/asaansis3sc12026)) implementation and audio calibration (#182)
 - streamlined annotation validation and AI model logs (#164 #98)
 - waveforms and audio silencing (#218 #232)
 - audio data interoperability via federation
-- third-party app integration via PKCE (#100)
+- third-party app integration via PKCE (#100), DarwinCore export
+- EXIF extraction
 
 ## Credits and License
 
