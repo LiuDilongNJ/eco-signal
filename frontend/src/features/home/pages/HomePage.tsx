@@ -29,6 +29,7 @@ import { OPENTOPOMAP_ATTRIBUTION, OPENTOPOMAP_MAX_NATIVE_ZOOM, OPENTOPOMAP_TILE_
 import {
     openCookiePreferences,
 } from '../cookieConsent';
+import { homePageKeyDirection } from '../homePageNavigation';
 
 // --- Data ---
 const HOME_PAGE_BG =
@@ -323,6 +324,24 @@ export default function HomePage() {
             html.classList.remove("home-route")
             body.classList.remove("home-route")
         }
+    }, [])
+
+    /** Page Up / Page Down（以及上下方向键）与滚轮一样翻整页。捕获阶段监听，避免按键被页面滚动吃掉。 */
+    useEffect(() => {
+        const handleKeyDown = (event: KeyboardEvent) => {
+            const direction = homePageKeyDirection(event)
+            if (!direction) return
+            const root = document.querySelector<HTMLElement>(".mainSwiper")
+            const liveSwiper = (root as (HTMLElement & { swiper?: { destroyed?: boolean; activeIndex: number; slideTo: (index: number) => void } }) | null)?.swiper
+            const swiper = liveSwiper && !liveSwiper.destroyed ? liveSwiper : mainSwiperRef.current
+            if (!swiper || swiper.destroyed) return
+            event.preventDefault()
+            event.stopPropagation()
+            const current = Number(swiper.activeIndex) || 0
+            swiper.slideTo(direction === "next" ? current + 1 : current - 1)
+        }
+        window.addEventListener("keydown", handleKeyDown, true)
+        return () => window.removeEventListener("keydown", handleKeyDown, true)
     }, [])
 
     useEffect(() => {
