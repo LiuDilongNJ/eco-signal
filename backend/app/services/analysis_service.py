@@ -11,6 +11,7 @@ from app.ai.acoustic_indices.analyzer import AcousticIndexAnalyzer
 from app.ai.batdetect.analyzer import BatDetect2Analyzer
 from app.ai.birdnet.analyzer import BirdNETAnalyzer
 from app.ai.insects.analyzer import InsectAnalyzer
+from app.ai.roi_detector.analyzer import RoiDetectorAnalyzer
 from app.core.task_cancellation import CancellationToken
 from app.enums import QueueStatus, WorkerTaskType
 from app.media_paths import (
@@ -33,6 +34,7 @@ from app.schemas.analysis import (
     AcousticIndexPreviewRequest,
     AcousticIndexPreviewResponse,
     AcousticIndicesResponse,
+    RoiDetectorParams,
     RunAcousticIndicesRequest,
     RunAnalysisRequest,
     RunAnalysisResponse,
@@ -62,6 +64,8 @@ class AnalysisService:
 
     # Generic biophony sound_id (sound_classification: biophony, empty sound_type)
     BIOPHONY_SOUND_ID = 6
+    ROI_DETECTOR_SOUND_ID = 22
+    ROI_DETECTOR_CREATOR_TYPE = "roi_detector"
 
     # Default frequency range (Hz)
     DEFAULT_MIN_FREQ = 1
@@ -83,6 +87,7 @@ class AnalysisService:
         self._batdetect: BatDetect2Analyzer | None = None
         self._insects: InsectAnalyzer | None = None
         self._acoustic_index: AcousticIndexAnalyzer | None = None
+        self._roi_detector: RoiDetectorAnalyzer | None = None
 
     @property
     def birdnet(self) -> BirdNETAnalyzer:
@@ -111,6 +116,13 @@ class AnalysisService:
         if self._acoustic_index is None:
             self._acoustic_index = AcousticIndexAnalyzer()
         return self._acoustic_index
+
+    @property
+    def roi_detector(self) -> RoiDetectorAnalyzer:
+        """Lazy load scikit-maad CWT ROI detector analyzer."""
+        if self._roi_detector is None:
+            self._roi_detector = RoiDetectorAnalyzer()
+        return self._roi_detector
 
     def _is_full_time_window(self, min_time: float, max_time: float, duration_s: float | int | None) -> bool:
         if duration_s is None:
@@ -437,6 +449,104 @@ class AnalysisService:
                 f"Scikit-maad template_matching found and inserted {count} detections as tags."
                 if count
                 else "No valid data matched."
+            ),
+        }
+
+    def analyze_and_store_roi_detector(
+        self,
+        session: Session,
+        audio_path: Path,
+        media_id: int,
+        user_id: int,
+        params: dict[str, Any],
+        channel: str = "left",
+        min_time: float = 0.0,
+        max_time: float | None = None,
+        cancellation_token: CancellationToken | None = None,
+        commit: bool = True,
+    ) -> dict[str, Any]:
+        """Run CWT ROI detection on an audio recording or time slice and persist annotations."""
+        roi_params = RoiDetectorParams.model_validate(params)
+        time_offset = max(0.0, float(min_time))
+        # Never apply bandpass filtering here because find_rois_cwt applies its own sinc bandpass filter.
+        selected_audio_path = prepare_acoustic_selection(
+            audio_path,
+            media_id=media_id,
+            min_time=time_offset,
+            max_time=None if max_time is None else float(max_time),
+            min_frequency=roi_params.min_freq,
+            max_frequency=roi_params.max_freq,
+            filter_enabled=False,
+        )
+        detection_result = self.roi_detector.analyze(
+            selected_audio_path,
+            min_freq=roi_params.min_freq,
+            max_freq=roi_params.max_freq,
+            tlen=roi_params.tlen,
+            th=roi_params.th,
+            channel=channel,
+            cancellation_token=cancellation_token,
+        )
+        if cancellation_token is not None:
+            cancellation_token.raise_if_cancelled()
+
+        rois = detection_result.get("rois") or []
+        eff_min_f = float(detection_result.get("effective_min_freq", roi_params.min_freq))
+        eff_max_f = float(detection_result.get("effective_max_freq", roi_params.max_freq))
+        clip_duration = detection_result.get("duration_s")
+        max_bound = (
+            float(max_time)
+            if max_time is not None
+            else (time_offset + float(clip_duration) if clip_duration is not None else None)
+        )
+
+        annotations: list[Annotation] = []
+        for roi in rois:
+            start = round(time_offset + float(roi["min_t"]), 5)
+            end = round(time_offset + float(roi["max_t"]), 5)
+            if max_bound is not None:
+                start = max(time_offset, min(start, max_bound))
+                end = max(time_offset, min(end, max_bound))
+            if end <= start:
+                continue
+
+            min_y = float(roi.get("min_f", eff_min_f))
+            max_y = float(roi.get("max_f", eff_max_f))
+            if max_y <= min_y:
+                continue
+
+            comments = self._truncate_annotation_comments(
+                f"ROI detector (find_rois_cwt): flims=({min_y:g}, {max_y:g}) Hz, "
+                f"tlen={roi_params.tlen:g} s, th={roi_params.th:g}"
+            )
+            annotations.append(
+                Annotation(
+                    media_id=media_id,
+                    creator_id=user_id,
+                    creator_type=self.ROI_DETECTOR_CREATOR_TYPE,
+                    sound_id=self.ROI_DETECTOR_SOUND_ID,
+                    taxon_id=None,
+                    confidence=None,
+                    min_x=start,
+                    max_x=end,
+                    min_y=min_y,
+                    max_y=max_y,
+                    individual_num=1,
+                    reference=False,
+                    comments=comments,
+                )
+            )
+
+        count = len(annotations)
+        if annotations:
+            annotation_repository.create_batch(session, annotations, commit=commit)
+        return {
+            "stored_count": count,
+            "detection_count": count,
+            "completion_message": (
+                f"ROI detector found and inserted {count} detections as annotations."
+                if count
+                else "No ROI detections found."
             ),
         }
 
@@ -1271,6 +1381,7 @@ class AnalysisService:
                     "max_frequency": max_frequency,
                     "filter_enabled": filter_enabled,
                     "duration_s": media_context["duration_s"],
+                    "nyquist_hz": media_context["nyquist_hz"],
                 })
             except Exception as e:
                 failed.append({"media_id": media_id, "reason": str(e)})
@@ -1296,6 +1407,11 @@ class AnalysisService:
             params = index_job.params if is_analysis_job else self.build_index_params(index_type.param, index_job.params)
 
             valid_media_items: list[dict[str, Any]] = []
+            roi_params = (
+                RoiDetectorParams.model_validate(params)
+                if task_name == "roi_detector"
+                else None
+            )
             for pm in prepared_media:
                 if (
                     task_name == "template_matching"
@@ -1311,6 +1427,21 @@ class AnalysisService:
                         failed_item["index_id"] = index_type.index_id
                         failed_item["index_name"] = index_type.name
                     failed.append(failed_item)
+                elif (
+                    roi_params is not None
+                    and pm.get("nyquist_hz") is not None
+                    and roi_params.min_freq >= float(pm["nyquist_hz"]) - 1.0
+                ):
+                    failed.append(
+                        {
+                            "media_id": pm["media_id"],
+                            "analysis_type": task_name,
+                            "reason": (
+                                f"Minimum frequency ({roi_params.min_freq:g} Hz) exceeds the recording "
+                                f"Nyquist limit ({pm['nyquist_hz']} Hz)."
+                            ),
+                        }
+                    )
                 else:
                     valid_media_items.append(pm)
 

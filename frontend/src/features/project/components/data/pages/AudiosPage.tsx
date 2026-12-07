@@ -21,6 +21,7 @@ import {
     Download,
     ChevronDown,
     BarChart2,
+    ScanSearch,
 } from "lucide-react"
 import { ConfirmDialog } from "../../modals/ConfirmDialog"
 import { UploadAudioDrawer } from "../../modals/UploadAudioDrawer"
@@ -30,6 +31,7 @@ import { SetLabelsDrawer } from "../../modals/SetLabelsDrawer"
 import { AssignTasksDrawer } from "../../modals/AssignTasksDrawer"
 import { RunAIModelsDrawer } from "../../modals/RunAIModelsDrawer"
 import { AcousticIndicesDrawer } from "../../modals/AcousticIndicesDrawer"
+import { RoiDetectorDrawer } from "../../modals/RoiDetectorDrawer"
 import { AudioMetadataDrawer } from "../../modals/AudioMetadataDrawer"
 import { ResampleAudioDrawer } from "../../modals/ResampleAudioDrawer"
 import { downloadFile } from "@/utils/download"
@@ -112,6 +114,8 @@ export function AudiosPage() {
     const [runAIMediaIds, setRunAIMediaIds] = useState<number[]>([])
     const [idxDrawerOpen, setIdxDrawerOpen] = useState(false)
     const [idxMediaIds, setIdxMediaIds] = useState<number[]>([])
+    const [roiDrawerOpen, setRoiDrawerOpen] = useState(false)
+    const [roiMediaIds, setRoiMediaIds] = useState<number[]>([])
     const [metadataMediaId, setMetadataMediaId] = useState<number | null>(null)
     const [resampleMediaIds, setResampleMediaIds] = useState<number[]>([])
     const audioInputRef = useRef<HTMLInputElement>(null)
@@ -487,6 +491,25 @@ export function AudiosPage() {
                                                     setIdxDrawerOpen(true)
                                                 },
                                             },
+                                            {
+                                                key: "roi-detector",
+                                                icon: <ScanSearch size={14} />,
+                                                label: "ROI Detector",
+                                                disabled: !canRunAcousticAnalysisSelection || audioActionDisabled,
+                                                title: !canRunAcousticAnalysisSelection
+                                                    ? "You do not have permission to run ROI detector"
+                                                    : audioActionBlockedByMediaType
+                                                        ? "ROI detector is available for audio files only"
+                                                        : "Detect regions of interest (ROI) for the selected audio files",
+                                                onClick: () => {
+                                                    if (audioActionBlockedByMediaType) {
+                                                        message.warning("ROI detector is available for audio files only.")
+                                                        return
+                                                    }
+                                                    setRoiMediaIds(selectedIds)
+                                                    setRoiDrawerOpen(true)
+                                                },
+                                            },
                                         ]}
                                     >
                                         <ESButton
@@ -680,6 +703,21 @@ export function AudiosPage() {
                 mediaIds={idxMediaIds}
                 projectId={currentProjectId ? Number(currentProjectId) : null}
                 onClose={() => { setIdxDrawerOpen(false); setIdxMediaIds([]); }}
+                onSuccess={refresh}
+            />
+
+            <RoiDetectorDrawer
+                open={roiDrawerOpen}
+                mediaIds={roiMediaIds}
+                projectId={currentProjectId ? Number(currentProjectId) : null}
+                maxFrequencyHint={(() => {
+                    const nyquists = rows
+                        .filter((row) => roiMediaIds.includes(Number(row.media_id)))
+                        .map((row) => Number(row.sampling_rate_hz) / 2)
+                        .filter((nyq) => Number.isFinite(nyq) && nyq > 2)
+                    return nyquists.length > 0 ? Math.min(...nyquists) : null
+                })()}
+                onClose={() => { setRoiDrawerOpen(false); setRoiMediaIds([]); }}
                 onSuccess={refresh}
             />
 

@@ -763,3 +763,238 @@ class TestAnalysisServiceAcousticIndex:
             assert result["stored_count"] == 3
             assert "ACI_sum" in result
             mock_log_repo.create_from_results.assert_called_once()
+
+
+def test_run_roi_detector_allows_full_time_window_and_batch_without_selection(monkeypatch):
+    mock_redis = AsyncMock()
+    mock_redis.enqueue_task = AsyncMock()
+    mock_redis.aclose = AsyncMock()
+
+    async def override_redis():
+        yield mock_redis
+
+    monkeypatch.setattr(
+        "app.services.analysis_service.AnalysisService._get_media_context",
+        lambda _self, _session, _media: {"duration_s": 510, "nyquist_hz": 24000, "channel_num": 1},
+    )
+    app.dependency_overrides[get_task_publisher] = override_redis
+    try:
+        mock_session.get.return_value = mock_media
+
+        # Player call with full recording window (must not be blocked unlike template_matching)
+        resp_single = client.post(
+            INDICES_RUN_URL,
+            json={
+                "project_id": 1,
+                "media_ids": [1],
+                "selection": {
+                    "min_time": 0,
+                    "max_time": 510,
+                    "min_frequency": 4500,
+                    "max_frequency": 8000,
+                },
+                "channel": "mono",
+                "indices": [
+                    {
+                        "analysis_type": "roi_detector",
+                        "params": {"min_freq": 4500, "max_freq": 8000, "tlen": 2.0, "th": 0.0},
+                    }
+                ],
+            },
+        )
+        assert resp_single.status_code == 200
+        assert resp_single.json()["data"]["failed"] == []
+        assert resp_single.json()["data"]["queued"][0]["type"] == "roi_detector"
+
+        # Dashboard batch call without selection
+        resp_batch = client.post(
+            INDICES_RUN_URL,
+            json={
+                "project_id": 1,
+                "media_ids": [1, 2],
+                "indices": [
+                    {
+                        "analysis_type": "roi_detector",
+                        "params": {"min_freq": 4500, "max_freq": 8000, "tlen": 1.5, "th": 0.1},
+                    }
+                ],
+            },
+        )
+        assert resp_batch.status_code == 200
+        data_batch = resp_batch.json()["data"]
+        assert data_batch["failed"] == []
+        assert data_batch["queued"][0]["type"] == "roi_detector"
+        assert data_batch["queued"][0]["total"] == 2
+        assert len(mock_redis.enqueue_task.call_args_list[-1].kwargs["media_items"]) == 2
+    finally:
+        app.dependency_overrides.pop(get_task_publisher, None)
+
+
+def test_run_roi_detector_validation_errors():
+    mock_session.get.return_value = mock_media
+
+    invalid_payloads = [
+        {"min_freq": 8000, "max_freq": 4000, "tlen": 2.0, "th": 0.0},
+        {"min_freq": 1000, "max_freq": 8000, "tlen": 0.0, "th": 0.0},
+        {"min_freq": 1000, "max_freq": 8000, "tlen": 2.0, "th": -1.0},
+        {"max_freq": 8000},
+        {"min_freq": 1000, "max_freq": 8000, "unknown": 123},
+    ]
+    for params in invalid_payloads:
+        response = client.post(
+            INDICES_RUN_URL,
+            json={
+                "project_id": 1,
+                "media_ids": [1],
+                "indices": [{"analysis_type": "roi_detector", "params": params}],
+            },
+        )
+        assert response.status_code == 422
+
+
+def test_run_roi_detector_mixed_nyquist_batch_skips_invalid_media(monkeypatch):
+    mock_redis = AsyncMock()
+    mock_redis.enqueue_task = AsyncMock()
+    mock_redis.aclose = AsyncMock()
+
+    async def override_redis():
+        yield mock_redis
+
+    def mock_context(_self, _session, media):
+        if media.media_id == 1:
+            return {"duration_s": 10, "nyquist_hz": 24000, "channel_num": 1}
+        return {"duration_s": 10, "nyquist_hz": 4000, "channel_num": 1}
+
+    monkeypatch.setattr(
+        "app.services.analysis_service.AnalysisService._get_media_context",
+        mock_context,
+    )
+    monkeypatch.setattr(
+        mock_session,
+        "get",
+        lambda _model, mid: Media(
+            media_id=mid,
+            media_type="audio",
+            filename=f"{mid}.wav",
+            directory="2024/01/01",
+            audio_setting_id=1,
+            uploader_id=1,
+        ),
+    )
+    app.dependency_overrides[get_task_publisher] = override_redis
+    try:
+        response = client.post(
+            INDICES_RUN_URL,
+            json={
+                "project_id": 1,
+                "media_ids": [1, 2],
+                "indices": [
+                    {
+                        "analysis_type": "roi_detector",
+                        "params": {"min_freq": 5000, "max_freq": 8000, "tlen": 2.0, "th": 0.0},
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert len(data["queued"]) == 1
+        assert data["queued"][0]["total"] == 1
+        assert len(data["failed"]) == 1
+        assert data["failed"][0]["media_id"] == 2
+        assert "Nyquist" in data["failed"][0]["reason"]
+    finally:
+        app.dependency_overrides.pop(get_task_publisher, None)
+
+
+def test_run_roi_detector_denies_unauthorized_user():
+    non_admin = User(
+        user_id=99,
+        username="viewer",
+        name="Viewer",
+        email="viewer@example.com",
+        password="hashed",
+        active=True,
+        role_id=2,
+    )
+    non_admin.role = Role(role_id=2, name="User")
+    app.dependency_overrides[get_current_user] = lambda: non_admin
+    mock_session.get.return_value = mock_media
+
+    mock_evaluator = MagicMock()
+    mock_evaluator.allows.return_value = True
+    mock_evaluator.require.side_effect = __import__("fastapi").HTTPException(status_code=403, detail="Access denied")
+
+    with patch("app.services.analysis_service.authorization_service.evaluator", return_value=mock_evaluator):
+        response = client.post(
+            INDICES_RUN_URL,
+            json={
+                "project_id": 1,
+                "media_ids": [1],
+                "indices": [
+                    {
+                        "analysis_type": "roi_detector",
+                        "params": {"min_freq": 1000, "max_freq": 8000},
+                    }
+                ],
+            },
+        )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["queued"] == []
+    assert data["failed"][0]["media_id"] == 1
+    assert "403" in data["failed"][0]["reason"] or "Access denied" in data["failed"][0]["reason"]
+
+
+def test_analyze_and_store_roi_detector_offsets_time_and_persists_annotations():
+    session = MagicMock()
+    service = AnalysisService()
+
+    with patch(
+        "app.services.analysis_service.prepare_acoustic_selection",
+        side_effect=lambda path, **_kwargs: Path("/tmp/trimmed.wav"),
+    ) as mock_prepare, patch(
+        "app.services.analysis_service.annotation_repository"
+    ) as mock_ann_repo, patch.object(
+        service.roi_detector,
+        "analyze",
+        return_value={
+            "rois": [{"min_t": 0.5, "max_t": 1.5, "min_f": 4500.0, "max_f": 8000.0}],
+            "effective_min_freq": 4500.0,
+            "effective_max_freq": 8000.0,
+            "sample_rate": 48000,
+            "duration_s": 5.0,
+        },
+    ):
+        result = service.analyze_and_store_roi_detector(
+            session=session,
+            audio_path=Path("/fake/test.wav"),
+            media_id=10,
+            user_id=7,
+            params={"min_freq": 4500, "max_freq": 8000, "tlen": 2.0, "th": 0.1},
+            channel="left",
+            min_time=10.0,
+            max_time=15.0,
+            commit=False,
+        )
+
+    assert mock_prepare.call_args.kwargs["filter_enabled"] is False
+    assert result["stored_count"] == 1
+    assert result["detection_count"] == 1
+    assert "inserted 1 detections" in result["completion_message"]
+    created_annotations = mock_ann_repo.create_batch.call_args.args[1]
+    assert len(created_annotations) == 1
+    ann = created_annotations[0]
+    assert ann.media_id == 10
+    assert ann.creator_id == 7
+    assert ann.creator_type == "roi_detector"
+    assert ann.sound_id == 22
+    assert ann.taxon_id is None
+    assert ann.confidence is None
+    assert ann.min_x == 10.5
+    assert ann.max_x == 11.5
+    assert ann.min_y == 4500.0
+    assert ann.max_y == 8000.0
+    assert "find_rois_cwt" in (ann.comments or "")
+

@@ -81,11 +81,37 @@ class RunAnalysisResponse(SQLModel):
     failed: list[dict] = Field(default_factory=list, description="Models that failed to enqueue")
 
 
+class RoiDetectorParams(SQLModel):
+    """Parameters for scikit-maad find_rois_cwt detection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    min_freq: float = Field(..., ge=1.0, description="Lower frequency limit in Hz (flims[0]).")
+    max_freq: float = Field(..., gt=1.0, description="Upper frequency limit in Hz (flims[1]).")
+    tlen: float = Field(
+        default=2.0,
+        ge=0.01,
+        le=600.0,
+        description="Expected temporal length of the target signal in seconds.",
+    )
+    th: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Threshold applied to binarize the CWT output signal.",
+    )
+
+    @model_validator(mode="after")
+    def validate_frequency_bounds(self) -> "RoiDetectorParams":
+        if self.min_freq >= self.max_freq:
+            raise ValueError("min_freq must be less than max_freq")
+        return self
+
+
 class AcousticIndexJob(SQLModel):
     """Single acoustic calculation request."""
 
     index_id: int | None = Field(default=None, description="Acoustic index type ID")
-    analysis_type: Literal["template_matching", "max_frequency"] | None = Field(
+    analysis_type: Literal["template_matching", "max_frequency", "roi_detector"] | None = Field(
         default=None,
         description="Acoustic analysis type for calculations that do not use index_log",
     )
@@ -95,6 +121,9 @@ class AcousticIndexJob(SQLModel):
     def validate_calculation_target(self) -> "AcousticIndexJob":
         if (self.index_id is None) == (self.analysis_type is None):
             raise ValueError("Exactly one of index_id or analysis_type must be provided")
+        if self.analysis_type == "roi_detector":
+            validated = RoiDetectorParams.model_validate(self.params)
+            self.params = validated.model_dump()
         return self
 
 

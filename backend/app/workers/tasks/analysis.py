@@ -565,24 +565,40 @@ async def analyze_acoustic_index(
             item_filter = item.get("filter_enabled", filter_enabled)
 
             if index_id is None:
-                if item_max_time is None or item_max_freq is None:
-                    raise ValueError("max_time and max_frequency are required for acoustic analysis")
-                res = analysis_service.analyze_acoustic_selection(
-                    session=session,
-                    audio_path=Path(item_audio_path),
-                    media_id=item_media_id,
-                    user_id=queue.user_id,
-                    analysis_type=index_name,
-                    params=params or {},
-                    channel=item_channel,
-                    min_time=float(item_min_time),
-                    max_time=float(item_max_time),
-                    min_frequency=float(item_min_freq),
-                    max_frequency=float(item_max_freq),
-                    filter_enabled=item_filter,
-                    cancellation_token=cancellation_token,
-                    commit=False,
-                )
+                if index_name == "roi_detector":
+                    if item_media_id is None:
+                        raise ValueError("media_id is required for ROI detection")
+                    res = analysis_service.analyze_and_store_roi_detector(
+                        session=session,
+                        audio_path=Path(item_audio_path),
+                        media_id=int(item_media_id),
+                        user_id=queue.user_id,
+                        params=params or {},
+                        channel=item_channel,
+                        min_time=0.0 if item_min_time is None else float(item_min_time),
+                        max_time=None if item_max_time is None else float(item_max_time),
+                        cancellation_token=cancellation_token,
+                        commit=False,
+                    )
+                else:
+                    if item_max_time is None or item_max_freq is None:
+                        raise ValueError("max_time and max_frequency are required for acoustic analysis")
+                    res = analysis_service.analyze_acoustic_selection(
+                        session=session,
+                        audio_path=Path(item_audio_path),
+                        media_id=item_media_id,
+                        user_id=queue.user_id,
+                        analysis_type=index_name,
+                        params=params or {},
+                        channel=item_channel,
+                        min_time=float(item_min_time),
+                        max_time=float(item_max_time),
+                        min_frequency=float(item_min_freq),
+                        max_frequency=float(item_max_freq),
+                        filter_enabled=item_filter,
+                        cancellation_token=cancellation_token,
+                        commit=False,
+                    )
             else:
                 res = analysis_service.analyze_and_store_acoustic_index(
                     session=session,
@@ -611,6 +627,20 @@ async def analyze_acoustic_index(
 
         if len(items) == 1:
             return last_result
+
+        if index_name == "roi_detector":
+            completion_message = (
+                f"ROI detector processed {len(items)} recordings, found and inserted "
+                f"{total_stored_count} detections as annotations."
+                if total_stored_count
+                else f"ROI detector processed {len(items)} recordings. No ROI detections found."
+            )
+            return {
+                "stored_count": total_stored_count,
+                "detection_count": total_stored_count,
+                "completion_message": completion_message,
+                "recordings_count": len(items),
+            }
 
         return {
             "stored_count": total_stored_count,

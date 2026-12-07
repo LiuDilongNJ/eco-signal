@@ -181,3 +181,71 @@ describe("AcousticAnalysisStudioPanel maximum frequency", () => {
         expect(onProcessingChange).toHaveBeenLastCalledWith(false)
     })
 })
+
+describe("AcousticAnalysisStudioPanel ROI detector", () => {
+    it("allows full-time window execution, pre-fills frequencies, submits ROI params, and refreshes on close", async () => {
+        const onSuccess = vi.fn()
+        pollAnalysisQueues.mockResolvedValue({
+            completed: [{
+                queue_id: 9,
+                completed: 1,
+                message: "ROI detector found and inserted 4 detections as annotations.",
+            }],
+            failed: [],
+        })
+
+        render(
+            <AcousticAnalysisStudioPanel
+                mediaId={7}
+                projectId={3}
+                selection={selection}
+                isFullTimeWindow={true}
+                channel="left"
+                onBack={vi.fn()}
+                onSuccess={onSuccess}
+            />,
+        )
+
+        fireEvent.click(screen.getByRole("radio", { name: "ROI Detector" }))
+        expect(
+            screen.getByText("Find region of interest using known estimates of signal length and frequency limits."),
+        ).toBeInTheDocument()
+        expect(screen.getByTitle("ROI Detector documentation")).toHaveAttribute(
+            "href",
+            "https://scikit-maad.github.io/generated/maad.rois.find_rois_cwt.html",
+        )
+        expect(screen.getByLabelText("ROI flims min (Hz)")).toHaveValue("100")
+        expect(screen.getByLabelText("ROI flims max (Hz)")).toHaveValue("8000")
+
+        fireEvent.click(screen.getByRole("button", { name: "Run" }))
+        await waitFor(() => expect(runAcousticIndices).toHaveBeenCalled())
+
+        expect(runAcousticIndices).toHaveBeenCalledWith({
+            project_id: 3,
+            media_ids: [7],
+            selection,
+            channel: "left",
+            indices: [{
+                analysis_type: "roi_detector",
+                params: {
+                    min_freq: 100,
+                    max_freq: 8000,
+                    tlen: 2,
+                    th: 0,
+                },
+            }],
+        })
+        expect(await screen.findByText("ROI Detector: ROI detector found and inserted 4 detections as annotations.")).toBeInTheDocument()
+    })
+
+    it("rejects invalid frequency bounds without submitting", async () => {
+        renderPanel()
+
+        fireEvent.click(screen.getByRole("radio", { name: "ROI Detector" }))
+        const minInput = screen.getByLabelText("ROI flims min (Hz)")
+        fireEvent.change(minInput, { target: { value: "9000" } })
+        fireEvent.click(screen.getByRole("button", { name: "Run" }))
+
+        await waitFor(() => expect(runAcousticIndices).not.toHaveBeenCalled())
+    })
+})

@@ -122,11 +122,11 @@ async def run_acoustic_indices(
     publisher: TaskPublisherDep,
 ):
     """
-    触发声学指数计算任务。 / Trigger acoustic indices calculation jobs.
+    触发声学指数及声学分析计算任务。 / Trigger acoustic index and acoustic analysis calculation jobs.
 
-    对媒体文件异步计算所选声学指数，结果存入 index_log 表。 / Asynchronously computes selected acoustic indices for a media file and stores results in index_log.
+    对媒体文件异步计算所选声学指数（结果存入 index_log 表）或声学分析任务（如 template_matching、max_frequency、roi_detector）。 / Asynchronously computes selected acoustic indices (stored in index_log) or acoustic analyses (such as template_matching, max_frequency, and roi_detector) for media files.
 
-    - 至少须选择一个 index / At least one index must be selected
+    - 至少须选择一个 index 或 analysis_type / At least one index or analysis_type must be selected
     - 需要对媒体文件所在集合有 collection:write 权限（或为管理员/上传者）/ Requires collection:write permission on the collection
 
     通过 GET /queues/{queue_id} 轮询进度。 / Poll progress via GET /queues/{queue_id}.

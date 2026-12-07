@@ -70,9 +70,16 @@ export interface IndexType {
     parameters: AcousticIndexParameter[]
 }
 
+export interface RoiDetectorParams {
+    min_freq: number
+    max_freq: number
+    tlen?: number
+    th?: number
+}
+
 export interface AcousticIndexJob {
     index_id?: number
-    analysis_type?: "template_matching" | "max_frequency"
+    analysis_type?: "template_matching" | "max_frequency" | "roi_detector"
     params: Record<string, string | number | boolean | null>
 }
 

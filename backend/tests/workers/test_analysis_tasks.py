@@ -244,3 +244,72 @@ class TestAnalysisTasksAdditional:
 
         assert "error" in result
         assert queue.status == 3
+
+    async def test_analyze_acoustic_index_dispatches_roi_detector_single_and_batch(self):
+        mock_session = MagicMock()
+        queue = MagicMock(spec=Queue, queue_id=1, user_id=5)
+        mock_session.get.return_value = queue
+
+        mock_service = MagicMock()
+        mock_service.analyze_and_store_roi_detector.return_value = {
+            "stored_count": 3,
+            "detection_count": 3,
+            "completion_message": "ROI detector found and inserted 3 detections as annotations.",
+        }
+
+        with patch("app.workers.tasks.analysis.Session", return_value=mock_session):
+            mock_session.__enter__ = MagicMock(return_value=mock_session)
+            mock_session.__exit__ = MagicMock(return_value=False)
+            with patch("app.workers.tasks.analysis.analysis_service", mock_service):
+                single_result = await analyze_acoustic_index(
+                    ctx={},
+                    queue_id=1,
+                    audio_path="test.wav",
+                    media_id=10,
+                    index_id=None,
+                    index_name="roi_detector",
+                    params={"min_freq": 1000, "max_freq": 8000, "tlen": 2.0, "th": 0.0},
+                    channel="left",
+                    min_time=0,
+                    max_time=None,
+                    min_frequency=1000,
+                    max_frequency=None,
+                )
+
+        assert single_result["status"] == "completed"
+        assert single_result["detection_count"] == 3
+        assert "inserted 3 detections" in single_result["message"]
+        call_kwargs = mock_service.analyze_and_store_roi_detector.call_args.kwargs
+        assert call_kwargs["max_time"] is None
+
+        queue_batch = MagicMock(spec=Queue, queue_id=2, user_id=5)
+        queue_batch.total = 2
+        queue_batch.completed = 0
+        mock_session.get.return_value = queue_batch
+        mock_service.analyze_and_store_roi_detector.reset_mock()
+        mock_service.analyze_and_store_roi_detector.side_effect = [
+            {"stored_count": 2, "detection_count": 2, "completion_message": "2"},
+            {"stored_count": 4, "detection_count": 4, "completion_message": "4"},
+        ]
+
+        with patch("app.workers.tasks.analysis.Session", return_value=mock_session):
+            mock_session.__enter__ = MagicMock(return_value=mock_session)
+            mock_session.__exit__ = MagicMock(return_value=False)
+            with patch("app.workers.tasks.analysis.analysis_service", mock_service):
+                batch_result = await analyze_acoustic_index(
+                    ctx={},
+                    queue_id=2,
+                    media_items=[
+                        {"media_id": 10, "audio_path": "a.wav", "channel": "left", "min_time": 0, "max_time": None},
+                        {"media_id": 11, "audio_path": "b.wav", "channel": "mono", "min_time": 0, "max_time": 30},
+                    ],
+                    index_id=None,
+                    index_name="roi_detector",
+                    params={"min_freq": 1000, "max_freq": 8000, "tlen": 2.0, "th": 0.0},
+                )
+
+        assert batch_result["status"] == "completed"
+        assert batch_result["stored_count"] == 6
+        assert batch_result["recordings_count"] == 2
+        assert "processed 2 recordings, found and inserted 6 detections" in batch_result["message"]
+        assert queue_batch.completed == 2

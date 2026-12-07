@@ -808,6 +808,9 @@ export function annotationCreatorTypeBadgeLabel(creatorType: string | null | und
         template_matching: "Template Matching",
         "template-matching": "Template Matching",
         templatematching: "Template Matching",
+        roi_detector: "ROI Detector",
+        "roi-detector": "ROI Detector",
+        roidetector: "ROI Detector",
         user: "USER",
     }
     if (map[t]) return map[t]
@@ -816,6 +819,7 @@ export function annotationCreatorTypeBadgeLabel(creatorType: string | null | und
     if (t.includes("batdetect")) return `BatDetect V${version}`
     if (t.includes("insects")) return `Insects V${version}`
     if (t.includes("template") && t.includes("matching")) return "Template Matching"
+    if (t.includes("roi") && t.includes("detector")) return "ROI Detector"
     const compact = t.replace(/[^a-z0-9]+/gi, "").slice(0, 6)
     return `${(compact || t).toUpperCase()} V${version}`
 }
