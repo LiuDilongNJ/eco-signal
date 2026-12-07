@@ -349,6 +349,25 @@ export function resolveSpectrogramViewStart(durationS: number, centerSec: number
     return snapTimeSec(clamp(centerSec - win / 2, 0, maxS), dur)
 }
 
+/**
+ * 以锚点时间放置可见窗，并尽量保持锚点在窗内的相对位置。
+ * 窗被录音时长夹住时，锚点仍留在窗内。
+ */
+export function spectrogramViewStartAtFraction(
+    durationS: number,
+    anchorSec: number,
+    windowSec: number,
+    anchorFraction: number,
+): number {
+    const dur = durationS > 0 ? durationS : 1
+    const minWin = spectrogramMinWindowSec(dur)
+    const win = clamp(windowSec > 0 ? windowSec : minWin, minWin, dur)
+    const maxS = Math.max(0, dur - win)
+    const anchor = snapTimeSec(clamp(anchorSec, 0, dur), dur)
+    const frac = clamp(anchorFraction, 0, 1)
+    return snapTimeSec(clamp(anchor - frac * win, 0, maxS), dur)
+}
+
 export function parseSpectrogramZoomFactor(raw: string | null | undefined, fallback = SPECTROGRAM_ZOOM_FACTOR_DEFAULT): number {
     const n = raw != null ? Number(raw) : NaN
     if (!Number.isFinite(n)) return fallback

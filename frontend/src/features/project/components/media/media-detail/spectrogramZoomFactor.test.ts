@@ -4,6 +4,7 @@ import {
     commitSpectrogramZoomFactorDraft,
     nextWindowByZoomFactor,
     parseSpectrogramZoomFactor,
+    spectrogramViewStartAtFraction,
     SPECTROGRAM_ZOOM_FACTOR_DEFAULT,
     SPECTROGRAM_ZOOM_FACTOR_MAX,
     SPECTROGRAM_ZOOM_FACTOR_MIN,
@@ -33,5 +34,15 @@ describe("spectrogram zoom factor", () => {
         const factor = 1.6
         const zoomedIn = nextWindowByZoomFactor(original, factor, "in")
         expect(nextWindowByZoomFactor(zoomedIn, factor, "out")).toBeCloseTo(original)
+    })
+
+    it("keeps the playback anchor at the same fraction instead of the audio start", () => {
+        expect(spectrogramViewStartAtFraction(100, 40, 20, 0.25)).toBeCloseTo(35)
+        expect(spectrogramViewStartAtFraction(100, 40, 20, 0)).toBeCloseTo(40)
+    })
+
+    it("keeps the playback anchor inside the window when it sits near either edge", () => {
+        expect(spectrogramViewStartAtFraction(100, 2, 20, 0.9)).toBe(0)
+        expect(spectrogramViewStartAtFraction(100, 95, 20, 0.1)).toBeCloseTo(80)
     })
 })

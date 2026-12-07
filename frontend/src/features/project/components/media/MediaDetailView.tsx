@@ -232,6 +232,7 @@ import {
     snapTimeSec,
     resolveSpectrogramZoomWindow,
     resolveSpectrogramViewStart,
+    spectrogramViewStartAtFraction,
     parseSpectrogramZoomFactor,
     commitSpectrogramZoomFactorDraft,
     nextWindowByZoomFactor,
@@ -6506,10 +6507,19 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
         if (!(dur > 0) || !(w > 0)) return
 
         const appliedWin = windowSecFromPxPerSec(dur, w, next)
-        const { zp: nextZp } = resolveSpectrogramZoomWindow(dur, appliedWin)
+        const { win, zp: nextZp } = resolveSpectrogramZoomWindow(dur, appliedWin)
 
-        // 从 0 开始重新应用密度，恢复完整频段。
-        const nextVs = 0
+        // 按当前播放位置缩放：播放头留在原时间，并尽量留在原来的横向位置。
+        const playhead = snapTimeSec(clamp(getLivePlaybackTime(), 0, dur), dur)
+        const currentWindow = specWindowSec > 0 ? specWindowSec : dur
+        const playheadInView =
+            currentWindow > 0 &&
+            playhead >= specViewStart - 1e-6 &&
+            playhead <= specViewStart + currentWindow + 1e-6
+        const anchorFraction = playheadInView
+            ? clamp((playhead - specViewStart) / currentWindow, 0, 1)
+            : 0.5
+        const nextVs = spectrogramViewStartAtFraction(dur, playhead, win, anchorFraction)
         keepVisibleSpectrogramFreqRef.current = true
         pendingAudioBandpassHzRef.current = null
         spectrogramViewStartRef.current = nextVs
@@ -6521,8 +6531,8 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
         setSpectrogramRetryToken((n) => n + 1)
         setAudioReloadToken((n) => n + 1)
         storeSpectrogramZoomPercentCookie(nextZp)
-        audioPreserveTimeRef.current = nextVs
-        syncPlaybackToSpectrogramViewStart(nextVs)
+        audioPreserveTimeRef.current = playhead
+        setPlaybackTime(playhead)
     }
 
     return (
