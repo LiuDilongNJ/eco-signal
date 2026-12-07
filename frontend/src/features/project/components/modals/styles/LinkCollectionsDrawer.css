@@ -191,6 +191,31 @@
     border-bottom: 1px dashed var(--border-light);
 }
 
+.link-partial-choice {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    height: 16px;
+    min-width: 16px;
+    padding: 0 3px;
+    border: 1px solid var(--brand);
+    border-radius: 4px;
+    background: var(--brand-tint);
+    color: var(--brand);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.link-partial-choice:hover {
+    background: var(--brand);
+    color: var(--text-invert);
+}
+
 .link-site-tree .collection-item {
     padding-left: 46px;
 }
