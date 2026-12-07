@@ -1087,14 +1087,15 @@ body.home-route::-webkit-scrollbar {
 .stats-container {
   position: absolute;
   left: 40px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  height: max-content;
+  margin-block: auto;
   z-index: 500;
   display: flex;
   flex-direction: column;
   gap: 10px;
   pointer-events: none;
-  perspective: 1000px;
   max-width: calc(100vw - 24px);
   box-sizing: border-box;
 }
@@ -1102,7 +1103,6 @@ body.home-route::-webkit-scrollbar {
 .stat-card {
   pointer-events: auto;
   background: var(--glass-bg);
-  backdrop-filter: blur(25px) saturate(120%);
   border: var(--card-border);
   width: min(320px, calc(100vw - 24px));
   max-width: 100%;
@@ -1156,6 +1156,14 @@ body.home-route::-webkit-scrollbar {
   transition-delay: 0.8s;
 }
 
+.stats-container.settled .stat-card,
+.stats-container.settled .stat-card:nth-child(n) {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  transition-delay: 0s;
+}
+
 .stat-icon {
   color: var(--brand);
   flex-shrink: 0;
@@ -1176,21 +1184,26 @@ body.home-route::-webkit-scrollbar {
   padding: 0;
 }
 
+/* 首页用 zoom 缩小整页。字号、行高、字距按缩放比取整，避免标题落在半个像素上发糊。 */
 .stat-info .label {
-  font-size: 0.7rem;
+  font-size: 11px;
+  font-size: calc(round(11px * var(--app-stage-scale), 1px) / var(--app-stage-scale));
   color: var(--text-secondary);
   text-transform: uppercase;
-  letter-spacing: 1.5px;
+  letter-spacing: 0.08em;
   font-weight: 700;
-  line-height: 1.4;
+  line-height: 14px;
+  line-height: calc(round(14px * var(--app-stage-scale), 1px) / var(--app-stage-scale));
 }
 
 .stat-info .value {
-  font-size: 1.4rem;
+  font-size: 22px;
+  font-size: calc(round(22px * var(--app-stage-scale), 1px) / var(--app-stage-scale));
   font-weight: 800;
   color: var(--text-main);
-  line-height: 1.1;
-  letter-spacing: -1px;
+  line-height: 24px;
+  line-height: calc(round(24px * var(--app-stage-scale), 1px) / var(--app-stage-scale));
+  letter-spacing: 0;
 }
 
 .premium-marker {

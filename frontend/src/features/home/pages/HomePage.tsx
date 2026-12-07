@@ -20,7 +20,7 @@ import '../styles/HomePage.css';
 import { authUtils, logoutAndRedirectToIndex, readAuthNextFromSearch } from '@/utils/auth';
 import { LoginModal } from '@/components/ui';
 import { projectsApi } from '@/api/endpoints/projects';
-import type { NetworkNodePublic } from '@/api/endpoints/network';
+import type { NetworkNodePublic, NodeStats } from '@/api/endpoints/network';
 import { NAV_BAR_ICON_SIZE } from '@/features/project/components/nav/navBarIconSize';
 import { CustomScrollArea } from '@/components/ui';
 import { useProjectStore } from '@/features/project/stores/useProjectStore';
@@ -244,6 +244,61 @@ const PremiumIcon = (name: string, isSelected: boolean, isLocal: boolean) => L.d
     iconSize: [40, 40]
 });
 
+function MapSummaryStats({ stats, active }: { stats: NodeStats | null; active: boolean }) {
+    const [settled, setSettled] = useState(false)
+
+    useEffect(() => {
+        if (!active) {
+            setSettled(false)
+            return
+        }
+        setSettled(false)
+        // 弹入结束后去掉 transform，避免首页缩小时文字留在位移图层上发糊。
+        const timer = window.setTimeout(() => setSettled(true), 1300)
+        return () => window.clearTimeout(timer)
+    }, [active])
+
+    const className = `stats-container${active ? " active" : ""}${settled ? " settled" : ""}`
+
+    if (!stats) {
+        return (
+            <div className={className}>
+                <div className="stat-card">
+                    <div className="stat-icon stat-icon--empty"><Info size={22} /></div>
+                    <div className="stat-info">
+                        <div className="label">Network</div>
+                        <div className="value">No Data</div>
+                    </div>
+                </div>
+            </div>
+        )
+    }
+
+    const items = [
+        { label: "Users", value: stats.users, icon: <Users size={22} /> },
+        { label: "Projects", value: stats.projects, icon: <FolderKanban size={22} /> },
+        { label: "Collections", value: stats.collections, icon: <Library size={22} /> },
+        { label: "Audios", value: stats.audios, icon: <AudioLines size={22} /> },
+        { label: "Photos", value: stats.photos, icon: <ImageIcon size={22} /> },
+        { label: "Annotations", value: stats.annotations, icon: <ScanLine size={22} /> },
+        { label: "Sites", value: stats.sites, icon: <MapPin size={22} /> },
+    ]
+
+    return (
+        <div className={className}>
+            {items.map((item) => (
+                <div className="stat-card" key={item.label}>
+                    <div className="stat-icon">{item.icon}</div>
+                    <div className="stat-info">
+                        <div className="label">{item.label}</div>
+                        <div className="value">{item.value}</div>
+                    </div>
+                </div>
+            ))}
+        </div>
+    )
+}
+
 export default function HomePage() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -409,9 +464,8 @@ export default function HomePage() {
                 setStatsActive(true);
             }, 100);
             return () => clearTimeout(timer);
-        } else {
-            setStatsActive(false);
         }
+        setStatsActive(false);
     }, [activePage]);
 
     useEffect(() => {
@@ -967,49 +1021,7 @@ export default function HomePage() {
                     <div className="map-brand-overlay">
                         <div className="map-brand-text"><span>ecoSignal</span> Network</div>
                     </div>
-                    {nodeStats ? (
-                        <div className={`stats-container ${statsActive ? 'active' : ''}`}>
-                            <div className="stat-card">
-                                <div className="stat-icon"><Users size={22} /></div>
-                                <div className="stat-info"><div className="label">Users</div><div className="value">{nodeStats.users}</div></div>
-                            </div>
-                            <div className="stat-card">
-                                <div className="stat-icon"><FolderKanban size={22} /></div>
-                                <div className="stat-info"><div className="label">Projects</div><div className="value">{nodeStats.projects}</div></div>
-                            </div>
-                            <div className="stat-card">
-                                <div className="stat-icon"><Library size={22} /></div>
-                                <div className="stat-info"><div className="label">Collections</div><div className="value">{nodeStats.collections}</div></div>
-                            </div>
-                            <div className="stat-card">
-                                <div className="stat-icon"><AudioLines size={22} /></div>
-                                <div className="stat-info"><div className="label">Audios</div><div className="value">{nodeStats.audios}</div></div>
-                            </div>
-                            <div className="stat-card">
-                                <div className="stat-icon"><ImageIcon size={22} /></div>
-                                <div className="stat-info"><div className="label">Photos</div><div className="value">{nodeStats.photos}</div></div>
-                            </div>
-                            <div className="stat-card">
-                                <div className="stat-icon"><ScanLine size={22} /></div>
-                                <div className="stat-info"><div className="label">Annotations</div><div className="value">{nodeStats.annotations}</div></div>
-                            </div>
-                            <div className="stat-card">
-                                <div className="stat-icon"><MapPin size={22} /></div>
-                                <div className="stat-info"><div className="label">Sites</div><div className="value">{nodeStats.sites}</div></div>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className={`stats-container ${statsActive ? 'active' : ''}`}>
-                            <div className="stat-card">
-                                <div className="stat-icon stat-icon--empty"><Info size={22} /></div>
-                                <div className="stat-info">
-                                    <div className="label">Network</div>
-                                    <div className="value">No Data</div>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
+                    <MapSummaryStats stats={nodeStats ?? null} active={statsActive} />
                     <div
                         className="swiper-no-swiping"
                         ref={mapContainerRef}
