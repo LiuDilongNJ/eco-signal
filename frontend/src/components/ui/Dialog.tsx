@@ -30,28 +30,28 @@ export function Dialog({
     const overlayRoot = useStageOverlayRoot()
     const titleId = useId()
     const panelRef = useRef<HTMLDivElement>(null)
-    const previousFocusRef = useRef<HTMLElement | null>(null)
+    const onCloseRef = useRef(onClose)
+    onCloseRef.current = onClose
 
     useEffect(() => {
         if (!open) return
-        previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
         const focusTarget = panelRef.current?.querySelector<HTMLElement>(
-            "button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])",
+            "input:not([disabled]), textarea:not([disabled]), select:not([disabled])",
         )
         ;(focusTarget ?? panelRef.current)?.focus()
 
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Escape") {
-                event.stopImmediatePropagation()
-                onClose()
-            }
+            if (event.key !== "Escape") return
+            event.stopImmediatePropagation()
+            onCloseRef.current()
         }
         window.addEventListener("keydown", handleKeyDown, true)
         return () => {
             window.removeEventListener("keydown", handleKeyDown, true)
-            previousFocusRef.current?.focus()
+            if (previouslyFocused?.isConnected) previouslyFocused.focus()
         }
-    }, [open, onClose])
+    }, [open])
 
     if (!open || !overlayRoot) return null
     const settingsRouteClassName =

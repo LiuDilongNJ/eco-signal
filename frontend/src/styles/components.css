@@ -189,7 +189,7 @@
   display: flex;
   max-height: calc(100% - var(--es-space-8));
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid var(--es-color-border);
   border-radius: var(--es-radius-lg);
   background: var(--es-color-bg-elevated);
