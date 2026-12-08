@@ -1,12 +1,14 @@
 """Unit tests for AnalysisService."""
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlmodel import Session
 
 from app.models import Annotation
 from app.models.media import AudioSetting, Media
+from app.models.model_run import ModelRun
+from app.models.system import MLModel, Queue
 from app.models.taxon import Taxon
 from app.services.analysis_service import AnalysisService
 
@@ -888,3 +890,100 @@ class TestAnalysisService:
             assert merged[0].min_x == 10
             assert merged[0].max_x == 14
             mock_repo.get_by_media_and_creator_type.assert_not_called()
+
+    def test_merge_annotations_preserves_model_run_id(self, service, mock_session):
+        """Merged annotations retain model_run_id from the constituent detections."""
+        with patch("app.services.analysis_service.annotation_repository") as mock_repo:
+            current_a = Annotation(
+                annotation_id=11,
+                media_id=10,
+                creator_id=1,
+                sound_id=6,
+                taxon_id=1,
+                min_x=1.0,
+                max_x=2.0,
+                min_y=1.0,
+                max_y=10.0,
+                confidence=0.6,
+                model_run_id=55,
+                reference=False,
+            )
+            current_b = Annotation(
+                annotation_id=12,
+                media_id=10,
+                creator_id=1,
+                sound_id=6,
+                taxon_id=1,
+                min_x=2.1,
+                max_x=3.0,
+                min_y=1.0,
+                max_y=10.0,
+                confidence=0.8,
+                model_run_id=55,
+                reference=False,
+            )
+            mock_session.exec.return_value.all.return_value = [current_a, current_b]
+
+            count = service.merge_annotations(
+                mock_session,
+                10,
+                "BirdNET-Analyzer 2.4",
+                max_gap=0.5,
+                annotation_ids=[11, 12],
+            )
+
+            assert count == 1
+            merged = mock_repo.create_batch.call_args[0][1]
+            assert merged[0].model_run_id == 55
+
+    @pytest.mark.anyio
+    async def test_enqueue_job_creates_model_run_and_passes_model_run_id(self, service, mock_session):
+        publisher = MagicMock()
+        publisher.enqueue_task = AsyncMock()
+
+        def _refresh(obj):
+            if isinstance(obj, Queue) and obj.queue_id is None:
+                obj.queue_id = 123
+            elif isinstance(obj, ModelRun) and obj.model_run_id is None:
+                obj.model_run_id = 456
+
+        mock_session.refresh.side_effect = _refresh
+        fake_model = MLModel(model_id=9, name="BirdNET-Analyzer", source="birdnet")
+        fake_run = ModelRun(
+            model_run_id=456,
+            model_id=9,
+            model_name="BirdNET-Analyzer",
+            model_version="2.4",
+            user_id=7,
+            project_id=3,
+            queue_id=123,
+            parameters={"min_conf": 0.25},
+            media_count=2,
+            status="pending",
+        )
+
+        with (
+            patch("app.services.analysis_service.model_repository.get_by_name", return_value=fake_model),
+            patch("app.services.analysis_service.model_run_repository.create_run", return_value=fake_run) as mock_create_run,
+        ):
+            detail = await service._enqueue_job(
+                mock_session,
+                publisher,
+                "analyze_birdnet",
+                "birdnet",
+                7,
+                "BirdNET queued",
+                total=2,
+                create_model_run_meta={
+                    "model_name": "BirdNET-Analyzer",
+                    "model_version": "2.4",
+                    "project_id": 3,
+                    "parameters": {"min_conf": 0.25},
+                    "media_count": 2,
+                },
+                media_id=10,
+            )
+
+        assert detail.queue_id == 123
+        mock_create_run.assert_called_once()
+        assert publisher.enqueue_task.call_args.kwargs["model_run_id"] == 456

@@ -87,6 +87,7 @@ import {
     type UpdateAnnotationPayload,
 } from "../../../../api/endpoints/annotations"
 import { tasksApi, type AssignableUserPublic } from "../../../../api/endpoints/tasks"
+import { ModelRunDetailModal } from "../modals/ModelRunDetailModal"
 import {
     readUuidColumnExpanded,
     UUID_COLUMN_WIDTH_COLLAPSED,
@@ -827,6 +828,7 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
     const [editingAnnotationMeta, setEditingAnnotationMeta] = useState<AnnotationPublic | null>(null)
     /** 编辑时 GET 详情内嵌的 reviews */
     const [editingAnnotationReviews, setEditingAnnotationReviews] = useState<AnnotationReviewRead[]>([])
+    const [selectedModelRunId, setSelectedModelRunId] = useState<number | null>(null)
     /**
      * 连续播放时「当前标注」：优先侧栏正在编辑的标注；否则仅表格单选时取该条。
      */
@@ -6307,6 +6309,16 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
                 </span>
             </div>
             <div className="studio-annot-meta-row studio-annot-meta-row--bottom">
+                {editingAnnotationMeta.model_run_id != null ? (
+                    <ESButton
+                        appearance="unstyled"
+                        className="studio-annot-meta-badge studio-annot-meta-badge--run"
+                        title="View model run details"
+                        onClick={() => setSelectedModelRunId(Number(editingAnnotationMeta.model_run_id))}
+                    >
+                        {`Run #${editingAnnotationMeta.model_run_id}`}
+                    </ESButton>
+                ) : null}
                 {editingAnnotationConfidenceValue != null ? (
                     <span
                         className={`studio-annot-meta-badge studio-annot-meta-badge--conf-${annotationConfidenceTier(
@@ -6315,9 +6327,9 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
                     >
                         {`CONF: ${editingAnnotationConfidenceValue.toFixed(4)}`}
                     </span>
-                ) : (
+                ) : editingAnnotationMeta.model_run_id == null ? (
                     <span />
-                )}
+                ) : null}
                 <span
                     className="studio-annot-meta-time"
                     title={editingAnnotationCreationDisplay}
@@ -9010,6 +9022,12 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
                 if (pendingDeleteReview == null) return
                 void handleDeleteReview(pendingDeleteReview)
             }}
+        />
+        <ModelRunDetailModal
+            open={selectedModelRunId != null}
+            modelRunId={selectedModelRunId}
+            projectId={currentProjectId}
+            onClose={() => setSelectedModelRunId(null)}
         />
         </>
     )

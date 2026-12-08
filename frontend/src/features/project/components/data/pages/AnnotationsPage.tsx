@@ -3,7 +3,7 @@ import { Button as ESButton } from "@/components/ui"
  * AnnotationsPage - Annotations 数据页面
  */
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useMemo } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { createUuidColumn } from "../uuidColumn"
@@ -14,37 +14,60 @@ import { ScanLine, ListChecks } from "lucide-react"
 import { AssignTasksDrawer } from "../../modals/AssignTasksDrawer"
 import { AnnotationFormDrawer } from "../../modals/AnnotationFormDrawer"
 import { ConfirmDialog } from "../../modals/ConfirmDialog"
+import { ModelRunDetailModal } from "../../modals/ModelRunDetailModal"
 import { useAnnotationDeletionConfirmation } from "../../modals/useAnnotationDeletionConfirmation"
 import { downloadFile } from "@/utils/download"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
 import { usePermissions } from "@/hooks/usePermissions"
 import { rowCan, selectionCan } from "../rowCapabilities"
 
-const COLUMNS: ColumnDef[] = [
-    { key: "annotation_id", label: "ID", type: "number", width: "80px", sortable: true, filterable: true },
-    createUuidColumn(),
-    { key: "media_name", label: "Media Name", type: "text", width: "180px", sortable: true, filterable: true },
-    { key: "media_type", label: "Media Type", type: "text", width: "150px", sortable: true, filterable: true },
-    { key: "object_type", label: "Object Type", type: "text", width: "130px", sortable: true, filterable: true },
-    { key: "min_x", label: "Min X", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
-    { key: "max_x", label: "Max X", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
-    { key: "min_y", label: "Min Y", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
-    { key: "max_y", label: "Max Y", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
-    { key: "creator_type", label: "Creator Type", type: "text", width: "130px", sortable: true, filterable: true },
-    { key: "soundscape_component", label: "Soundscape", type: "text", width: "130px", sortable: true, filterable: true },
-    { key: "sound_type", label: "Sound Type", type: "text", width: "130px", sortable: true, filterable: true },
-    { key: "taxon_name", label: "Taxon", type: "text", width: "130px", sortable: true, filterable: true },
-    { key: "animal_sound_type", label: "Animal Sound", type: "text", width: "140px", sortable: true, filterable: true },
-    { key: "confidence", label: "Confidence", type: "number", width: "120px", sortable: true, filterable: true, filterType: "numberRange" },
-    { key: "uncertain", label: "Uncertain", type: "boolean", width: "110px", sortable: true, filterable: true },
-    { key: "sound_distance_m", label: "Distance (m)", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
-    { key: "distance_not_estimable", label: "Not Estimable", type: "badge", width: "140px", sortable: true, filterable: true, filterOptions: ["True", "False"] },
-    { key: "individual_num", label: "Indiv. Num", type: "number", width: "110px", sortable: true, filterable: true, filterType: "numberRange" },
-    { key: "reference", label: "Reference", type: "badge", width: "140px", sortable: true, filterable: true, filterOptions: ["True", "False"] },
-    { key: "comments", label: "Comments", type: "text", width: "180px", maxWidth: "180px", sortable: true, filterable: true },
-    { key: "creator_name", label: "Creator", type: "text", width: "140px", sortable: true, filterable: true },
-    { key: "creation_date", label: "Created", type: "date", width: "160px", sortable: true, filterable: true, filterType: "dateRange" },
-]
+function buildAnnotationColumns(onOpenModelRun: (modelRunId: number) => void): ColumnDef[] {
+    return [
+        { key: "annotation_id", label: "ID", type: "number", width: "80px", sortable: true, filterable: true },
+        createUuidColumn(),
+        { key: "media_name", label: "Media Name", type: "text", width: "180px", sortable: true, filterable: true },
+        { key: "media_type", label: "Media Type", type: "text", width: "150px", sortable: true, filterable: true },
+        { key: "object_type", label: "Object Type", type: "text", width: "130px", sortable: true, filterable: true },
+        { key: "min_x", label: "Min X", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
+        { key: "max_x", label: "Max X", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
+        { key: "min_y", label: "Min Y", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
+        { key: "max_y", label: "Max Y", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
+        { key: "creator_type", label: "Creator Type", type: "text", width: "130px", sortable: true, filterable: true },
+        {
+            key: "model_run_id",
+            label: "Model Run ID",
+            type: "number",
+            width: "130px",
+            sortable: true,
+            filterable: true,
+            renderCell: (value) =>
+                value != null ? (
+                    <ESButton
+                        appearance="unstyled"
+                        className="model-run-link-btn"
+                        onClick={() => onOpenModelRun(Number(value))}
+                    >
+                        {`#${String(value)}`}
+                    </ESButton>
+                ) : (
+                    "—"
+                ),
+        },
+        { key: "soundscape_component", label: "Soundscape", type: "text", width: "130px", sortable: true, filterable: true },
+        { key: "sound_type", label: "Sound Type", type: "text", width: "130px", sortable: true, filterable: true },
+        { key: "taxon_name", label: "Taxon", type: "text", width: "130px", sortable: true, filterable: true },
+        { key: "animal_sound_type", label: "Animal Sound", type: "text", width: "140px", sortable: true, filterable: true },
+        { key: "confidence", label: "Confidence", type: "number", width: "120px", sortable: true, filterable: true, filterType: "numberRange" },
+        { key: "uncertain", label: "Uncertain", type: "boolean", width: "110px", sortable: true, filterable: true },
+        { key: "sound_distance_m", label: "Distance (m)", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
+        { key: "distance_not_estimable", label: "Not Estimable", type: "badge", width: "140px", sortable: true, filterable: true, filterOptions: ["True", "False"] },
+        { key: "individual_num", label: "Indiv. Num", type: "number", width: "110px", sortable: true, filterable: true, filterType: "numberRange" },
+        { key: "reference", label: "Reference", type: "badge", width: "140px", sortable: true, filterable: true, filterOptions: ["True", "False"] },
+        { key: "comments", label: "Comments", type: "text", width: "180px", maxWidth: "180px", sortable: true, filterable: true },
+        { key: "creator_name", label: "Creator", type: "text", width: "140px", sortable: true, filterable: true },
+        { key: "creation_date", label: "Created", type: "date", width: "160px", sortable: true, filterable: true, filterType: "dateRange" },
+    ]
+}
 
 function openAnnotationViewTab(projectId: number, mediaId: number, annotationId: number) {
     window.open(
@@ -75,8 +98,11 @@ const FORM_FIELDS: FormFieldDef[] = [
 function applyAnnotationFilters(params: Record<string, unknown>, filters: Record<string, unknown>) {
     Object.entries(filters).forEach(([k, v]) => {
         if (v === "" || v === null || v === undefined) return
-        if (k === "annotation_id") {
-            params.annotation_id = Number(v)
+        if (k === "annotation_id" || k === "model_run_id") {
+            const parsed = Number(v)
+            if (Number.isFinite(parsed)) {
+                params[k] = parsed
+            }
         } else if (k === "creation_date") {
             const [start, end] = String(v).split(",")
             if (start) params.creation_date_from = start
@@ -112,6 +138,9 @@ export function AnnotationsPage() {
     const [editId, setEditId] = useState<number | null>(null)
     const [submitting, setSubmitting] = useState(false)
     const [tableState, setTableState] = useState<TableState | null>(null)
+    const [selectedModelRunId, setSelectedModelRunId] = useState<number | null>(null)
+
+    const columns = useMemo(() => buildAnnotationColumns(setSelectedModelRunId), [])
 
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
@@ -380,7 +409,7 @@ export function AnnotationsPage() {
                         : "You do not have permission to import annotations",
                 }}
                 icon={ScanLine}
-                columns={COLUMNS}
+                columns={columns}
                 rows={rows}
                 formFields={FORM_FIELDS}
                 loading={loading}
@@ -467,9 +496,16 @@ export function AnnotationsPage() {
                 mode="edit"
                 fields={FORM_FIELDS}
                 initialData={editData}
+                projectId={currentProjectId ? Number(currentProjectId) : null}
                 submitting={submitting}
                 onClose={() => setEditDrawerOpen(false)}
                 onSubmit={handleSubmit}
+            />
+            <ModelRunDetailModal
+                open={selectedModelRunId != null}
+                modelRunId={selectedModelRunId}
+                projectId={currentProjectId ? Number(currentProjectId) : null}
+                onClose={() => setSelectedModelRunId(null)}
             />
         </>
     )

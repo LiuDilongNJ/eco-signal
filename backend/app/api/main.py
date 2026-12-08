@@ -2,11 +2,11 @@ from fastapi import APIRouter
 
 from app.api.routes import (
     analysis,
-    audio_resampling_jobs,
     annotations,
+    audio_resampling_jobs,
     cameras,
-    collections,
     collection_bundle_exports,
+    collections,
     data_imports,
     files,
     geo,
@@ -19,6 +19,7 @@ from app.api.routes import (
     media,
     menus,
     microphones,
+    model_runs,
     models,
     network,
     operation_logs,
@@ -61,6 +62,7 @@ api_router.include_router(recorders.router_views)
 api_router.include_router(microphones.router)
 api_router.include_router(microphones.router_views)
 api_router.include_router(models.router)
+api_router.include_router(model_runs.router)
 api_router.include_router(licenses.router)
 api_router.include_router(licenses.router_views)
 api_router.include_router(sites.router)

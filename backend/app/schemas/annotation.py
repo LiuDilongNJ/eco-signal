@@ -123,6 +123,7 @@ class AnnotationPublic(SQLModel):
     creator_name: Optional[str] = None
     creator_color: str = "#FFFFFF"
     creator_type: Optional[str] = "user"
+    model_run_id: Optional[int] = None
     confidence: Optional[float] = None
     
     creation_date: datetime

@@ -17,6 +17,7 @@ from app.core.task_cancellation import (
 )
 from app.enums import QueueStatus
 from app.models.system import Queue
+from app.repositories import model_run_repository
 from app.services.analysis_queue_message_cache import cache_analysis_queue_message
 from app.services.analysis_service import analysis_service
 from app.workers.exceptions import TaskRetryError
@@ -76,14 +77,40 @@ def _update_annotation_count_after_merge(
     result["annotation_count"] = merge_count if keep_merged_only else original_count + merge_count
 
 
-def _mark_queue_error(queue_id: int, message: str) -> None:
+def _mark_queue_error(queue_id: int, message: str, model_run_id: int | None = None) -> None:
     with Session(engine) as session:
+        now = datetime.datetime.now(datetime.UTC)
         queue = session.get(Queue, queue_id)
         if queue and queue.status in {QueueStatus.PENDING, QueueStatus.RUNNING}:
             queue.status = QueueStatus.ERROR
             queue.error = message
-            queue.stop_time = datetime.datetime.now(datetime.UTC)
-            session.commit()
+            queue.stop_time = now
+        if model_run_id is not None:
+            model_run_repository.mark_finished(
+                session,
+                model_run_id,
+                status="error",
+                ended_at=now,
+                error=message,
+                allowed_statuses={"pending", "running"},
+                commit=False,
+            )
+        session.commit()
+
+
+def _mark_model_run_cancelled(model_run_id: int | None) -> None:
+    if model_run_id is None:
+        return
+    with Session(engine) as session:
+        model_run_repository.mark_finished(
+            session,
+            model_run_id,
+            status="cancelled",
+            ended_at=datetime.datetime.now(datetime.UTC),
+            error=TASK_CANCELLED_MESSAGE,
+            allowed_statuses={"pending", "running"},
+            commit=True,
+        )
 
 
 async def _run_with_queue(
@@ -91,12 +118,13 @@ async def _run_with_queue(
         queue_id: int,
         work_fn: Callable[[Session, Queue], dict[str, Any]],
         cancellation_token: CancellationToken | None = None,
+        model_run_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Common wrapper for analysis tasks.
 
-    Handles queue lifecycle (running -> completed/error) and
-    ModelDownloadError retries so each task only defines its own work logic.
+    Handles queue and model_run lifecycle (running -> completed/error/cancelled)
+    and ModelDownloadError retries so each task only defines its own work logic.
     """
     def _do_work() -> dict[str, Any]:
         with Session(engine) as session:
@@ -109,6 +137,14 @@ async def _run_with_queue(
                 raise TaskCancelledError("Task cancellation requested")
             if cancellation_token is not None:
                 cancellation_token.raise_if_cancelled()
+
+            if model_run_id is not None:
+                model_run_repository.mark_running(
+                    session,
+                    model_run_id,
+                    started_at=datetime.datetime.now(datetime.UTC),
+                    commit=True,
+                )
 
             logger.info(f"Starting {task_name} analysis for queue {queue_id}")
 
@@ -130,11 +166,20 @@ async def _run_with_queue(
                         exc_info=True,
                     )
 
+            now = datetime.datetime.now(datetime.UTC)
             queue.status = QueueStatus.COMPLETED
             if not isinstance(queue.total, int) or queue.total <= 0:
                 queue.total = 1
             queue.completed = queue.total
-            queue.stop_time = datetime.datetime.now(datetime.UTC)
+            queue.stop_time = now
+            if model_run_id is not None:
+                model_run_repository.mark_finished(
+                    session,
+                    model_run_id,
+                    status="completed",
+                    ended_at=now,
+                    commit=False,
+                )
             session.commit()
 
             return {"queue_id": queue.queue_id, "status": "completed", **result}
@@ -143,10 +188,11 @@ async def _run_with_queue(
         return await asyncio.to_thread(_do_work)
     except TaskCancelledError:
         logger.info(f"{task_name} cancellation completed for queue {queue_id}")
+        _mark_model_run_cancelled(model_run_id)
         raise
     except asyncio.CancelledError:
         logger.warning(f"{task_name} cancelled for queue {queue_id}")
-        _mark_queue_error(queue_id, f"{task_name} task cancelled by worker shutdown")
+        _mark_queue_error(queue_id, f"{task_name} task cancelled by worker shutdown", model_run_id=model_run_id)
         raise
     except ModelDownloadError as e:
         logger.warning(f"{task_name} model download error for queue {queue_id}, retrying: {e}")
@@ -154,11 +200,13 @@ async def _run_with_queue(
             queue = session.get(Queue, queue_id)
             if queue:
                 queue.status = QueueStatus.PENDING
-                session.commit()
+            if model_run_id is not None:
+                model_run_repository.mark_pending(session, model_run_id, commit=False)
+            session.commit()
         raise TaskRetryError(str(e), defer=_MODEL_RETRY_DEFER)
     except Exception as e:
         logger.exception(f"{task_name} failed for queue {queue_id}")
-        _mark_queue_error(queue_id, str(e))
+        _mark_queue_error(queue_id, str(e), model_run_id=model_run_id)
         return {"error": str(e)}
 
 
@@ -182,6 +230,7 @@ async def analyze_birdnet(
         merge_enabled: bool = False,
         merge_max_gap: float = 0.0,
         merge_keep_only: bool = False,
+        model_run_id: int | None = None,
 ) -> dict[str, Any]:
     """BirdNET analysis task. Executed by ARQ Worker in background."""
     cancellation_token = ctx.get("cancellation_token")
@@ -239,6 +288,7 @@ async def analyze_birdnet(
                     week=item_week,
                     locale=locale,
                     top_n=top_n,
+                    model_run_id=model_run_id,
                     cancellation_token=cancellation_token,
                     commit=False,
                 )
@@ -305,7 +355,7 @@ async def analyze_birdnet(
             "recordings_count": len(items),
         }
 
-    return await _run_with_queue("BirdNET", queue_id, work, cancellation_token)
+    return await _run_with_queue("BirdNET", queue_id, work, cancellation_token, model_run_id=model_run_id)
 
 
 async def analyze_batdetect(
@@ -320,6 +370,7 @@ async def analyze_batdetect(
         merge_max_gap: float = 0.0,
         merge_keep_only: bool = False,
         max_duration: float | None = None,
+        model_run_id: int | None = None,
 ) -> dict[str, Any]:
     """Batdetect2 analysis task. Executed by ARQ Worker in background."""
     cancellation_token = ctx.get("cancellation_token")
@@ -359,6 +410,7 @@ async def analyze_batdetect(
                 creator_id=queue.user_id,
                 detection_threshold=detection_threshold,
                 chunk_size=chunk_size,
+                model_run_id=model_run_id,
                 cancellation_token=cancellation_token,
                 commit=False,
                 max_duration=item_max_duration,
@@ -405,7 +457,7 @@ async def analyze_batdetect(
             "recordings_count": len(items),
         }
 
-    return await _run_with_queue("batdetect2", queue_id, work, cancellation_token)
+    return await _run_with_queue("batdetect2", queue_id, work, cancellation_token, model_run_id=model_run_id)
 
 
 async def analyze_insects(
@@ -420,6 +472,7 @@ async def analyze_insects(
         merge_enabled: bool = False,
         merge_max_gap: float = 0.0,
         merge_keep_only: bool = False,
+        model_run_id: int | None = None,
 ) -> dict[str, Any]:
     """insects-base-cnn10-96k-t analysis task. Executed by ARQ Worker in background."""
     cancellation_token = ctx.get("cancellation_token")
@@ -460,6 +513,7 @@ async def analyze_insects(
                 window_size=window_size,
                 stride_length=stride_length,
                 max_freq=item_max_freq,
+                model_run_id=model_run_id,
                 cancellation_token=cancellation_token,
                 commit=False,
             )
@@ -505,7 +559,7 @@ async def analyze_insects(
             "recordings_count": len(items),
         }
 
-    return await _run_with_queue("insects", queue_id, work, cancellation_token)
+    return await _run_with_queue("insects", queue_id, work, cancellation_token, model_run_id=model_run_id)
 
 
 async def analyze_acoustic_index(
@@ -525,6 +579,7 @@ async def analyze_acoustic_index(
         max_frequency: str | int | float | None = None,
         log_id: int | None = None,
         filter_enabled: bool = False,
+        model_run_id: int | None = None,
 ) -> dict[str, Any]:
     """Generic acoustic index analysis task. Executed by ARQ Worker in background."""
     cancellation_token = ctx.get("cancellation_token")
@@ -577,6 +632,7 @@ async def analyze_acoustic_index(
                         channel=item_channel,
                         min_time=0.0 if item_min_time is None else float(item_min_time),
                         max_time=None if item_max_time is None else float(item_max_time),
+                        model_run_id=model_run_id,
                         cancellation_token=cancellation_token,
                         commit=False,
                     )
@@ -596,6 +652,7 @@ async def analyze_acoustic_index(
                         min_frequency=float(item_min_freq),
                         max_frequency=float(item_max_freq),
                         filter_enabled=item_filter,
+                        model_run_id=model_run_id,
                         cancellation_token=cancellation_token,
                         commit=False,
                     )
@@ -648,4 +705,4 @@ async def analyze_acoustic_index(
             "recordings_count": len(items),
         }
 
-    return await _run_with_queue(index_name, queue_id, work, cancellation_token)
+    return await _run_with_queue(index_name, queue_id, work, cancellation_token, model_run_id=model_run_id)

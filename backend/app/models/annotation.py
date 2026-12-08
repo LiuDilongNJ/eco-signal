@@ -76,6 +76,12 @@ class Annotation(AnnotationBase, table=True):
         ondelete="CASCADE",
         index=True
     )
+    model_run_id: Optional[int] = Field(
+        default=None,
+        foreign_key="model_run.model_run_id",
+        ondelete="RESTRICT",
+        index=True,
+    )
     creation_date: datetime = Field(default_factory=datetime.utcnow, index=True)
     
     # Relationships

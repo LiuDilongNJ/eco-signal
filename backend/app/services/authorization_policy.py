@@ -31,6 +31,7 @@ class AuthorizationAction(StrEnum):
     TASK_VIEW = "task.view"
     INDEX_LOG_DELETE = "index_log.delete"
     QUEUE_DELETE = "queue.delete"
+    MODEL_RUN_DELETE = "model_run.delete"
 
 
 @dataclass(frozen=True)
@@ -81,4 +82,5 @@ AUTHORIZATION_POLICIES: dict[AuthorizationAction, AuthorizationPolicy] = {
     AuthorizationAction.TASK_VIEW: AuthorizationPolicy("collection", "write", allow_owner=True),
     AuthorizationAction.INDEX_LOG_DELETE: AuthorizationPolicy("collection", "write", allow_owner=True),
     AuthorizationAction.QUEUE_DELETE: AuthorizationPolicy(allow_owner=True),
+    AuthorizationAction.MODEL_RUN_DELETE: AuthorizationPolicy("project", "write", allow_owner=True, project_scoped=True),
 }

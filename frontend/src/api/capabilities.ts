@@ -43,6 +43,11 @@ export interface TaskCapabilities { delete: boolean }
 export interface IndexLogCapabilities { delete: boolean }
 export interface QueueCapabilities { delete: boolean }
 
+export interface ModelRunCapabilities {
+    delete: boolean
+    delete_annotations: boolean
+}
+
 export interface UserCapabilities {
     edit: boolean
     delete: boolean
@@ -61,6 +66,7 @@ export type CapabilityName =
     | keyof TaskCapabilities
     | keyof IndexLogCapabilities
     | keyof QueueCapabilities
+    | keyof ModelRunCapabilities
     | keyof UserCapabilities
 
 export type CapabilityValues = Partial<Record<CapabilityName, boolean>>

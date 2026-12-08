@@ -141,7 +141,7 @@ _ANNOTATION_EXPORT_COLUMNS = [
     CsvColumn("annotation_id"), CsvColumn("uuid"),
     CsvColumn("media_name"), CsvColumn("media_type"), CsvColumn("min_x"),
     CsvColumn("max_x"), CsvColumn("min_y"),
-    CsvColumn("max_y"), CsvColumn("creator_type"),
+    CsvColumn("max_y"), CsvColumn("creator_type"), CsvColumn("model_run_id"),
     CsvColumn("object_type"), CsvColumn("soundscape_component"), CsvColumn("sound_type"),
     CsvColumn("taxon_scientific_name"), CsvColumn("animal_sound_type"),
     CsvColumn("confidence"), CsvColumn("uncertain"),

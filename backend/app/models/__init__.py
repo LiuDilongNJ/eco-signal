@@ -51,6 +51,7 @@ from app.models.project import Project, ProjectBase, ProjectCollection, ProjectC
 # Sites & Geography
 from app.models.site import IucnGet, Site, SiteBase, SiteCollection, SiteProject, IhoSeaArea
 # System Management
+from app.models.model_run import ModelRun
 from app.models.system import FileUpload, MLModel, News, Queue, Setting
 # Tasks
 from app.models.task import Task
@@ -115,6 +116,7 @@ __all__ = [
     "IndexLog",
     # System Management
     "MLModel",
+    "ModelRun",
     "Queue",
     "News",
     "Setting",

@@ -54,6 +54,11 @@ class QueueCapabilities(SQLModel):
     delete: bool = False
 
 
+class ModelRunCapabilities(SQLModel):
+    delete: bool = False
+    delete_annotations: bool = False
+
+
 class UserCapabilities(SQLModel):
     edit: bool = False
     delete: bool = False

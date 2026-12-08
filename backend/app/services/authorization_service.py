@@ -15,6 +15,7 @@ from app.schemas.capability import (
     CollectionCapabilities,
     IndexLogCapabilities,
     MediaCapabilities,
+    ModelRunCapabilities,
     ProjectCapabilities,
     QueueCapabilities,
     ReviewCapabilities,
@@ -219,6 +220,24 @@ class AuthorizationEvaluator:
             AuthorizationAction.QUEUE_DELETE,
             AuthorizationSubject(owner_id=user_id),
         ))
+
+    def model_run_capabilities(
+        self,
+        *,
+        user_id: int | None,
+        annotation_count: int = 0,
+        can_delete_annotations: bool = False,
+    ) -> ModelRunCapabilities:
+        return ModelRunCapabilities(
+            delete=(
+                annotation_count == 0
+                and self.allows(
+                    AuthorizationAction.MODEL_RUN_DELETE,
+                    AuthorizationSubject(owner_id=user_id),
+                )
+            ),
+            delete_annotations=annotation_count > 0 and can_delete_annotations,
+        )
 
     def user_capabilities(
         self,

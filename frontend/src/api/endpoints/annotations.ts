@@ -40,6 +40,7 @@ export interface AnnotationPublic {
     creator_name?: string | null
     creator_color?: string | null
     creator_type?: string | null
+    model_run_id?: number | null
     confidence?: number | null
     creation_date?: string | null
     /** 分配给当前用户的任务摘要；有声谱图斜线待办提示，提交 review 后通常不再展示 */

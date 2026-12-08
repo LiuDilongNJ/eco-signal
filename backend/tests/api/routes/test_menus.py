@@ -27,6 +27,7 @@ EXPECTED_MENU_ORDER = [
     "Reviews",
     "Tasks",
     "Index Logs",
+    "Model Logs",
     "Queue",
 ]
 
@@ -184,6 +185,7 @@ class TestCurrentUserMenuItems:
         assert _visible_names(r.json()) == {
             "Projects",
             "Collections",
+            "Model Logs",
             "Queue",
             "Index Logs",
         }
@@ -211,7 +213,7 @@ class TestCurrentUserMenuItems:
         r = client.get(_menu_url(project.project_id), headers=_headers_for_user(user))
 
         assert r.status_code == 200
-        assert _visible_names(r.json()) == visible_menus | {"Queue", "Index Logs"}
+        assert _visible_names(r.json()) == visible_menus | {"Model Logs", "Queue", "Index Logs"}
 
     @pytest.mark.parametrize("permission_name", ["media:write", "review:write"])
     def test_task_menu_requires_media_or_review_write(
@@ -229,6 +231,7 @@ class TestCurrentUserMenuItems:
         assert r.status_code == 200
         visible = _visible_names(r.json())
         assert "Tasks" in visible
+        assert "Model Logs" in visible
         assert "Queue" in visible
         assert "Index Logs" in visible
 
@@ -253,7 +256,7 @@ class TestCurrentUserMenuItems:
         r = client.get(_menu_url(project.project_id), headers=_headers_for_user(user))
 
         assert r.status_code == 200
-        assert _visible_names(r.json()) == visible_menus | {"Queue", "Index Logs"}
+        assert _visible_names(r.json()) == visible_menus | {"Model Logs", "Queue", "Index Logs"}
 
     def test_menu_permissions_do_not_leak_from_another_project(
         self,
@@ -271,7 +274,7 @@ class TestCurrentUserMenuItems:
         r = client.get(_menu_url(target_project.project_id), headers=_headers_for_user(user))
 
         assert r.status_code == 200
-        assert _visible_names(r.json()) == {"Annotations", "Queue", "Index Logs"}
+        assert _visible_names(r.json()) == {"Annotations", "Model Logs", "Queue", "Index Logs"}
 
     def test_admin_with_project_id_hides_collection_scoped_menus_when_project_has_no_collections(
         self,
@@ -294,6 +297,7 @@ class TestCurrentUserMenuItems:
         assert _visible_names(r.json()) == {
             "Projects",
             "Collections",
+            "Model Logs",
             "Queue",
             "Index Logs",
         }
@@ -313,6 +317,7 @@ class TestCurrentUserMenuItems:
         assert _visible_names(r.json()) == {
             "Projects",
             "Collections",
+            "Model Logs",
             "Queue",
             "Index Logs",
         }
@@ -346,7 +351,7 @@ class TestCurrentUserMenuItems:
         r = client.get(_menu_url(target_project.project_id), headers=_headers_for_user(user))
 
         assert r.status_code == 200
-        assert _visible_names(r.json()) == {"Queue", "Index Logs"}
+        assert _visible_names(r.json()) == {"Model Logs", "Queue", "Index Logs"}
 
     def test_project_write_on_other_project_hides_manage_menus_for_target_project(
         self,
@@ -398,6 +403,7 @@ class TestCurrentUserMenuItems:
             "Annotations",
             "Reviews",
             "Tasks",
+            "Model Logs",
             "Queue",
             "Index Logs",
         }.issubset(visible)
@@ -495,7 +501,7 @@ class TestCurrentUserMenuItems:
         r = client.get(_menu_url(project.project_id), headers=_headers_for_user(user))
 
         assert r.status_code == 200
-        assert _visible_names(r.json()) == {"Queue", "Index Logs"}
+        assert _visible_names(r.json()) == {"Model Logs", "Queue", "Index Logs"}
 
     def test_response_has_fixed_order_and_no_numeric_fields(
         self,

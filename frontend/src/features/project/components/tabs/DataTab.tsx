@@ -18,6 +18,7 @@ import {
     ClipboardCheck,
     ListChecks,
     Activity,
+    Cpu,
     ScrollText,
     AudioLines,
     Image,
@@ -42,6 +43,7 @@ import { ReviewsPage } from "../data/pages/ReviewsPage"
 import { TasksPage } from "../data/pages/TasksPage"
 import { QueuePage } from "../data/pages/QueuePage"
 import { IndexLogsPage } from "../data/pages/IndexLogsPage"
+import { ModelLogsPage } from "../data/pages/ModelLogsPage"
 
 // ---- 导航项定义 ----
 interface NavItem {
@@ -77,6 +79,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
     "task": ListChecks,
     "queue": Activity,
     "index-log": ScrollText,
+    "model-log": Cpu,
 }
 
 /** 菜单项组件映射 */
@@ -92,6 +95,7 @@ const COMPONENT_MAP: Record<string, React.ComponentType> = {
     "task": TasksPage,
     "queue": QueuePage,
     "index-log": IndexLogsPage,
+    "model-log": ModelLogsPage,
 }
 
 const MEDIA_GROUP_CHILD_KEYS = ["audio", "photo"] as const
@@ -148,6 +152,7 @@ function buildNavTree(items: NavItem[]): NavNode[] {
         "media",
         "annotation-group",
         "index-log",
+        "model-log",
         "queue",
     ] as const
 
@@ -225,6 +230,7 @@ export function DataTab() {
             "Tasks": "task",
             "Queue": "queue",
             "Index Logs": "index-log",
+            "Model Logs": "model-log",
         }
 
         let cancelled = false

@@ -8,6 +8,7 @@ import { CustomScrollArea } from "@/components/ui"
 import { useAppStore } from "@/store/useAppStore"
 import type { FormFieldDef } from "../data/DataPageLayout"
 import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
+import { ModelRunDetailModal } from "./ModelRunDetailModal"
 import "./styles/FormDrawer.css"
 
 const SOUNDSCAPE_LABELS: Record<string, string> = {
@@ -79,6 +80,7 @@ export interface AnnotationFormDrawerProps {
     initialData?: Record<string, unknown>
     onClose: () => void
     onSubmit: (values: Record<string, unknown>) => void
+    projectId?: number | null
     submitting?: boolean
 }
 
@@ -89,8 +91,15 @@ export function AnnotationFormDrawer({
     initialData,
     onClose,
     onSubmit,
+    projectId = null,
     submitting = false
 }: AnnotationFormDrawerProps) {
+    const [modelRunModalOpen, setModelRunModalOpen] = useState(false)
+    const rawModelRunId = initialData?.model_run_id
+    const modelRunId =
+        rawModelRunId != null && Number.isFinite(Number(rawModelRunId))
+            ? Number(rawModelRunId)
+            : null
     const isDark = useAppStore(s => s.effectiveTheme === "dark")
     const drawerTheme = useAntdBrandConfig(isDark)
     const [form] = Form.useForm()
@@ -511,7 +520,8 @@ export function AnnotationFormDrawer({
         : "New Annotation"
 
     return (
-        <ConfigProvider theme={drawerTheme}>
+        <>
+            <ConfigProvider theme={drawerTheme}>
             <FormDrawer
                 maskClosable={false}
                 closable={false}
@@ -602,6 +612,17 @@ export function AnnotationFormDrawer({
                                             <Form.Item label="Creator Type" required={false}>
                                                 <Input readOnly value={String(initialData.creator_type ?? "")} />
                                             </Form.Item>
+                                            {modelRunId != null && (
+                                                <Form.Item label="Model Run" required={false}>
+                                                    <Button
+                                                        appearance="unstyled"
+                                                        className="model-run-link-btn"
+                                                        onClick={() => setModelRunModalOpen(true)}
+                                                    >
+                                                        {`Run #${modelRunId}`}
+                                                    </Button>
+                                                </Form.Item>
+                                            )}
                                             <Form.Item label="Creator" required={false}>
                                                 <Input readOnly value={String(initialData.creator ?? initialData.creator_name ?? "")} />
                                             </Form.Item>
@@ -616,6 +637,13 @@ export function AnnotationFormDrawer({
                     </Form>
                 </CustomScrollArea>
             </FormDrawer>
-        </ConfigProvider>
+            </ConfigProvider>
+            <ModelRunDetailModal
+                open={modelRunModalOpen && modelRunId != null}
+                modelRunId={modelRunId}
+                projectId={projectId}
+                onClose={() => setModelRunModalOpen(false)}
+            />
+        </>
     )
 }

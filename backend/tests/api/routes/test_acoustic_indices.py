@@ -61,7 +61,9 @@ def reset_mocks(monkeypatch: pytest.MonkeyPatch):
     mock_session.reset_mock()
     mock_session.refresh.side_effect = _mock_refresh
     mock_session.execute.return_value.scalar_one.return_value = 777
+    mock_session.exec.return_value.all.side_effect = None
     mock_session.exec.return_value.all.return_value = []
+    mock_session.exec.return_value.first.side_effect = None
     mock_session.exec.return_value.first.return_value = None
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_get_current_user_admin

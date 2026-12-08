@@ -1834,6 +1834,17 @@
     color: #6ee7b7;
 }
 
+.studio-annot-meta-badge--run {
+    background: var(--brand-tint, color-mix(in srgb, var(--brand) 12%, transparent));
+    color: var(--brand);
+    border: none;
+    cursor: pointer;
+}
+
+.studio-annot-meta-badge--run:hover {
+    text-decoration: underline;
+}
+
 .studio-annot-meta-by {
     font-size: 0.75rem;
     color: var(--es-color-text-muted);

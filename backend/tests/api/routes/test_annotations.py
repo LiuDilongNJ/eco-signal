@@ -1029,7 +1029,7 @@ def test_export_annotations(
     header = read_csv_header(content)
     assert header == [
         "annotation_id", "uuid", "media_name", "media_type", "min_x", "max_x",
-        "min_y", "max_y", "creator_type", "object_type", "soundscape_component", "sound_type",
+        "min_y", "max_y", "creator_type", "model_run_id", "object_type", "soundscape_component", "sound_type",
         "taxon_scientific_name", "animal_sound_type", "confidence", "uncertain",
         "sound_distance_m", "distance_not_estimable", "individual_num", "reference",
         "comments", "creator_name", "creator_id", "creation_date",

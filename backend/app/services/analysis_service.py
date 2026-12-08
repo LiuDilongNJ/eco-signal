@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,14 +20,17 @@ from app.media_paths import (
 )
 from app.models.annotation import Annotation
 from app.models.media import AudioSetting, Media, MediaCollection
+from app.models.model_run import ModelRun
 from app.models.project import ProjectCollection
-from app.models.system import Queue
+from app.models.system import MLModel, Queue
 from app.models.taxon import Taxon
 from app.models.user import User
 from app.repositories import (
     annotation_repository,
     index_log_repository,
     index_type_repository,
+    model_repository,
+    model_run_repository,
     site_repository,
 )
 from app.schemas.analysis import (
@@ -378,6 +381,7 @@ class AnalysisService:
         min_frequency: float,
         max_frequency: float,
         filter_enabled: bool = False,
+        model_run_id: int | None = None,
         cancellation_token: CancellationToken | None = None,
         commit: bool = True,
     ) -> dict[str, Any]:
@@ -423,6 +427,7 @@ class AnalysisService:
                     media_id=media_id,
                     creator_id=user_id,
                     creator_type="template_matching",
+                    model_run_id=model_run_id,
                     sound_id=22,
                     confidence=xcorrcoef,
                     min_x=start,
@@ -462,6 +467,7 @@ class AnalysisService:
         channel: str = "left",
         min_time: float = 0.0,
         max_time: float | None = None,
+        model_run_id: int | None = None,
         cancellation_token: CancellationToken | None = None,
         commit: bool = True,
     ) -> dict[str, Any]:
@@ -524,6 +530,7 @@ class AnalysisService:
                     media_id=media_id,
                     creator_id=user_id,
                     creator_type=self.ROI_DETECTOR_CREATOR_TYPE,
+                    model_run_id=model_run_id,
                     sound_id=self.ROI_DETECTOR_SOUND_ID,
                     taxon_id=None,
                     confidence=None,
@@ -567,6 +574,7 @@ class AnalysisService:
         week: int | None = None,
         locale: str = "en_us",
         top_n: int | None = None,
+        model_run_id: int | None = None,
         cancellation_token: CancellationToken | None = None,
         commit: bool = True,
     ) -> dict[str, Any]:
@@ -623,6 +631,7 @@ class AnalysisService:
                 confidence=detection.get("confidence", 0),
                 unknown_taxon=unknown_taxon,
                 unknown_taxon_id=unknown_taxon_id,
+                model_run_id=model_run_id,
             )
             if unmatched is not None:
                 unmatched_species.append(unmatched)
@@ -653,6 +662,7 @@ class AnalysisService:
         creator_id: int,
         detection_threshold: float = 0.3,
         chunk_size: float = 2.0,
+        model_run_id: int | None = None,
         cancellation_token: CancellationToken | None = None,
         commit: bool = True,
         max_duration: float | None = None,
@@ -712,6 +722,7 @@ class AnalysisService:
                 confidence=detection.get("confidence", 0),
                 unknown_taxon=unknown_taxon,
                 unknown_taxon_id=unknown_taxon_id,
+                model_run_id=model_run_id,
             )
             if unmatched is not None:
                 unmatched_species.append(unmatched)
@@ -744,6 +755,7 @@ class AnalysisService:
         stride_length: float = 4.0,
         max_freq: int = 48000,
         recording_duration: float | None = None,
+        model_run_id: int | None = None,
         cancellation_token: CancellationToken | None = None,
         commit: bool = True,
     ) -> dict[str, Any]:
@@ -822,6 +834,7 @@ class AnalysisService:
                 confidence=confidence,
                 unknown_taxon=unknown_taxon,
                 unknown_taxon_id=unknown_taxon_id,
+                model_run_id=model_run_id,
             )
             if unmatched is not None:
                 unmatched_species.append(unmatched)
@@ -874,6 +887,7 @@ class AnalysisService:
         confidence: Any,
         unknown_taxon: Taxon | None,
         unknown_taxon_id: int | None,
+        model_run_id: int | None = None,
     ) -> tuple[Annotation, str | None]:
         """Map one detection row to an annotation record."""
         taxon = self._find_local_taxon(session, species_name)
@@ -896,6 +910,7 @@ class AnalysisService:
                 media_id=media_id,
                 creator_id=creator_id,
                 creator_type=creator_type,
+                model_run_id=model_run_id,
                 sound_id=self.BIOPHONY_SOUND_ID,
                 taxon_id=final_taxon_id,
                 min_x=start_time,
@@ -1147,6 +1162,35 @@ class AnalysisService:
             f"{media_id}; expected audio file near {expected}"
         )
 
+    def _create_model_run(
+        self,
+        session: Session,
+        *,
+        model_name: str,
+        model_version: str | None,
+        user_id: int,
+        project_id: int | None,
+        queue_id: int | None,
+        parameters: dict[str, Any],
+        media_count: int,
+        lookup_model: bool = True,
+    ) -> ModelRun | None:
+        model = model_repository.get_by_name(session, model_name) if lookup_model else None
+        model_id = model.model_id if isinstance(model, MLModel) else None
+        return model_run_repository.create_run(
+            session,
+            model_id=model_id,
+            model_name=model_name,
+            model_version=model_version,
+            user_id=user_id,
+            project_id=project_id,
+            queue_id=queue_id,
+            parameters=parameters,
+            media_count=media_count,
+            status="pending",
+            commit=True,
+        )
+
     async def _enqueue_job(
         self,
         session: Session,
@@ -1156,19 +1200,40 @@ class AnalysisService:
         user_id: int,
         message: str,
         total: int = 1,
+        create_model_run_meta: dict[str, Any] | None = None,
         **job_kwargs: Any,
     ) -> QueueDetail:
-        """Create a Queue record, enqueue the RabbitMQ job, and return a status response."""
+        """Create a Queue record (and optional ModelRun log), enqueue RabbitMQ job, and return status."""
         queue = Queue(type=queue_type, user_id=user_id, status=QueueStatus.PENDING, total=total, completed=0)
         session.add(queue)
         session.commit()
         session.refresh(queue)
+
+        model_run: ModelRun | None = None
+        if create_model_run_meta is not None:
+            model_run = self._create_model_run(
+                session,
+                model_name=str(create_model_run_meta["model_name"]),
+                model_version=create_model_run_meta.get("model_version"),
+                user_id=user_id,
+                project_id=create_model_run_meta.get("project_id"),
+                queue_id=queue.queue_id,
+                parameters=dict(create_model_run_meta.get("parameters") or {}),
+                media_count=int(create_model_run_meta.get("media_count") or total),
+                lookup_model=bool(create_model_run_meta.get("lookup_model", True)),
+            )
+            if model_run is not None and isinstance(model_run.model_run_id, int):
+                job_kwargs["model_run_id"] = model_run.model_run_id
 
         try:
             await publisher.enqueue_task(task_type, queue_id=queue.queue_id, **job_kwargs)
         except Exception:
             queue.status = QueueStatus.ERROR
             queue.error = "Failed to enqueue job"
+            if model_run is not None and isinstance(model_run.model_run_id, int):
+                model_run.status = "error"
+                model_run.error = "Failed to enqueue job"
+                model_run.ended_at = datetime.now(UTC)
             session.commit()
             raise
 
@@ -1245,6 +1310,16 @@ class AnalysisService:
                     session, publisher, WorkerTaskType.ANALYZE_BIRDNET, "birdnet",
                     current_user.user_id, "BirdNET task submitted",
                     total=len(media_items),
+                    create_model_run_meta={
+                        "model_name": "BirdNET-Analyzer",
+                        "model_version": self.birdnet.version,
+                        "project_id": request.project_id,
+                        "media_count": len(media_items),
+                        "parameters": {
+                            **request.birdnet.model_dump(),
+                            "merge": request.merge.model_dump(),
+                        },
+                    },
                     media_items=media_items,
                     audio_path=first_item["audio_path"],
                     media_id=first_item["media_id"],
@@ -1284,6 +1359,16 @@ class AnalysisService:
                     session, publisher, WorkerTaskType.ANALYZE_BATDETECT, "batdetect2",
                     current_user.user_id, "BatDetect2 task submitted",
                     total=len(media_items),
+                    create_model_run_meta={
+                        "model_name": "batdetect2",
+                        "model_version": self.batdetect.version,
+                        "project_id": request.project_id,
+                        "media_count": len(media_items),
+                        "parameters": {
+                            **request.batdetect.model_dump(),
+                            "merge": request.merge.model_dump(),
+                        },
+                    },
                     media_items=media_items,
                     audio_path=first_item["audio_path"],
                     media_id=first_item["media_id"],
@@ -1318,6 +1403,16 @@ class AnalysisService:
                     session, publisher, WorkerTaskType.ANALYZE_INSECTS, "insects",
                     current_user.user_id, "insects-base-cnn10-96k-t task submitted",
                     total=len(media_items),
+                    create_model_run_meta={
+                        "model_name": "insects-base-cnn10-96k-t",
+                        "model_version": self.insects.version,
+                        "project_id": request.project_id,
+                        "media_count": len(media_items),
+                        "parameters": {
+                            **request.insects.model_dump(),
+                            "merge": request.merge.model_dump(),
+                        },
+                    },
                     media_items=media_items,
                     audio_path=first_item["audio_path"],
                     media_id=first_item["media_id"],
@@ -1452,10 +1547,29 @@ class AnalysisService:
                 if not is_analysis_job and batch_log_id is None:
                     batch_log_id = index_log_repository.reserve_log_id(session)
                 first_item = valid_media_items[0]
+                model_run_meta: dict[str, Any] | None = None
+                if task_name in {"roi_detector", "template_matching"}:
+                    model_run_meta = {
+                        "model_name": task_name,
+                        "model_version": (
+                            self.roi_detector.version
+                            if task_name == "roi_detector"
+                            else self.acoustic_index.get_version()
+                        ),
+                        "lookup_model": False,
+                        "project_id": request.project_id,
+                        "media_count": len(valid_media_items),
+                        "parameters": {
+                            **params,
+                            **({"channel": request.channel} if request.channel else {}),
+                            **({"selection": request.selection.model_dump()} if request.selection else {}),
+                        },
+                    }
                 resp = await self._enqueue_job(
                     session, publisher, WorkerTaskType.ANALYZE_ACOUSTIC_INDEX, task_name,
                     current_user.user_id, f"{task_name} task submitted",
                     total=len(valid_media_items),
+                    create_model_run_meta=model_run_meta,
                     media_items=valid_media_items,
                     audio_path=first_item["audio_path"],
                     media_id=first_item["media_id"],
@@ -1552,6 +1666,7 @@ class AnalysisService:
                         media_id=isolated.media_id,
                         creator_id=isolated.creator_id,
                         creator_type=isolated.creator_type,
+                        model_run_id=isolated.model_run_id,
                         sound_id=isolated.sound_id,
                         taxon_id=isolated.taxon_id,
                         min_x=float(isolated.min_x),
@@ -1588,6 +1703,7 @@ class AnalysisService:
                     media_id=representative.media_id,
                     creator_id=representative.creator_id,
                     creator_type=representative.creator_type,
+                    model_run_id=representative.model_run_id,
                     sound_id=representative.sound_id,
                     taxon_id=representative.taxon_id,
                     min_x=min(float(a.min_x) for a in buffer),
