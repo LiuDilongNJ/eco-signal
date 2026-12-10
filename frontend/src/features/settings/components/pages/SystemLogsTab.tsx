@@ -8,6 +8,7 @@ import { ApiError } from "../../../../api/client"
 import { systemApi, type OperationLogRead } from "../../../../api/endpoints/system"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { ColumnDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppStore } from "@/store/useAppStore"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import {
@@ -52,55 +53,58 @@ export function SystemLogsTab() {
     const [detailOpen, setDetailOpen] = useState(false)
     const [detailLog, setDetailLog] = useState<OperationLogRead | null>(null)
 
+    const queryLogs = useCallback(async (state: TableState) => {
+        const order_by = state.sortKey || "log_id"
+        const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
+
+        let date_from: string | undefined
+        let date_to: string | undefined
+        const cr = state.filters.creation_date?.trim()
+        if (cr) {
+            const [start, end] = cr.split(",")
+            if (start) date_from = start.slice(0, 10)
+            if (end) date_to = end.slice(0, 10)
+        }
+
+        const logIdRaw = state.filters.log_id?.trim()
+        const statusCodeRaw = state.filters.status_code?.trim()
+
+        const res = await systemApi.getOperationLogs({
+            page: state.page,
+            page_size: state.pageSize,
+            log_id: logIdRaw ? Number(logIdRaw) : undefined,
+            username: state.filters.username?.trim() || undefined,
+            description: state.filters.description?.trim() || undefined,
+            status_code: statusCodeRaw ? Number(statusCodeRaw) : undefined,
+            search: state.searchQuery?.trim() || undefined,
+            action: state.filters.action?.trim() || undefined,
+            resource_type: state.filters.resource_type?.trim() || undefined,
+            date_from,
+            date_to,
+            order_by,
+            order_dir,
+        })
+
+        if (res.code !== 0 && res.code !== 200) {
+            throw new Error(res.message || "Failed to load logs")
+        }
+
+        const list = res.data ?? []
+        return {
+            rows: list.map((r) => ({
+                ...r,
+                id: r.log_id,
+            })) as RowData[],
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const order_by = state.sortKey || "log_id"
-            const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
-
-            let date_from: string | undefined
-            let date_to: string | undefined
-            const cr = state.filters.creation_date?.trim()
-            if (cr) {
-                const [start, end] = cr.split(",")
-                if (start) date_from = start.slice(0, 10)
-                if (end) date_to = end.slice(0, 10)
-            }
-
-            const logIdRaw = state.filters.log_id?.trim()
-            const statusCodeRaw = state.filters.status_code?.trim()
-
-            const res = await systemApi.getOperationLogs({
-                page: state.page,
-                page_size: state.pageSize,
-                log_id: logIdRaw ? Number(logIdRaw) : undefined,
-                username: state.filters.username?.trim() || undefined,
-                description: state.filters.description?.trim() || undefined,
-                status_code: statusCodeRaw ? Number(statusCodeRaw) : undefined,
-                search: state.searchQuery?.trim() || undefined,
-                action: state.filters.action?.trim() || undefined,
-                resource_type: state.filters.resource_type?.trim() || undefined,
-                date_from,
-                date_to,
-                order_by,
-                order_dir,
-            })
-
-            if (res.code !== 0 && res.code !== 200) {
-                message.error(res.message || "Failed to load logs")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-
-            const list = res.data ?? []
-            setRows(
-                list.map((r) => ({
-                    ...r,
-                    id: r.log_id,
-                })) as RowData[],
-            )
-            setTotalRows(res.page_info?.total ?? list.length)
+            const { rows: nextRows, total } = await queryLogs(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
@@ -115,7 +119,11 @@ export function SystemLogsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryLogs])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryLogs({ ...state, page, pageSize }))
+    }, [queryLogs])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -152,14 +160,16 @@ export function SystemLogsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 formFields={[]}
                 hideAdd={true}
                 hideEdit={true}
                 hideDelete={true}
                 hideExport={true}
                 onRowDoubleClickCustom={(record) => openDetail(record as unknown as OperationLogRead)}
-                onViewCustom={(selectedKeys) => {
-                    const log = rows.find((r) => r.id === selectedKeys[0]) as OperationLogRead | undefined
+                onViewCustom={(selectedKeys, selectedRecords) => {
+                    const source = selectedRecords ?? rows
+                    const log = source.find((r) => r.id === selectedKeys[0]) as OperationLogRead | undefined
                     if (log) openDetail(log)
                 }}
             />

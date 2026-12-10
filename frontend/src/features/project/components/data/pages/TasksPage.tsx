@@ -5,6 +5,7 @@
 import { useState, useCallback, useEffect } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { message } from "@/components/ui"
 import { tasksApi } from "../../../../../api/endpoints/tasks"
 import type { TaskExportParams, TaskListItem, TaskQueryParams } from "../../../../../api/endpoints/tasks"
@@ -103,54 +104,56 @@ export function TasksPage() {
     const currentProjectId = useProjectStore(s => s.currentProjectId)
     const currentCollectionId = useProjectStore(s => s.currentCollectionId)
 
+    const queryTasks = useCallback(async (state: TableState) => {
+        const params: TaskQueryParams & Record<string, unknown> = {
+            page: state.page,
+            page_size: state.pageSize,
+        }
+        if (state.sortKey) {
+            params.order_by = state.sortKey
+            params.order_dir = state.sortDir || "asc"
+        }
+        applyTaskFilters(params, state.filters)
+        if (currentProjectId) params.project_id = Number(currentProjectId)
+        if (currentCollectionId && currentCollectionId !== "all") {
+            params.collection_id = Number(currentCollectionId)
+        }
+        const res = await tasksApi.getList(params)
+        const data = res?.data ?? []
+        return {
+            rows: data.map((r: TaskListItem) => ({
+                ...r,
+                type_raw: r.type,
+                type: r.type,
+                status: normalizeTaskStatus(r.status),
+                media_id: r.media_id,
+                assigner_name: r.assigner_name ?? String(r.assigner_id),
+                assignee_name: r.assignee_name ?? String(r.assignee_id),
+                media_name: r.media_name ?? "",
+                media_type: r.media_type ?? "",
+                comment: r.comment ?? "",
+            })) as RowData[],
+            total: res?.page_info?.total ?? data.length,
+        }
+    }, [currentProjectId, currentCollectionId])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const params: TaskQueryParams & Record<string, unknown> = {
-                page: state.page,
-                page_size: state.pageSize,
-            }
-
-            if (state.sortKey) {
-                params.order_by = state.sortKey
-                params.order_dir = state.sortDir || "asc"
-            }
-
-            applyTaskFilters(params, state.filters)
-
-            if (currentProjectId) {
-                params.project_id = Number(currentProjectId)
-            }
-            if (currentCollectionId && currentCollectionId !== 'all') {
-                params.collection_id = Number(currentCollectionId)
-            }
-
-            const res = await tasksApi.getList(params)
-            if (res && res.data) {
-                const formattedRows = res.data.map((r: TaskListItem) => {
-                    return {
-                        ...r,
-                        type_raw: r.type,
-                        type: r.type,
-                        status: normalizeTaskStatus(r.status),
-                        media_id: r.media_id,
-                        assigner_name: r.assigner_name ?? String(r.assigner_id),
-                        assignee_name: r.assignee_name ?? String(r.assignee_id),
-                        media_name: r.media_name ?? "",
-                        media_type: r.media_type ?? "",
-                        comment: r.comment ?? "",
-                    }
-                })
-                setRows(formattedRows as RowData[])
-                setTotalRows(res.page_info ? res.page_info.total : (res.data.length || 0))
-            }
+            const { rows: nextRows, total } = await queryTasks(state)
+            setRows(nextRows)
+            setTotalRows(total)
         } catch (error) {
             console.error("Failed to fetch tasks:", error)
             message.error("Failed to load tasks")
         } finally {
             setLoading(false)
         }
-    }, [currentProjectId, currentCollectionId])
+    }, [queryTasks])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryTasks({ ...state, page, pageSize }))
+    }, [queryTasks])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -199,7 +202,7 @@ export function TasksPage() {
         }
     }, [tableState, currentProjectId, currentCollectionId])
 
-    const handleView = useCallback((selectedKeys: unknown[]) => {
+    const handleView = useCallback((selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length === 0) {
             message.warning("Please select at least one task to view")
             return
@@ -212,9 +215,10 @@ export function TasksPage() {
         let openedCount = 0
         let skippedCount = 0
 
+        const source = selectedRecords ?? rows
         for (const key of selectedKeys) {
             const taskId = Number(key)
-            const row = rows.find((r) => Number(r.task_id) === taskId)
+            const row = source.find((r) => Number(r.task_id) === taskId)
             const mediaId = row?.media_id != null ? Number(row.media_id) : NaN
             if (!row || !Number.isFinite(taskId) || taskId <= 0 || !Number.isFinite(mediaId) || mediaId <= 0) {
                 skippedCount += 1
@@ -297,6 +301,7 @@ export function TasksPage() {
             totalRows={totalRows}
             rowKey="task_id"
             onTableStateChange={handleTableChange}
+            loadAllMatchingRows={loadAllMatchingRows}
             defaultSortKey="task_id"
             defaultSortDir="asc"
             onViewCustom={handleView}

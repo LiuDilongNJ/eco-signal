@@ -110,13 +110,6 @@
     align-items: center;
 }
 
-.shared-drawer-form .ant-input-affix-wrapper .ant-input {
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    min-height: 0 !important;
-}
-
 .shared-drawer-form .ant-input-affix-wrapper:hover:not(.ant-input-affix-wrapper-disabled),
 .shared-drawer-form .ant-input-affix-wrapper:focus-within:not(.ant-input-affix-wrapper-disabled) {
     border-color: var(--brand) !important;
@@ -126,6 +119,21 @@
 
 .shared-drawer-form .ant-input-affix-wrapper:focus-within:not(.ant-input-affix-wrapper-disabled) {
     box-shadow: var(--es-shadow-focus) !important;
+}
+
+/* allowClear 把边框放在外层。内层在 hover/focus 时不能再画一圈，否则会比普通 Input 更粗。 */
+.shared-drawer-form .ant-input-affix-wrapper .ant-input,
+.shared-drawer-form .ant-input-affix-wrapper .ant-input:hover,
+.shared-drawer-form .ant-input-affix-wrapper .ant-input:focus,
+.shared-drawer-form .ant-input-affix-wrapper .ant-input:focus-visible {
+    background: transparent !important;
+    background-color: transparent !important;
+    border: none !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    outline: none !important;
+    min-height: 0 !important;
 }
 
 .shared-drawer-form .ant-input-affix-wrapper .ant-input-suffix .anticon {

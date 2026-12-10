@@ -6,6 +6,7 @@ import { Button as ESButton } from "@/components/ui"
 import { useState, useCallback, useMemo } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { createUuidColumn } from "../uuidColumn"
 import { message } from "@/components/ui"
 import { annotationsApi } from "../../../../../api/endpoints/annotations"
@@ -146,59 +147,69 @@ export function AnnotationsPage() {
 
     const columns = useMemo(() => buildAnnotationColumns(setSelectedModelRunId), [])
 
+    const queryAnnotations = useCallback(async (state: TableState) => {
+        const params: any = {
+            page: state.page,
+            page_size: state.pageSize,
+        }
+
+        if (state.sortKey) {
+            params.order_by = state.sortKey
+            params.order_dir = state.sortDir || "asc"
+        }
+
+        applyAnnotationFilters(params, state.filters)
+
+        if (currentProjectId) {
+            params.project_id = Number(currentProjectId)
+        }
+        if (currentCollectionId && currentCollectionId !== 'all') {
+            params.collection_id = Number(currentCollectionId)
+        }
+
+        const res = await annotationsApi.getList(params)
+        const data = res?.data ?? []
+        return {
+            rows: data.map((a: any) => ({
+                ...a,
+                creator_name: a.creator_name ?? String(a.creator_id ?? ""),
+                media_name: a.media_name || "",
+                media_type: a.media_type ?? "",
+                taxon_name: a.taxon_scientific_name ?? a.taxon_common_name ?? "",
+                distance_not_estimable:
+                    a.distance_not_estimable === true
+                        ? "True"
+                        : a.distance_not_estimable === false
+                          ? "False"
+                          : "",
+                reference:
+                    a.reference === true
+                        ? "True"
+                        : a.reference === false
+                          ? "False"
+                          : "",
+            })) as RowData[],
+            total: res?.page_info?.total ?? data.length,
+        }
+    }, [currentProjectId, currentCollectionId])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const params: any = {
-                page: state.page,
-                page_size: state.pageSize,
-            }
-
-            if (state.sortKey) {
-                params.order_by = state.sortKey
-                params.order_dir = state.sortDir || "asc"
-            }
-
-            applyAnnotationFilters(params, state.filters)
-
-            if (currentProjectId) {
-                params.project_id = Number(currentProjectId)
-            }
-            if (currentCollectionId && currentCollectionId !== 'all') {
-                params.collection_id = Number(currentCollectionId)
-            }
-
-            const res = await annotationsApi.getList(params)
-            if (res && res.data) {
-                const formattedRows = res.data.map((a: any) => ({
-                    ...a,
-                    creator_name: a.creator_name ?? String(a.creator_id ?? ""),
-                    media_name: a.media_name || "",
-                    media_type: a.media_type ?? "",
-                    taxon_name: a.taxon_scientific_name ?? a.taxon_common_name ?? "",
-                    distance_not_estimable:
-                        a.distance_not_estimable === true
-                            ? "True"
-                            : a.distance_not_estimable === false
-                              ? "False"
-                              : "",
-                    reference:
-                        a.reference === true
-                            ? "True"
-                            : a.reference === false
-                              ? "False"
-                              : "",
-                }))
-                setRows(formattedRows as RowData[])
-                setTotalRows(res.page_info ? res.page_info.total : (res.data.length || 0))
-            }
+            const { rows: nextRows, total } = await queryAnnotations(state)
+            setRows(nextRows)
+            setTotalRows(total)
         } catch (error) {
             console.error("Failed to fetch annotations:", error)
             message.error("Failed to load annotations")
         } finally {
             setLoading(false)
         }
-    }, [currentProjectId, currentCollectionId])
+    }, [queryAnnotations])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryAnnotations({ ...state, page, pageSize }))
+    }, [queryAnnotations])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -207,7 +218,7 @@ export function AnnotationsPage() {
         scheduleTableFetch(state)
     }, [scheduleTableFetch])
 
-    const handleEdit = async (selectedRowKeys: any[]) => {
+    const handleEdit = async (selectedRowKeys: any[], selectedRecords?: RowData[]) => {
         if (!currentProjectId) {
             message.warning("Please select a project first")
             return
@@ -238,7 +249,7 @@ export function AnnotationsPage() {
                 message.error("Failed to load details")
             }
         } else if (selectedRowKeys.length > 1) {
-            const { ids, records } = extractBatchTargets(selectedRowKeys, rows, "annotation_id")
+            const { ids, records } = extractBatchTargets(selectedRowKeys, selectedRecords ?? rows, "annotation_id")
             setBatchEditIds(ids)
             setBatchEditRecords(records as unknown as BatchEditAnnotationRecord[])
         } else {
@@ -356,7 +367,7 @@ export function AnnotationsPage() {
         }
     }, [tableState, currentProjectId, currentCollectionId])
 
-    const handleView = useCallback((selectedRowKeys: unknown[]) => {
+    const handleView = useCallback((selectedRowKeys: unknown[], selectedRecords?: RowData[]) => {
         if (!canReadMedia) {
             message.warning("You do not have permission to view media files")
             return
@@ -375,7 +386,8 @@ export function AnnotationsPage() {
 
         for (const key of selectedRowKeys) {
             const annotationId = Number(key)
-            const row = rows.find((r) => Number(r.annotation_id) === annotationId)
+            const source = selectedRecords ?? rows
+            const row = source.find((r) => Number(r.annotation_id) === annotationId)
             const mediaId = row?.media_id != null ? Number(row.media_id) : NaN
             if (
                 !row ||
@@ -425,6 +437,7 @@ export function AnnotationsPage() {
                 totalRows={totalRows}
                 rowKey="annotation_id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 defaultSortKey="annotation_id"
                 defaultSortDir="asc"
                 allowMultiEdit={true}
@@ -438,9 +451,10 @@ export function AnnotationsPage() {
                 hideAdd={true}
                 canEditRecord={(record) => rowCan(record, "edit")}
                 canDeleteRecord={(record) => rowCan(record, "delete")}
-                renderCustomActions={(selectedRows) => {
+                renderCustomActions={(selectedRows, selectedRecords) => {
                     const selectedIds = Array.from(selectedRows).map((id) => Number(id))
-                    const selectedAnnotations = rows.filter((row) => selectedIds.includes(Number(row.annotation_id)))
+                    const source = selectedRecords ?? rows
+                    const selectedAnnotations = source.filter((row) => selectedIds.includes(Number(row.annotation_id)))
                     const mediaIds = Array.from(
                         new Set(
                             selectedAnnotations
@@ -448,7 +462,7 @@ export function AnnotationsPage() {
                                 .filter((id) => Number.isFinite(id) && id > 0),
                         ),
                     )
-                    const hasAssignPermission = selectionCan(selectedRows, rows, "annotation_id", "assign")
+                    const hasAssignPermission = selectionCan(selectedRows, source, "annotation_id", "assign")
                     const canAssign = hasAssignPermission && selectedAnnotations.length > 0 && mediaIds.length > 0
                     const assignTooltip = selectedRows.size === 0
                         ? "Select at least one annotation to assign"

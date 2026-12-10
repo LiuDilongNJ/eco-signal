@@ -9,6 +9,7 @@ import { ApiError } from "../../../../api/client"
 import { licensesApi, type LicensePublic } from "../../../../api/endpoints/licenses"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppStore } from "@/store/useAppStore"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import { httpUrlRule } from "../../../project/utils/urlValidation"
@@ -63,36 +64,39 @@ export function CopyrightSettingsTab() {
     const [detailLicense, setDetailLicense] = useState<LicensePublic | null>(null)
     const [detailLoading, setDetailLoading] = useState(false)
 
+    const queryLicenses = useCallback(async (state: TableState) => {
+        const order_by = orderByForApi(state.sortKey)
+        const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
+        const res = await licensesApi.list({
+            page: state.page,
+            page_size: state.pageSize,
+            name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
+            link: state.filters.link?.trim() || undefined,
+            license_id: state.filters.license_id || undefined,
+            order_by,
+            order_dir,
+        })
+        if (res.code !== 0 && res.code !== 200) {
+            throw new Error(res.message || "Failed to load licenses")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list.map((r: LicensePublic) => ({
+                license_id: r.license_id,
+                id: r.license_id,
+                name: r.name ?? "",
+                link: r.link ?? "",
+            })) as RowData[],
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const order_by = orderByForApi(state.sortKey)
-            const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
-            const res = await licensesApi.list({
-                page: state.page,
-                page_size: state.pageSize,
-                name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
-                link: state.filters.link?.trim() || undefined,
-                license_id: state.filters.license_id || undefined,
-                order_by,
-                order_dir,
-            })
-            if (res.code !== 0 && res.code !== 200) {
-                message.error(res.message || "Failed to load licenses")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-            const list = res.data ?? []
-            setRows(
-                list.map((r: LicensePublic) => ({
-                    license_id: r.license_id,
-                    id: r.license_id,
-                    name: r.name ?? "",
-                    link: r.link ?? "",
-                })) as RowData[],
-            )
-            setTotalRows(res.page_info?.total ?? list.length)
+            const { rows: nextRows, total } = await queryLicenses(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
@@ -107,7 +111,11 @@ export function CopyrightSettingsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryLicenses])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryLicenses({ ...state, page, pageSize }))
+    }, [queryLicenses])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -123,13 +131,14 @@ export function CopyrightSettingsTab() {
         setFormOpen(true)
     }
 
-    const handleEdit = (selectedKeys: unknown[]) => {
+    const handleEdit = (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length !== 1) {
             message.warning("Please select exactly one license to edit")
             return
         }
         const id = selectedKeys[0] as number
-        const row = rows.find((r) => r.id === id || r.license_id === id)
+        const source = selectedRecords ?? rows
+        const row = source.find((r) => r.id === id || r.license_id === id)
         setFormMode("edit")
         setEditingId(id)
         form.setFieldsValue({
@@ -287,6 +296,7 @@ export function CopyrightSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 onAddCustom={openCreate}
                 onEditCustom={handleEdit}
                 onDeleteCustom={handleDelete}

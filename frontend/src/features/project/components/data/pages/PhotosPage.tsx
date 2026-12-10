@@ -7,7 +7,7 @@ import { mediaApi } from "../../../../../api/endpoints/media"
 import { downloadFile } from "@/utils/download"
 import { useProjectStore } from "../../../stores/useProjectStore"
 import { DataPageLayout } from "../DataPageLayout"
-import type { ColumnDef, FormFieldDef } from "../DataPageLayout"
+import type { ColumnDef, FormFieldDef, RowData } from "../DataPageLayout"
 import { createUuidColumn } from "../uuidColumn"
 import { PhotoMediaDrawer } from "../../modals/UploadPhotoDrawer"
 import { BatchEditMediaDrawer, type BatchEditMediaRecord } from "../../modals/BatchEditMediaDrawer"
@@ -99,6 +99,8 @@ export function PhotosPage() {
         sensorOptions,
         handleTableChange,
         refresh,
+        loadAllMatchingRows,
+        findKnownRow,
     } = useMediaTableData("photo", currentProjectId, currentCollectionId)
     const deletion = useMediaDeletionConfirmation(
         currentProjectId ? Number(currentProjectId) : null, currentCollectionId, "photo", refresh,
@@ -161,7 +163,7 @@ export function PhotosPage() {
                     .map((key) => Number(key))
                     .filter((id) => {
                         if (!Number.isFinite(id) || id <= 0) return false
-                        const row = rows.find((r) => Number(r.media_id) === id)
+                        const row = findKnownRow(id) ?? rows.find((r) => Number(r.media_id) === id)
                         return !row || !isMetadataValue(row.is_metadata)
                     }),
             ),
@@ -171,28 +173,31 @@ export function PhotosPage() {
             return
         }
         ids.forEach((mediaId) => openMediaDetailTab(Number(currentProjectId), mediaId))
-    }, [canReadMedia, currentProjectId, rows])
+    }, [canReadMedia, currentProjectId, findKnownRow, rows])
 
-    const selectedRowsContainMetadata = useCallback((selectedRows: Set<unknown>) => {
+    const selectedRowsContainMetadata = useCallback((selectedRows: Set<unknown>, source: RowData[] = rows) => {
         const selectedIds = new Set(
             Array.from(selectedRows)
                 .map((id) => Number(id))
                 .filter((id) => Number.isFinite(id) && id > 0),
         )
-        return rows.some((row) => selectedIds.has(Number(row.media_id)) && isMetadataValue(row.is_metadata))
-    }, [rows])
+        return Array.from(selectedIds).some((id) => {
+            const row = source.find((item) => Number(item.media_id) === id) ?? findKnownRow(id)
+            return Boolean(row && isMetadataValue(row.is_metadata))
+        })
+    }, [findKnownRow, rows])
 
-    const selectedRowsContainNonPhoto = useCallback((selectedRows: Set<unknown>) => {
+    const selectedRowsContainNonPhoto = useCallback((selectedRows: Set<unknown>, source: RowData[] = rows) => {
         const selectedIds = new Set(
             Array.from(selectedRows)
                 .map((id) => Number(id))
                 .filter((id) => Number.isFinite(id) && id > 0),
         )
-        return rows.some((row) => (
-            selectedIds.has(Number(row.media_id)) &&
-            (isMetadataValue(row.is_metadata) || String(row.media_type).toLowerCase() !== "photo")
-        ))
-    }, [rows])
+        return Array.from(selectedIds).some((id) => {
+            const row = source.find((item) => Number(item.media_id) === id) ?? findKnownRow(id)
+            return Boolean(row && (isMetadataValue(row.is_metadata) || String(row.media_type).toLowerCase() !== "photo"))
+        })
+    }, [findKnownRow, rows])
 
     const handleExport = useCallback(async () => {
         try {
@@ -256,14 +261,15 @@ export function PhotosPage() {
                 totalRows={totalRows}
                 rowKey="media_id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 defaultSortKey="media_id"
                 defaultSortDir="asc"
                 allowMultiEdit={true}
-                onEditCustom={(selectedRows) => {
+                onEditCustom={(selectedRows, selectedRecords) => {
                     if (selectedRows.length === 1) {
                         setEditMediaId(Number(selectedRows[0]))
                     } else if (selectedRows.length > 1) {
-                        const { ids, records } = extractBatchTargets(selectedRows, rows, "media_id")
+                        const { ids, records } = extractBatchTargets(selectedRows, selectedRecords ?? rows, "media_id")
                         setBatchEditMediaIds(ids)
                         setBatchEditRecords(records as unknown as BatchEditMediaRecord[])
                     } else {
@@ -272,11 +278,12 @@ export function PhotosPage() {
                 }}
                 onDeleteRequest={deletion.requestDeletion}
                 deleteRequestPending={deletion.pending}
-                renderCustomActions={(selectedRows) => {
+                renderCustomActions={(selectedRows, selectedRecords) => {
+                    const source = selectedRecords ?? rows
                     const ids = selectedMediaIds(selectedRows)
-                    const photoActionBlockedByMediaType = selectedRowsContainNonPhoto(selectedRows)
-                    const canLinkSelection = selectionCan(selectedRows, rows, "media_id", "link")
-                    const canAssignSelection = selectionCan(selectedRows, rows, "media_id", "assign")
+                    const photoActionBlockedByMediaType = selectedRowsContainNonPhoto(selectedRows, source)
+                    const canLinkSelection = selectionCan(selectedRows, source, "media_id", "link")
+                    const canAssignSelection = selectionCan(selectedRows, source, "media_id", "assign")
                     return (
                         <>
                             <ESButton appearance="unstyled"

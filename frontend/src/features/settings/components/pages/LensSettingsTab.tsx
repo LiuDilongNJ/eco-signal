@@ -8,6 +8,7 @@ import { ApiError } from "../../../../api/client"
 import { lensesApi, type LensListItem, type LensPublic } from "../../../../api/endpoints/lenses"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppStore } from "@/store/useAppStore"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import {
@@ -86,42 +87,45 @@ export function LensSettingsTab() {
     const [detailLoading, setDetailLoading] = useState(false)
     const csvImport = useSettingsCsvImport("lenses", lensesApi.importCsv, () => tableState && handleTableChange(tableState))
 
+    const queryLenses = useCallback(async (state: TableState) => {
+        const order_by = orderByForApi(state.sortKey)
+        const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
+        const res = await lensesApi.list({
+            page: state.page,
+            page_size: state.pageSize,
+            name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
+            focal_length: state.filters.focal_length?.trim() || undefined,
+            max_aperture: state.filters.max_aperture?.trim() || undefined,
+            brand: state.filters.brand?.trim() || undefined,
+            lens_id: state.filters.lens_id || undefined,
+            uuid: state.filters.uuid?.trim() || undefined,
+            order_by,
+            order_dir,
+        })
+        if (res.code !== 0 && res.code !== 200) {
+            throw new Error(res.message || "Failed to load lenses")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list.map((r: LensListItem) => ({
+                ...r,
+                id: r.lens_id,
+                uuid: String(r.uuid),
+                name: r.name ?? "",
+                focal_length: r.focal_length ?? "",
+                max_aperture: r.max_aperture ?? "",
+                brand: r.brand ?? "",
+            })) as RowData[],
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const order_by = orderByForApi(state.sortKey)
-            const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
-            const res = await lensesApi.list({
-                page: state.page,
-                page_size: state.pageSize,
-                name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
-                focal_length: state.filters.focal_length?.trim() || undefined,
-                max_aperture: state.filters.max_aperture?.trim() || undefined,
-                brand: state.filters.brand?.trim() || undefined,
-                lens_id: state.filters.lens_id || undefined,
-                uuid: state.filters.uuid?.trim() || undefined,
-                order_by,
-                order_dir,
-            })
-            if (res.code !== 0 && res.code !== 200) {
-                message.error(res.message || "Failed to load lenses")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-            const list = res.data ?? []
-            setRows(
-                list.map((r: LensListItem) => ({
-                    ...r,
-                    id: r.lens_id,
-                    uuid: String(r.uuid),
-                    name: r.name ?? "",
-                    focal_length: r.focal_length ?? "",
-                    max_aperture: r.max_aperture ?? "",
-                    brand: r.brand ?? "",
-                })) as RowData[],
-            )
-            setTotalRows(res.page_info?.total ?? list.length)
+            const { rows: nextRows, total } = await queryLenses(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
@@ -136,7 +140,11 @@ export function LensSettingsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryLenses])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryLenses({ ...state, page, pageSize }))
+    }, [queryLenses])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -152,19 +160,20 @@ export function LensSettingsTab() {
         setFormOpen(true)
     }
 
-    const handleEdit = (selectedKeys: unknown[]) => {
+    const handleEdit = (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length === 0) {
             message.warning("Please select at least one lens to edit")
             return
         }
         if (selectedKeys.length > 1) {
-            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            const { ids, records } = extractBatchTargets(selectedKeys, selectedRecords ?? rows, "id")
             setBatchEditIds(ids)
             setBatchEditRecords(records)
             return
         }
         const id = selectedKeys[0] as number
-        const row = rows.find((r) => r.id === id || r.lens_id === id)
+        const source = selectedRecords ?? rows
+        const row = source.find((r) => r.id === id || r.lens_id === id)
         setFormMode("edit")
         setEditingId(id)
         form.setFieldsValue({
@@ -322,6 +331,7 @@ export function LensSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 addDropdownItems={[
                     { key: "new", label: "New Lens", icon: <Plus size={14} />, onClick: openCreate },
                     { type: "divider" as const },

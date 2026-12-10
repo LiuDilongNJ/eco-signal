@@ -8,6 +8,7 @@ import { Users, Key } from "lucide-react"
 import { message } from "@/components/ui"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { usersApi } from "../../../../../api/endpoints/users"
 import { AddUserDrawer } from "../../modals/AddUserDrawer"
 import { BatchEditUserDrawer, type BatchEditUserRecord } from "../../modals/BatchEditUserDrawer"
@@ -149,70 +150,76 @@ export function UsersPage() {
         })
     }, [contribColumnLabel])
 
+    const queryUsers = useCallback(async (state: TableState) => {
+        const params: any = {
+            page: state.page,
+            page_size: state.pageSize,
+        }
+
+        if (state.sortKey) {
+            params.order_by = state.sortKey
+            params.order_dir = state.sortDir || "asc"
+        }
+
+        Object.entries(state.filters).forEach(([k, v]) => {
+            if (v !== "" && v !== null && v !== undefined) {
+                if (k === "active") {
+                    params[k] = String(v).toLowerCase() === "true"
+                } else if (k === "user_id") {
+                    params.user_id = Number(v)
+                } else if (k === "project_id") {
+                    params.project_id = Number(v)
+                } else if (k === "collection_id") {
+                    params.collection_id = Number(v)
+                } else if (k === "contrib") {
+                    params.contrib = String(v)
+                } else {
+                    params[k] = String(v)
+                }
+            }
+        })
+
+        const hasContext = params.project_id != null || params.collection_id != null
+        params.scope = hasContext ? "current" : "all"
+
+        if (params.scope === "current" && scopedCollectionId != null && params.collection_id == null) {
+            params.collection_id = scopedCollectionId
+        }
+
+        if (params.scope === "all" && currentProjectId) {
+            params.project_id = Number(currentProjectId)
+            if (scopedCollectionId != null) {
+                params.collection_id = scopedCollectionId
+            }
+        }
+
+        const res = await usersApi.getUsers(params)
+        const data = res?.data ?? []
+        return {
+            rows: data.map(u => ({
+                ...u,
+                active: u.active ? "True" : "False",
+            })) as RowData[],
+            total: res?.page_info?.total ?? 0,
+        }
+    }, [currentProjectId, scopedCollectionId])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const params: any = {
-                page: state.page,
-                page_size: state.pageSize,
-            }
-
-            if (state.sortKey) {
-                params.order_by = state.sortKey
-                params.order_dir = state.sortDir || "asc"
-            }
-
-            // Append all column filters
-            Object.entries(state.filters).forEach(([k, v]) => {
-                if (v !== "" && v !== null && v !== undefined) {
-                    if (k === "active") {
-                        params[k] = String(v).toLowerCase() === "true"
-                    } else if (k === "user_id") {
-                        params.user_id = Number(v)
-                    } else if (k === "project_id") {
-                        params.project_id = Number(v)
-                    } else if (k === "collection_id") {
-                        params.collection_id = Number(v)
-                    } else if (k === "contrib") {
-                        params.contrib = String(v)
-                    } else {
-                        params[k] = String(v)
-                    }
-                }
-            })
-
-            // Determine scope: if project_id or collection_id was added by filters (Current mode)
-            // we use current scope. Otherwise use all scope.
-            const hasContext = params.project_id != null || params.collection_id != null
-            params.scope = hasContext ? "current" : "all"
-
-            if (params.scope === "current" && scopedCollectionId != null && params.collection_id == null) {
-                params.collection_id = scopedCollectionId
-            }
-
-            // If in "All" mode, we still pass current project as context for the 'contrib' field
-            if (params.scope === "all" && currentProjectId) {
-                params.project_id = Number(currentProjectId)
-                if (scopedCollectionId != null) {
-                    params.collection_id = scopedCollectionId
-                }
-            }
-
-            const res = await usersApi.getUsers(params)
-            if (res && res.data) {
-                const formattedRows = res.data.map(u => ({
-                    ...u,
-                    active: u.active ? "True" : "False",
-                }))
-                setRows(formattedRows as RowData[])
-                setTotalRows(res.page_info ? res.page_info.total : 0)
-            }
+            const { rows: nextRows, total } = await queryUsers(state)
+            setRows(nextRows)
+            setTotalRows(total)
         } catch (error) {
             console.error("Failed to fetch users:", error)
         } finally {
             setLoading(false)
         }
-    }, [currentProjectId, scopedCollectionId])
+    }, [queryUsers])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryUsers({ ...state, page, pageSize }))
+    }, [queryUsers])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -379,6 +386,7 @@ export function UsersPage() {
                 hideView={true}
                 currentRowHighlight={{ idField: "user_id", currentId: currentUserId }}
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 defaultSortKey="user_id"
                 defaultSortDir="asc"
                 allowMultiEdit={true}
@@ -386,12 +394,12 @@ export function UsersPage() {
                     setEditUserId(null)
                     setAddDrawerOpen(true)
                 }}
-                onEditCustom={(selectedKeys) => {
+                onEditCustom={(selectedKeys, selectedRecords) => {
                     if (selectedKeys.length === 1) {
                         setEditUserId(selectedKeys[0])
                         setAddDrawerOpen(true)
                     } else if (selectedKeys.length > 1) {
-                        const { ids, records } = extractBatchTargets(selectedKeys, rows, "user_id")
+                        const { ids, records } = extractBatchTargets(selectedKeys, selectedRecords ?? rows, "user_id")
                         setBatchEditUserIds(ids)
                         setBatchEditRecords(records as unknown as BatchEditUserRecord[])
                     }
@@ -401,9 +409,11 @@ export function UsersPage() {
                 canAdd={canManageScope}
                 canEditRecord={(record) => rowCan(record, "edit")}
                 canDeleteRecord={(record) => rowCan(record, "delete")}
-                renderCustomActions={(selectedRows) => (
+                renderCustomActions={(selectedRows, selectedRecords) => {
+                    const source = selectedRecords ?? rows
+                    return (
                     <>
-                        <ESButton appearance="unstyled" className="data-btn" title="Permissions" disabled={!selectionCan(selectedRows, rows, "user_id", "manage_permissions")} onClick={() => {
+                        <ESButton appearance="unstyled" className="data-btn" title="Permissions" disabled={!selectionCan(selectedRows, source, "user_id", "manage_permissions")} onClick={() => {
                             const userIds = Array.from(selectedRows)
                                 .map((id) => Number(id))
                                 .filter((id) => Number.isFinite(id) && id > 0)
@@ -413,12 +423,12 @@ export function UsersPage() {
                             <Shield size={14} /> Permissions
                         </ESButton>
 
-                        <ESButton appearance="unstyled" className="data-btn" title="Contributor" disabled={!canManageScope || !selectionCan(selectedRows, rows, "user_id", "set_contributor")} onClick={() => {
+                        <ESButton appearance="unstyled" className="data-btn" title="Contributor" disabled={!canManageScope || !selectionCan(selectedRows, source, "user_id", "set_contributor")} onClick={() => {
                             const userIds = Array.from(selectedRows)
                                 .map((id) => Number(id))
                                 .filter((id) => Number.isFinite(id) && id > 0)
                             const userRow = userIds.length === 1
-                                ? rows.find(r => Number(r.user_id) === userIds[0])
+                                ? source.find(r => Number(r.user_id) === userIds[0])
                                 : undefined
                             setContributorUserIds(userIds)
                             setContributorInitialRole(userRow?.contrib as string | undefined)
@@ -427,7 +437,7 @@ export function UsersPage() {
                             <UserPlus size={14} /> Contributor
                         </ESButton>
 
-                        <ESButton appearance="unstyled" className="data-btn" title="Reset Password" disabled={selectedRows.size !== 1 || !selectionCan(selectedRows, rows, "user_id", "reset_password")} onClick={() => {
+                        <ESButton appearance="unstyled" className="data-btn" title="Reset Password" disabled={selectedRows.size !== 1 || !selectionCan(selectedRows, source, "user_id", "reset_password")} onClick={() => {
                             const userId = Array.from(selectedRows)[0] as number
                             setResetPwdUserId(userId)
                             setResetPasswordOpen(true)
@@ -435,7 +445,8 @@ export function UsersPage() {
                             <Key size={14} /> Reset Password
                         </ESButton>
                     </>
-                )}
+                    )
+                }}
             />
             <AddUserDrawer
                 open={addDrawerOpen}

@@ -6,6 +6,7 @@ import { Button as ESButton } from "@/components/ui"
 import { useState, useCallback, useMemo, useEffect, useRef } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { createUuidColumn } from "../uuidColumn"
 import { FileArchive, Library, PackageOpen } from "lucide-react"
 import { collectionsApi } from "../../../../../api/endpoints/collections"
@@ -119,59 +120,67 @@ export function CollectionsPage() {
     // editing one only needs write on the collection itself.
     const canWriteProject = can("project:write")
 
+    const queryCollections = useCallback(async (state: TableState) => {
+        const params: any = {
+            page: state.page,
+            page_size: state.pageSize,
+            ...state.filters,
+        }
+
+        if (state.sortKey) {
+            params.order_by = state.sortKey
+            params.order_dir = state.sortDir || "asc"
+        }
+
+        Object.entries(state.filters).forEach(([k, v]) => {
+            if (v !== "" && v !== null && v !== undefined) {
+                if (k === "public_access" || k === "public_tags") {
+                    params[k] = String(v).toLowerCase() === "true"
+                } else if (k === "collection_id") {
+                    params.collection_id = Number(v)
+                } else if (k === "creation_date") {
+                    const [start, end] = String(v).split(",")
+                    if (start) params.creation_date_from = start
+                    if (end) params.creation_date_to = end
+                } else {
+                    params[k] = String(v).trim()
+                }
+            } else if (k === "collection_id" || k === "project_id") {
+                delete params[k]
+            }
+        })
+
+        const res = await collectionsApi.getCollections(params)
+        const data = res?.data ?? []
+        return {
+            rows: data.map((p: any) => ({
+                ...p,
+                creator_name: p.creator_name || String(p.creator_id || ""),
+                public_access: p.public_access ? "True" : "False",
+                public_tags: p.public_tags ? "True" : "False",
+            })) as RowData[],
+            total: res?.page_info?.total ?? data.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         const requestId = ++tableRequestIdRef.current
         setLoading(true)
         try {
-            const params: any = {
-                page: state.page,
-                page_size: state.pageSize,
-                ...state.filters // project_id and collection_id will come through this
-            }
-
-            if (state.sortKey) {
-                params.order_by = state.sortKey
-                params.order_dir = state.sortDir || "asc"
-            }
-
-            Object.entries(state.filters).forEach(([k, v]) => {
-                if (v !== "" && v !== null && v !== undefined) {
-                    if (k === "public_access" || k === "public_tags") {
-                        params[k] = String(v).toLowerCase() === "true"
-                    } else if (k === "collection_id") {
-                        params.collection_id = Number(v)
-                    } else if (k === "creation_date") {
-                        const [start, end] = String(v).split(",")
-                        if (start) params.creation_date_from = start
-                        if (end) params.creation_date_to = end
-                    } else {
-                        params[k] = String(v).trim()
-                    }
-                } else if (k === "collection_id" || k === "project_id") {
-                    // Inherited from DataPageLayout via state.filters spread earlier
-                    // if they are undefined or empty, delete them so they don't get sent verbatim
-                    delete params[k]
-                }
-            })
-
-            const res = await collectionsApi.getCollections(params)
+            const { rows: nextRows, total } = await queryCollections(state)
             if (requestId !== tableRequestIdRef.current) return
-            if (res && res.data) {
-                const formattedRows = res.data.map((p: any) => ({
-                    ...p,
-                    creator_name: p.creator_name || String(p.creator_id || ""),
-                    public_access: p.public_access ? "True" : "False",
-                    public_tags: p.public_tags ? "True" : "False",
-                }))
-                setRows(formattedRows as RowData[])
-                setTotalRows(res.page_info ? res.page_info.total : (res.data.length || 0))
-            }
+            setRows(nextRows)
+            setTotalRows(total)
         } catch (error) {
             console.error("Failed to fetch collections:", error)
         } finally {
             if (requestId === tableRequestIdRef.current) setLoading(false)
         }
-    }, [])
+    }, [queryCollections])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryCollections({ ...state, page, pageSize }))
+    }, [queryCollections])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -354,6 +363,7 @@ export function CollectionsPage() {
                 currentRowHighlight={{ idField: "collection_id", currentId: highlightCollectionId }}
 
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 defaultSortKey="collection_id"
                 defaultSortDir="asc"
                 canAdd={canWriteProject}
@@ -369,12 +379,12 @@ export function CollectionsPage() {
                     setEditCollectionId(null)
                     setAddDrawerOpen(true)
                 }}
-                onEditCustom={(selectedKeys) => {
+                onEditCustom={(selectedKeys, selectedRecords) => {
                     if (selectedKeys.length === 1) {
                         setEditCollectionId(selectedKeys[0])
                         setAddDrawerOpen(true)
                     } else if (selectedKeys.length > 1) {
-                        const { ids, records } = extractBatchTargets(selectedKeys, rows, "collection_id")
+                        const { ids, records } = extractBatchTargets(selectedKeys, selectedRecords ?? rows, "collection_id")
                         setBatchEditCollectionIds(ids)
                         setBatchEditRecords(records as unknown as BatchEditCollectionRecord[])
                     }

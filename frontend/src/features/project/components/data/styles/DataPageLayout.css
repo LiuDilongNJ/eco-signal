@@ -218,7 +218,7 @@
     align-items: center;
     justify-content: flex-end;
     min-height: 28px;
-    margin: 0 20px;
+    margin: 10px 20px;
 }
 
 .data-content .data-table-pagination .ant-pagination {

@@ -9,6 +9,7 @@ import { camerasApi, type CameraListItem, type CameraPublic } from "../../../../
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppStore } from "@/store/useAppStore"
 import {
     SETTINGS_DRAWER_BODY_PADDING,
@@ -108,37 +109,40 @@ export function CameraSettingsTab() {
     const [relationForm] = Form.useForm<CameraLensFormValues>()
     const csvImport = useSettingsCsvImport("cameras", camerasApi.importCsv, () => tableState && handleTableChange(tableState))
 
+    const queryCameras = useCallback(async (state: TableState) => {
+        const order_by = orderByForApi(state.sortKey)
+        const order_dir = state.sortDir === "desc" ? "desc" : "asc"
+        const res = await camerasApi.list({
+            page: state.page,
+            page_size: state.pageSize,
+            name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
+            brand: state.filters.brand?.trim() || undefined,
+            version: state.filters.version?.trim() || undefined,
+            camera_id: state.filters.camera_id || undefined,
+            uuid: state.filters.uuid?.trim() || undefined,
+            lens_count: state.filters.lens_count || undefined,
+            order_by,
+            order_dir,
+        })
+        if (res.code !== 0 && res.code !== 200) {
+            throw new Error(res.message || "Failed to load cameras")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list.map((r: CameraListItem) => ({
+                ...r,
+                id: r.camera_id,
+            })) as RowData[],
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const order_by = orderByForApi(state.sortKey)
-            const order_dir = state.sortDir === "desc" ? "desc" : "asc"
-            const res = await camerasApi.list({
-                page: state.page,
-                page_size: state.pageSize,
-                name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
-                brand: state.filters.brand?.trim() || undefined,
-                version: state.filters.version?.trim() || undefined,
-                camera_id: state.filters.camera_id || undefined,
-                uuid: state.filters.uuid?.trim() || undefined,
-                lens_count: state.filters.lens_count || undefined,
-                order_by,
-                order_dir,
-            })
-            if (res.code !== 0 && res.code !== 200) {
-                message.error(res.message || "Failed to load cameras")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-            const list = res.data ?? []
-            setRows(
-                list.map((r: CameraListItem) => ({
-                    ...r,
-                    id: r.camera_id,
-                })) as RowData[],
-            )
-            setTotalRows(res.page_info?.total ?? list.length)
+            const { rows: nextRows, total } = await queryCameras(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
@@ -153,7 +157,11 @@ export function CameraSettingsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryCameras])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryCameras({ ...state, page, pageSize }))
+    }, [queryCameras])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -169,19 +177,20 @@ export function CameraSettingsTab() {
         setFormOpen(true)
     }
 
-    const handleEdit = (selectedKeys: unknown[]) => {
+    const handleEdit = (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length === 0) {
             message.warning("Please select at least one camera to edit")
             return
         }
         if (selectedKeys.length > 1) {
-            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            const { ids, records } = extractBatchTargets(selectedKeys, selectedRecords ?? rows, "id")
             setBatchEditIds(ids)
             setBatchEditRecords(records)
             return
         }
         const id = selectedKeys[0] as number
-        const row = rows.find((r) => r.id === id || r.camera_id === id)
+        const source = selectedRecords ?? rows
+        const row = source.find((r) => r.id === id || r.camera_id === id)
         setFormMode("edit")
         setEditingId(id)
         form.setFieldsValue({
@@ -430,6 +439,7 @@ export function CameraSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 addDropdownItems={[
                     { key: "new", label: "New Camera", icon: <Plus size={14} />, onClick: openCreate },
                     { type: "divider" as const },

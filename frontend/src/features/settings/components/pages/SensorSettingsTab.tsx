@@ -13,6 +13,7 @@ import { recordersApi, type RecorderOption } from "../../../../api/endpoints/rec
 import { sensorsApi, type SensorUpdateBody } from "../../../../api/endpoints/sensors"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { FormFieldDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppStore } from "@/store/useAppStore"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import {
@@ -185,63 +186,66 @@ export function SensorSettingsTab() {
         }
     }, [form])
 
+    const querySensors = useCallback(async (state: TableState) => {
+        const order_by = orderByForApi(state.sortKey)
+        const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
+        const res = await sensorsApi.list({
+            page: state.page,
+            page_size: state.pageSize,
+            name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
+            serial_number: state.filters.serial_number?.trim() || undefined,
+            sensor_type: state.filters.sensor_type?.trim() || undefined,
+            sensor_id:
+                state.filters.sensor_id && String(state.filters.sensor_id).trim() !== ""
+                    ? Number(state.filters.sensor_id)
+                    : undefined,
+            uuid: state.filters.uuid?.trim() || undefined,
+            recorder_name: state.filters.recorder_name?.trim() || undefined,
+            microphone_name: state.filters.microphone_name?.trim() || undefined,
+            camera_name: state.filters.camera_name?.trim() || undefined,
+            lens_name: state.filters.lens_name?.trim() || undefined,
+            description: state.filters.description?.trim() || undefined,
+            creation_date_from: state.filters.creation_date?.split(",")[0]?.slice(0, 10) || undefined,
+            creation_date_to: state.filters.creation_date?.split(",")[1]?.slice(0, 10) || undefined,
+            order_by,
+            order_dir,
+        })
+        if (res.code !== 0 && res.code !== 200) {
+            throw new Error(res.message || "Failed to load sensors")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list.map((r) => {
+                const created = displayApiDateTime(r.creation_date)
+                return {
+                    sensor_id: r.sensor_id,
+                    id: r.sensor_id,
+                    uuid: String(r.uuid),
+                    name: r.name ?? "",
+                    serial_number: r.serial_number ?? "",
+                    sensor_type: r.sensor_type ?? "",
+                    recorder_id: r.recorder_id ?? null,
+                    recorder_name: r.recorder_name ?? "",
+                    microphone_id: r.microphone_id ?? null,
+                    microphone_name: r.microphone_name ?? "",
+                    camera_id: r.camera_id ?? null,
+                    camera_name: r.camera_name ?? "",
+                    lens_id: r.lens_id ?? null,
+                    lens_name: r.lens_name ?? "",
+                    description: r.description ?? "",
+                    creation_date: created,
+                } as RowData
+            }),
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const order_by = orderByForApi(state.sortKey)
-            const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
-            const res = await sensorsApi.list({
-                page: state.page,
-                page_size: state.pageSize,
-                name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
-                serial_number: state.filters.serial_number?.trim() || undefined,
-                sensor_type: state.filters.sensor_type?.trim() || undefined,
-                sensor_id:
-                    state.filters.sensor_id && String(state.filters.sensor_id).trim() !== ""
-                        ? Number(state.filters.sensor_id)
-                        : undefined,
-                uuid: state.filters.uuid?.trim() || undefined,
-                recorder_name: state.filters.recorder_name?.trim() || undefined,
-                microphone_name: state.filters.microphone_name?.trim() || undefined,
-                camera_name: state.filters.camera_name?.trim() || undefined,
-                lens_name: state.filters.lens_name?.trim() || undefined,
-                description: state.filters.description?.trim() || undefined,
-                creation_date_from: state.filters.creation_date?.split(",")[0]?.slice(0, 10) || undefined,
-                creation_date_to: state.filters.creation_date?.split(",")[1]?.slice(0, 10) || undefined,
-                order_by,
-                order_dir,
-            })
-            if (res.code !== 0 && res.code !== 200) {
-                message.error(res.message || "Failed to load sensors")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-            const list = res.data ?? []
-            setRows(
-                list.map((r) => {
-                    const created = displayApiDateTime(r.creation_date)
-                    return {
-                        sensor_id: r.sensor_id,
-                        id: r.sensor_id,
-                        uuid: String(r.uuid),
-                        name: r.name ?? "",
-                        serial_number: r.serial_number ?? "",
-                        sensor_type: r.sensor_type ?? "",
-                        recorder_id: r.recorder_id ?? null,
-                        recorder_name: r.recorder_name ?? "",
-                        microphone_id: r.microphone_id ?? null,
-                        microphone_name: r.microphone_name ?? "",
-                        camera_id: r.camera_id ?? null,
-                        camera_name: r.camera_name ?? "",
-                        lens_id: r.lens_id ?? null,
-                        lens_name: r.lens_name ?? "",
-                        description: r.description ?? "",
-                        creation_date: created,
-                    } as RowData
-                }),
-            )
-            setTotalRows(res.page_info?.total ?? list.length)
+            const { rows: nextRows, total } = await querySensors(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
@@ -256,7 +260,11 @@ export function SensorSettingsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [querySensors])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => querySensors({ ...state, page, pageSize }))
+    }, [querySensors])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -282,13 +290,13 @@ export function SensorSettingsTab() {
         }
     }
 
-    const handleEdit = async (selectedKeys: unknown[]) => {
+    const handleEdit = async (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length === 0) {
             message.warning("Please select at least one sensor to edit")
             return
         }
         if (selectedKeys.length > 1) {
-            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            const { ids, records } = extractBatchTargets(selectedKeys, selectedRecords ?? rows, "id")
             setBatchEditIds(ids)
             setBatchEditRecords(records as unknown as BatchEditSensorRecord[])
             return
@@ -456,9 +464,10 @@ export function SensorSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 allowMultiEdit={true}
                 onAddCustom={() => void openCreate()}
-                onEditCustom={(keys) => void handleEdit(keys)}
+                onEditCustom={(keys, records) => void handleEdit(keys, records)}
                 onDeleteCustom={handleDelete}
                 onExportCustom={() => void handleExport()}
                 hideView={true}

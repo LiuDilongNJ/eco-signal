@@ -17,6 +17,7 @@ import {
 } from "../../../../api/endpoints/soundClassifications"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import { useAppStore } from "@/store/useAppStore"
 import {
@@ -75,24 +76,29 @@ export function SoundSettingsTab() {
     const [form] = Form.useForm<SoundFormValues>()
 
 
-    const fetchTableData = useCallback(async (state: TableState) => {
-        setLoading(true)
-        try {
-            const response = await soundClassificationsApi.list(soundListParamsFromTableState(state))
-            if (response.code !== 0 && response.code !== 200) {
-                message.error(response.message || "Failed to load sounds")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-            const items = response.data ?? []
-            setRows(items.map((item: SoundClassificationRecord) => ({
+    const querySounds = useCallback(async (state: TableState) => {
+        const response = await soundClassificationsApi.list(soundListParamsFromTableState(state))
+        if (response.code !== 0 && response.code !== 200) {
+            throw new Error(response.message || "Failed to load sounds")
+        }
+        const items = response.data ?? []
+        return {
+            rows: items.map((item: SoundClassificationRecord) => ({
                 id: item.sound_id,
                 sound_id: item.sound_id,
                 soundscape_component: item.soundscape_component ?? "",
                 sound_type: item.sound_type ?? "",
-            })))
-            setTotalRows(response.page_info?.total ?? items.length)
+            })) as RowData[],
+            total: response.page_info?.total ?? items.length,
+        }
+    }, [])
+
+    const fetchTableData = useCallback(async (state: TableState) => {
+        setLoading(true)
+        try {
+            const { rows: nextRows, total } = await querySounds(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (error: unknown) {
             if (error instanceof ApiError && error.status === 403) {
@@ -107,7 +113,11 @@ export function SoundSettingsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [querySounds])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => querySounds({ ...state, page, pageSize }))
+    }, [querySounds])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -128,13 +138,13 @@ export function SoundSettingsTab() {
         setFormOpen(true)
     }
 
-    const openEdit = async (selectedKeys: unknown[]) => {
+    const openEdit = async (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length === 0) {
             message.warning("Please select at least one sound to edit")
             return
         }
         if (selectedKeys.length > 1) {
-            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            const { ids, records } = extractBatchTargets(selectedKeys, selectedRecords ?? rows, "id")
             setBatchEditIds(ids)
             setBatchEditRecords(records)
             return
@@ -270,6 +280,7 @@ export function SoundSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 addDropdownItems={addDropdownItems}
                 addDisabled={csvImport.importing}
                 allowMultiEdit={true}

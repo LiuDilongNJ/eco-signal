@@ -12,6 +12,7 @@ import {
 } from "../../../../api/endpoints/labelSettings"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { ColumnDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppStore } from "@/store/useAppStore"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import "../../../project/components/modals/styles/FormDrawer.css"
@@ -139,29 +140,32 @@ export function LabelSettingsTab() {
     const [batchEditRecords, setBatchEditRecords] = useState<RowData[]>([])
     const [form] = Form.useForm<LabelFormValues>()
 
+    const queryLabels = useCallback(async (state: TableState) => {
+        const res = await labelSettingsApi.list(listParamsFromTableState(state))
+        if (res.code !== 0 && res.code !== 200) {
+            throw new Error(res.message || "Failed to load labels")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list.map((r: LabelAdminPublic) => ({
+                label_id: r.label_id,
+                id: r.label_id,
+                name: r.name ?? "",
+                type: r.type ?? "",
+                creator: r.creator_name ?? (r.creator_id != null ? String(r.creator_id) : ""),
+                creator_id: r.creator_id,
+                creation_date: r.creation_date ?? "",
+            })) as RowData[],
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const res = await labelSettingsApi.list(listParamsFromTableState(state))
-            if (res.code !== 0 && res.code !== 200) {
-                message.error(res.message || "Failed to load labels")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-            const list = res.data ?? []
-            setRows(
-                list.map((r: LabelAdminPublic) => ({
-                    label_id: r.label_id,
-                    id: r.label_id,
-                    name: r.name ?? "",
-                    type: r.type ?? "",
-                    creator: r.creator_name ?? (r.creator_id != null ? String(r.creator_id) : ""),
-                    creator_id: r.creator_id,
-                    creation_date: r.creation_date ?? "",
-                })) as RowData[],
-            )
-            setTotalRows(res.page_info?.total ?? list.length)
+            const { rows: nextRows, total } = await queryLabels(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
@@ -176,7 +180,11 @@ export function LabelSettingsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryLabels])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryLabels({ ...state, page, pageSize }))
+    }, [queryLabels])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -193,19 +201,20 @@ export function LabelSettingsTab() {
         setFormOpen(true)
     }
 
-    const handleEdit = (selectedKeys: unknown[]) => {
+    const handleEdit = (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length === 0) {
             message.warning("Please select at least one label to edit")
             return
         }
         if (selectedKeys.length > 1) {
-            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            const source = selectedRecords ?? rows
+            const { ids, records } = extractBatchTargets(selectedKeys, source, "id")
             setBatchEditIds(ids)
             setBatchEditRecords(records)
             return
         }
         const id = selectedKeys[0] as number
-        const row = rows.find((r) => r.id === id || r.label_id === id)
+        const row = (selectedRecords ?? rows).find((r) => r.id === id || r.label_id === id)
         setFormMode("edit")
         setEditingId(id)
         form.setFieldsValue({
@@ -327,6 +336,7 @@ export function LabelSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 allowMultiEdit={true}
                 onAddCustom={openCreate}
                 onEditCustom={handleEdit}

@@ -16,6 +16,7 @@ import {
 } from "../../../../api/endpoints/taxons"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppStore } from "@/store/useAppStore"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import {
@@ -207,76 +208,79 @@ export function TaxonSettingsTab() {
 
     const hierarchyOptions = useTaxonHierarchyOptions()
 
+    const queryTaxons = useCallback(async (state: TableState) => {
+        const order_by = orderByForApi(state.sortKey)
+        const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
+
+        let creation_date_from: string | undefined
+        let creation_date_to: string | undefined
+        const cr = state.filters.creation_date?.trim()
+        if (cr) {
+            const [start, end] = cr.split(",")
+            if (start) creation_date_from = start.slice(0, 10)
+            if (end) creation_date_to = end.slice(0, 10)
+        }
+
+        let last_synced_from: string | undefined
+        let last_synced_to: string | undefined
+        const ls = state.filters.last_synced?.trim()
+        if (ls) {
+            const [start, end] = ls.split(",")
+            if (start) last_synced_from = start.slice(0, 10)
+            if (end) last_synced_to = end.slice(0, 10)
+        }
+
+        const res = await taxonsApi.list({
+            page: state.page,
+            page_size: state.pageSize,
+            cached_scientific_name: state.filters.cached_scientific_name?.trim() || undefined,
+            cached_common_name: state.filters.cached_common_name?.trim() || undefined,
+            col_species_name: state.filters.col_species_name?.trim() || undefined,
+            col_genus_name: state.filters.col_genus_name?.trim() || undefined,
+            col_family_name: state.filters.col_family_name?.trim() || undefined,
+            col_order_name: state.filters.col_order_name?.trim() || undefined,
+            col_class_name: state.filters.col_class_name?.trim() || undefined,
+            taxonomy_source: state.filters.taxonomy_source?.trim() || undefined,
+            taxon_id:
+                state.filters.taxon_id && String(state.filters.taxon_id).trim() !== ""
+                    ? Number(state.filters.taxon_id)
+                    : undefined,
+            creation_date_from,
+            creation_date_to,
+            last_synced_from,
+            last_synced_to,
+            order_by,
+            order_dir,
+        })
+        if (res.code !== 0 && res.code !== 200) {
+            throw new Error(res.message || "Failed to load taxon")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list.map((r) => ({
+                taxon_id: r.taxon_id,
+                id: r.taxon_id,
+                cached_scientific_name: r.cached_scientific_name ?? "",
+                cached_common_name: r.cached_common_name ?? "",
+                col_species_name: r.col_species_name ?? "",
+                col_genus_name: r.col_genus_name ?? "",
+                col_family_name: r.col_family_name ?? "",
+                col_order_name: r.col_order_name ?? "",
+                col_class_name: r.col_class_name ?? "",
+                taxonomy_source: r.taxonomy_source ?? "",
+                creation_date: displayApiDateTime(r.creation_date),
+                last_synced: formatApiDate(r.last_synced ?? undefined),
+            })) as RowData[],
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const order_by = orderByForApi(state.sortKey)
-            const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
-
-            let creation_date_from: string | undefined
-            let creation_date_to: string | undefined
-            const cr = state.filters.creation_date?.trim()
-            if (cr) {
-                const [start, end] = cr.split(",")
-                if (start) creation_date_from = start.slice(0, 10)
-                if (end) creation_date_to = end.slice(0, 10)
-            }
-
-            let last_synced_from: string | undefined
-            let last_synced_to: string | undefined
-            const ls = state.filters.last_synced?.trim()
-            if (ls) {
-                const [start, end] = ls.split(",")
-                if (start) last_synced_from = start.slice(0, 10)
-                if (end) last_synced_to = end.slice(0, 10)
-            }
-
-            const res = await taxonsApi.list({
-                page: state.page,
-                page_size: state.pageSize,
-                cached_scientific_name: state.filters.cached_scientific_name?.trim() || undefined,
-                cached_common_name: state.filters.cached_common_name?.trim() || undefined,
-                col_species_name: state.filters.col_species_name?.trim() || undefined,
-                col_genus_name: state.filters.col_genus_name?.trim() || undefined,
-                col_family_name: state.filters.col_family_name?.trim() || undefined,
-                col_order_name: state.filters.col_order_name?.trim() || undefined,
-                col_class_name: state.filters.col_class_name?.trim() || undefined,
-                taxonomy_source: state.filters.taxonomy_source?.trim() || undefined,
-                taxon_id:
-                    state.filters.taxon_id && String(state.filters.taxon_id).trim() !== ""
-                        ? Number(state.filters.taxon_id)
-                        : undefined,
-                creation_date_from,
-                creation_date_to,
-                last_synced_from,
-                last_synced_to,
-                order_by,
-                order_dir,
-            })
-            if (res.code !== 0 && res.code !== 200) {
-                message.error(res.message || "Failed to load taxon")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-            const list = res.data ?? []
-            setRows(
-                list.map((r) => ({
-                    taxon_id: r.taxon_id,
-                    id: r.taxon_id,
-                    cached_scientific_name: r.cached_scientific_name ?? "",
-                    cached_common_name: r.cached_common_name ?? "",
-                    col_species_name: r.col_species_name ?? "",
-                    col_genus_name: r.col_genus_name ?? "",
-                    col_family_name: r.col_family_name ?? "",
-                    col_order_name: r.col_order_name ?? "",
-                    col_class_name: r.col_class_name ?? "",
-                    taxonomy_source: r.taxonomy_source ?? "",
-                    creation_date: displayApiDateTime(r.creation_date),
-                    last_synced: formatApiDate(r.last_synced ?? undefined),
-                })) as RowData[],
-            )
-            setTotalRows(res.page_info?.total ?? list.length)
+            const { rows: nextRows, total } = await queryTaxons(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
@@ -291,7 +295,11 @@ export function TaxonSettingsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryTaxons])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryTaxons({ ...state, page, pageSize }))
+    }, [queryTaxons])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -540,6 +548,7 @@ export function TaxonSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 addDropdownItems={[
                     { key: "new", label: "New Taxon", icon: <Plus size={14} />, onClick: () => openCreate() },
                     { type: "divider" as const },

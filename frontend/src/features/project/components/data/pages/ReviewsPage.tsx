@@ -1,6 +1,7 @@
 import { useState, useCallback } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { message } from "@/components/ui"
 import { reviewsApi, type ReviewsExportParams, type ReviewsListParams } from "../../../../../api/endpoints/reviews"
 import { useProjectStore } from "../../../stores/useProjectStore"
@@ -98,67 +99,72 @@ export function ReviewsPage() {
     const canImportReviews = canWriteReview || can("review:write_own")
     const canReadMedia = can("media:read")
 
-    const fetchTableData = useCallback(
-        async (state: TableState) => {
-            if (!currentProjectId) {
-                setRows([])
-                setTotalRows(0)
-                setLoading(false)
-                return
-            }
-            setLoading(true)
-            try {
-                const params: ReviewsListParams = {
-                    project_id: Number(currentProjectId),
-                    page: state.page,
-                    page_size: state.pageSize,
+    const queryReviews = useCallback(async (state: TableState) => {
+        if (!currentProjectId) return { rows: [] as RowData[], total: 0 }
+        const params: ReviewsListParams = {
+            project_id: Number(currentProjectId),
+            page: state.page,
+            page_size: state.pageSize,
+        }
+        if (state.sortKey) {
+            params.order_by = state.sortKey
+            params.order_dir = state.sortDir || "asc"
+        }
+        applyReviewFilters(params, state.filters)
+        if (currentCollectionId && currentCollectionId !== "all") {
+            params.collection_id = Number(currentCollectionId)
+        }
+        const res = await reviewsApi.getList(params)
+        if (res.code !== 0) {
+            throw new Error(res.message || "Failed to load reviews")
+        }
+        const data = res.data ?? []
+        return {
+            rows: data.map((r: any) => {
+                const rid = r.review_id
+                const id =
+                    rid != null && Number.isFinite(Number(rid))
+                        ? Number(rid)
+                        : `${r.annotation_id}-${r.reviewer_id}`
+                return {
+                    ...r,
+                    id,
+                    media_id: r.media_id != null ? Number(r.media_id) : null,
+                    media_name: r.media_name ?? "",
+                    media_type: r.media_type ?? "",
+                    note: r.note ?? "",
+                    taxon_name: r.taxon_name ?? "",
                 }
+            }) as RowData[],
+            total: res.page_info ? res.page_info.total : data.length,
+        }
+    }, [currentProjectId, currentCollectionId])
 
-                if (state.sortKey) {
-                    params.order_by = state.sortKey
-                    params.order_dir = state.sortDir || "asc"
-                }
+    const fetchTableData = useCallback(async (state: TableState) => {
+        if (!currentProjectId) {
+            setRows([])
+            setTotalRows(0)
+            setLoading(false)
+            return
+        }
+        setLoading(true)
+        try {
+            const { rows: nextRows, total } = await queryReviews(state)
+            setRows(nextRows)
+            setTotalRows(total)
+        } catch (error) {
+            console.error("Failed to fetch reviews:", error)
+            message.error("Failed to load reviews")
+            setRows([])
+            setTotalRows(0)
+        } finally {
+            setLoading(false)
+        }
+    }, [currentProjectId, queryReviews])
 
-                applyReviewFilters(params, state.filters)
-
-                if (currentCollectionId && currentCollectionId !== "all") {
-                    params.collection_id = Number(currentCollectionId)
-                }
-
-                const res = await reviewsApi.getList(params)
-                if (res.code !== 0) {
-                    throw new Error(res.message || "Failed to load reviews")
-                }
-
-                const formattedRows = (res.data ?? []).map((r: any) => {
-                    const rid = r.review_id
-                    const id =
-                        rid != null && Number.isFinite(Number(rid))
-                            ? Number(rid)
-                            : `${r.annotation_id}-${r.reviewer_id}`
-                    return {
-                        ...r,
-                        id,
-                        media_id: r.media_id != null ? Number(r.media_id) : null,
-                        media_name: r.media_name ?? "",
-                        media_type: r.media_type ?? "",
-                        note: r.note ?? "",
-                        taxon_name: r.taxon_name ?? "",
-                    }
-                })
-                setRows(formattedRows as RowData[])
-                setTotalRows(res.page_info ? res.page_info.total : (res.data?.length || 0))
-            } catch (error) {
-                console.error("Failed to fetch reviews:", error)
-                message.error("Failed to load reviews")
-                setRows([])
-                setTotalRows(0)
-            } finally {
-                setLoading(false)
-            }
-        },
-        [currentProjectId, currentCollectionId],
-    )
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryReviews({ ...state, page, pageSize }))
+    }, [queryReviews])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -167,19 +173,20 @@ export function ReviewsPage() {
         scheduleTableFetch(state)
     }, [scheduleTableFetch])
 
-    const handleEdit = (selectedRowKeys: any[]) => {
+    const handleEdit = (selectedRowKeys: any[], selectedRecords?: RowData[]) => {
+        const source = selectedRecords ?? rows
         if (selectedRowKeys.length === 0) {
             message.warning("Please select a review to edit")
             return
         }
         if (selectedRowKeys.length > 1) {
             const keySet = new Set(selectedRowKeys.map((k) => String(k)))
-            const chosen = rows.filter((r) => keySet.has(String(r.id)))
+            const chosen = source.filter((r) => keySet.has(String(r.id)))
             setBatchEditRecords(chosen as unknown as BatchEditReviewRecord[])
             return
         }
         const id = selectedRowKeys[0]
-        const row = rows.find((r) => r.id === id)
+        const row = source.find((r) => r.id === id)
         if (row) {
             let statusStr = "Uncertain"
             const sName = String(row.status_name || "").toLowerCase()
@@ -232,7 +239,7 @@ export function ReviewsPage() {
         }
     }
 
-    const handleDelete = async (selectedRowKeys: any[]) => {
+    const handleDelete = async (selectedRowKeys: any[], selectedRecords?: RowData[]) => {
         if (!selectedRowKeys || selectedRowKeys.length === 0) return
         if (!currentProjectId) {
             message.warning("Please select a project first")
@@ -241,8 +248,9 @@ export function ReviewsPage() {
         const hide = message.loading(`Deleting ${selectedRowKeys.length} review(s)...`, 0)
         let successCount = 0
         try {
+            const source = selectedRecords ?? rows
             for (const key of selectedRowKeys) {
-                const row = rows.find((r) => r.id === key)
+                const row = source.find((r) => r.id === key)
                 if (row && row.annotation_id && row.reviewer_id) {
                     await reviewsApi.delete(Number(row.annotation_id), Number(row.reviewer_id), Number(currentProjectId))
                     successCount++
@@ -289,7 +297,7 @@ export function ReviewsPage() {
         }
     }, [tableState, currentProjectId, currentCollectionId])
 
-    const handleView = useCallback((selectedRowKeys: unknown[]) => {
+    const handleView = useCallback((selectedRowKeys: unknown[], selectedRecords?: RowData[]) => {
         if (!canReadMedia) {
             message.warning("You do not have permission to view media files")
             return
@@ -307,8 +315,9 @@ export function ReviewsPage() {
         let openedCount = 0
         let skippedCount = 0
 
+        const source = selectedRecords ?? rows
         for (const key of selectedRowKeys) {
-            const row = rows.find((r) => r.id === key)
+            const row = source.find((r) => r.id === key)
             const annotationId = row?.annotation_id != null ? Number(row.annotation_id) : NaN
             const mediaId = row?.media_id != null ? Number(row.media_id) : NaN
             if (
@@ -359,6 +368,7 @@ export function ReviewsPage() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 defaultSortKey="annotation_id"
                 defaultSortDir="asc"
                 allowMultiEdit={true}

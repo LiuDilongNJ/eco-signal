@@ -2,9 +2,10 @@
  * IndexLogsPage - Index Logs 数据页面
  */
 
-import { useState, useCallback, useMemo } from "react"
+import { useState, useCallback } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { message } from "@/components/ui"
 import {
     formatIndexLogRow,
@@ -116,51 +117,35 @@ export function IndexLogsPage() {
     const currentProjectId = useProjectStore((s) => s.currentProjectId)
     const currentCollectionId = useProjectStore((s) => s.currentCollectionId)
 
-    const deletePayloadByRowKey = useMemo(() => {
-        const mapping = new Map<string, IndexLogDeleteItem>()
-        for (const row of rows) {
-            const rowKey = row.__key
-            const logId = row.log_id
-            const mediaId = row.media_id
-            const indexId = row.index_id
-            if (rowKey === undefined || logId === undefined || mediaId === undefined || indexId === undefined) {
-                continue
-            }
-            mapping.set(String(rowKey), {
-                log_id: Number(logId),
-                media_id: Number(mediaId),
-                index_id: Number(indexId),
-            })
+    const queryIndexLogs = useCallback(async (state: TableState) => {
+        const params: ListIndexLogsParams = {
+            page: state.page,
+            page_size: state.pageSize,
         }
-        return mapping
-    }, [rows])
+        if (state.sortKey) {
+            params.order_by = ORDER_KEY_MAP[state.sortKey] ?? state.sortKey
+            params.order_dir = state.sortDir || "asc"
+        }
+        applyTableFilters(params, state.filters)
+        applyScopeParams(params, currentProjectId, currentCollectionId)
+        const res = await indexLogsApi.getList(params)
+        if (res.code !== 0) {
+            throw new Error(res.message || "Failed to load index logs")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list.map((r, idx) => formatIndexLogRow(r, idx)) as RowData[],
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [currentProjectId, currentCollectionId])
 
     const fetchTableData = useCallback(
         async (state: TableState) => {
             setLoading(true)
             try {
-                const params: ListIndexLogsParams = {
-                    page: state.page,
-                    page_size: state.pageSize,
-                }
-
-                if (state.sortKey) {
-                    params.order_by = ORDER_KEY_MAP[state.sortKey] ?? state.sortKey
-                    params.order_dir = state.sortDir || "asc"
-                }
-
-                applyTableFilters(params, state.filters)
-                applyScopeParams(params, currentProjectId, currentCollectionId)
-
-                const res = await indexLogsApi.getList(params)
-                if (res.code !== 0) {
-                    throw new Error(res.message || "Failed to load index logs")
-                }
-
-                const list = res.data ?? []
-                const formattedRows = list.map((r, idx) => formatIndexLogRow(r, idx))
-                setRows(formattedRows as RowData[])
-                setTotalRows(res.page_info?.total ?? list.length)
+                const { rows: nextRows, total } = await queryIndexLogs(state)
+                setRows(nextRows)
+                setTotalRows(total)
             } catch (error) {
                 console.error("Failed to fetch index logs:", error)
                 message.error("Failed to load index logs")
@@ -170,8 +155,12 @@ export function IndexLogsPage() {
                 setLoading(false)
             }
         },
-        [currentProjectId, currentCollectionId],
+        [queryIndexLogs],
     )
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryIndexLogs({ ...state, page, pageSize }))
+    }, [queryIndexLogs])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -206,9 +195,20 @@ export function IndexLogsPage() {
     }, [tableState, currentProjectId, currentCollectionId])
 
     const handleDelete = useCallback(
-        async (selectedRowKeys: any[]) => {
-            const payload = selectedRowKeys
-                .map((key) => deletePayloadByRowKey.get(String(key)))
+        async (selectedRowKeys: any[], selectedRecords?: RowData[]) => {
+            const payload = (selectedRecords ?? rows)
+                .filter((row) => selectedRowKeys.some((key) => String(key) === String(row.__key)))
+                .map((row) => {
+                    const logId = row.log_id
+                    const mediaId = row.media_id
+                    const indexId = row.index_id
+                    if (logId === undefined || mediaId === undefined || indexId === undefined) return undefined
+                    return {
+                        log_id: Number(logId),
+                        media_id: Number(mediaId),
+                        index_id: Number(indexId),
+                    }
+                })
                 .filter((item): item is IndexLogDeleteItem => item !== undefined)
 
             if (payload.length !== selectedRowKeys.length) {
@@ -234,7 +234,7 @@ export function IndexLogsPage() {
                 hideLoading()
             }
         },
-        [currentProjectId, deletePayloadByRowKey, handleTableChange, tableState],
+        [currentProjectId, handleTableChange, rows, tableState],
     )
 
     return (
@@ -257,6 +257,7 @@ export function IndexLogsPage() {
             totalRows={totalRows}
             rowKey="__key"
             onTableStateChange={handleTableChange}
+            loadAllMatchingRows={loadAllMatchingRows}
             defaultSortKey="log_id"
             defaultSortDir="asc"
             onExportCustom={handleExport}

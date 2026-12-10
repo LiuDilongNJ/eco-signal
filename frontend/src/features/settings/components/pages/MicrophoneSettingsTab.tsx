@@ -8,6 +8,7 @@ import { ApiError } from "../../../../api/client"
 import { microphonesApi, type MicrophonePublic } from "../../../../api/endpoints/microphones"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppStore } from "@/store/useAppStore"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import {
@@ -93,43 +94,46 @@ export function MicrophoneSettingsTab() {
     const [detailLoading, setDetailLoading] = useState(false)
     const csvImport = useSettingsCsvImport("microphones", microphonesApi.importCsv, () => tableState && handleTableChange(tableState))
 
+    const queryMicrophones = useCallback(async (state: TableState) => {
+        const order_by = orderByForApi(state.sortKey)
+        const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
+        const microphoneIdRaw = state.filters.microphone_id?.trim()
+        const res = await microphonesApi.list({
+            page: state.page,
+            page_size: state.pageSize,
+            microphone_id: microphoneIdRaw ? Number(microphoneIdRaw) : undefined,
+            uuid: state.filters.uuid?.trim() || undefined,
+            name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
+            microphone_element: state.filters.microphone_element?.trim() || undefined,
+            sensitivity: state.filters.sensitivity || undefined,
+            signal_to_noise_ratio: state.filters.signal_to_noise_ratio || undefined,
+            order_by,
+            order_dir,
+        })
+        if (res.code !== 0 && res.code !== 200) {
+            throw new Error(res.message || "Failed to load microphones")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list.map((r) => ({
+                microphone_id: r.microphone_id,
+                id: r.microphone_id,
+                uuid: String(r.uuid),
+                name: r.name ?? "",
+                microphone_element: r.microphone_element ?? "",
+                sensitivity: r.sensitivity ?? null,
+                signal_to_noise_ratio: r.signal_to_noise_ratio ?? null,
+            } as RowData)),
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const order_by = orderByForApi(state.sortKey)
-            const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
-            const microphoneIdRaw = state.filters.microphone_id?.trim()
-            const res = await microphonesApi.list({
-                page: state.page,
-                page_size: state.pageSize,
-                microphone_id: microphoneIdRaw ? Number(microphoneIdRaw) : undefined,
-                uuid: state.filters.uuid?.trim() || undefined,
-                name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
-                microphone_element: state.filters.microphone_element?.trim() || undefined,
-                sensitivity: state.filters.sensitivity || undefined,
-                signal_to_noise_ratio: state.filters.signal_to_noise_ratio || undefined,
-                order_by,
-                order_dir,
-            })
-            if (res.code !== 0 && res.code !== 200) {
-                message.error(res.message || "Failed to load microphones")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-            const list = res.data ?? []
-            setRows(
-                list.map((r) => ({
-                    microphone_id: r.microphone_id,
-                    id: r.microphone_id,
-                    uuid: String(r.uuid),
-                    name: r.name ?? "",
-                    microphone_element: r.microphone_element ?? "",
-                    sensitivity: r.sensitivity ?? null,
-                    signal_to_noise_ratio: r.signal_to_noise_ratio ?? null,
-                } as RowData)),
-            )
-            setTotalRows(res.page_info?.total ?? list.length)
+            const { rows: nextRows, total } = await queryMicrophones(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
@@ -144,7 +148,11 @@ export function MicrophoneSettingsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryMicrophones])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryMicrophones({ ...state, page, pageSize }))
+    }, [queryMicrophones])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -160,13 +168,13 @@ export function MicrophoneSettingsTab() {
         setFormOpen(true)
     }
 
-    const handleEdit = async (selectedKeys: unknown[]) => {
+    const handleEdit = async (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length === 0) {
             message.warning("Please select at least one microphone to edit")
             return
         }
         if (selectedKeys.length > 1) {
-            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            const { ids, records } = extractBatchTargets(selectedKeys, selectedRecords ?? rows, "id")
             setBatchEditIds(ids)
             setBatchEditRecords(records)
             return
@@ -319,6 +327,7 @@ export function MicrophoneSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 addDropdownItems={[
                     { key: "new", label: "New Microphone", icon: <Plus size={14} />, onClick: openCreate },
                     { type: "divider" as const },

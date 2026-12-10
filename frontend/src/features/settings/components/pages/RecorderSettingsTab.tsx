@@ -9,6 +9,7 @@ import { recordersApi, type RecorderPublic } from "../../../../api/endpoints/rec
 import { fetchMicrophoneListAll, microphonesApi, type MicrophoneListItem, type MicrophonePublic } from "../../../../api/endpoints/microphones"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
+import { collectAllPages } from "../../../project/components/data/headerSelectStep"
 import { useAppStore } from "@/store/useAppStore"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
 import {
@@ -118,43 +119,46 @@ export function RecorderSettingsTab() {
     const [relationForm] = Form.useForm<RecorderMicrophoneFormValues>()
     const csvImport = useSettingsCsvImport("recorders", recordersApi.importCsv, () => tableState && handleTableChange(tableState))
 
+    const queryRecorders = useCallback(async (state: TableState) => {
+        const order_by = orderByForApi(state.sortKey)
+        const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
+        const recorderIdRaw = state.filters.recorder_id?.trim()
+        const res = await recordersApi.list({
+            page: state.page,
+            page_size: state.pageSize,
+            recorder_id: recorderIdRaw ? Number(recorderIdRaw) : undefined,
+            uuid: state.filters.uuid?.trim() || undefined,
+            name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
+            version: state.filters.version?.trim() || undefined,
+            brand: state.filters.brand?.trim() || undefined,
+            microphone_count: state.filters.microphone_count?.trim() || undefined,
+            order_by,
+            order_dir,
+        })
+        if (res.code !== 0 && res.code !== 200) {
+            throw new Error(res.message || "Failed to load recorders")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list.map((r) => ({
+                recorder_id: r.recorder_id,
+                id: r.recorder_id,
+                uuid: String(r.uuid),
+                name: r.name ?? "",
+                version: r.version ?? "",
+                brand: r.brand ?? "",
+                microphone_count: r.microphone_count || 0,
+            } as RowData)),
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const order_by = orderByForApi(state.sortKey)
-            const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
-            const recorderIdRaw = state.filters.recorder_id?.trim()
-            const res = await recordersApi.list({
-                page: state.page,
-                page_size: state.pageSize,
-                recorder_id: recorderIdRaw ? Number(recorderIdRaw) : undefined,
-                uuid: state.filters.uuid?.trim() || undefined,
-                name: (state.searchQuery?.trim() || state.filters.name?.trim()) || undefined,
-                version: state.filters.version?.trim() || undefined,
-                brand: state.filters.brand?.trim() || undefined,
-                microphone_count: state.filters.microphone_count?.trim() || undefined,
-                order_by,
-                order_dir,
-            })
-            if (res.code !== 0 && res.code !== 200) {
-                message.error(res.message || "Failed to load recorders")
-                setRows([])
-                setTotalRows(0)
-                return
-            }
-            const list = res.data ?? []
-            setRows(
-                list.map((r) => ({
-                    recorder_id: r.recorder_id,
-                    id: r.recorder_id,
-                    uuid: String(r.uuid),
-                    name: r.name ?? "",
-                    version: r.version ?? "",
-                    brand: r.brand ?? "",
-                    microphone_count: r.microphone_count || 0,
-                } as RowData)),
-            )
-            setTotalRows(res.page_info?.total ?? list.length)
+            const { rows: nextRows, total } = await queryRecorders(state)
+            setRows(nextRows)
+            setTotalRows(total)
             setForbidden(false)
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
@@ -169,7 +173,11 @@ export function RecorderSettingsTab() {
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryRecorders])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryRecorders({ ...state, page, pageSize }))
+    }, [queryRecorders])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -185,13 +193,13 @@ export function RecorderSettingsTab() {
         setFormOpen(true)
     }
 
-    const handleEdit = async (selectedKeys: unknown[]) => {
+    const handleEdit = async (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length === 0) {
             message.warning("Please select at least one recorder to edit")
             return
         }
         if (selectedKeys.length > 1) {
-            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            const { ids, records } = extractBatchTargets(selectedKeys, selectedRecords ?? rows, "id")
             setBatchEditIds(ids)
             setBatchEditRecords(records)
             return
@@ -456,6 +464,7 @@ export function RecorderSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 addDropdownItems={[
                     { key: "new", label: "New Recorder", icon: <Plus size={14} />, onClick: openCreate },
                     { type: "divider" as const },

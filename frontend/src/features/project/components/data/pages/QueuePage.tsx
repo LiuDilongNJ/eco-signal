@@ -5,6 +5,7 @@
 import { useState, useCallback } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { message, Tooltip } from "@/components/ui"
 import { queueApi } from "../../../../../api/endpoints/queue"
 import type { QueueExportParams, QueueListItem, QueueQueryParams } from "../../../../../api/endpoints/queue"
@@ -75,43 +76,50 @@ export function QueuePage() {
     const [loading, setLoading] = useState(true)
     const [tableState, setTableState] = useState<TableState | null>(null)
 
+    const queryQueue = useCallback(async (state: TableState) => {
+        const params: QueueQueryParams & Record<string, unknown> = {
+            page: state.page,
+            page_size: state.pageSize,
+        }
+        const resolvedOrderBy = resolveQueueOrderBy(state.sortKey)
+        if (resolvedOrderBy) {
+            params.order_by = resolvedOrderBy
+            params.order_dir = state.sortDir || "asc"
+        }
+        applyQueueFilters(params, state.filters)
+        const res = await queueApi.getList(params)
+        const data = res?.data ?? []
+        return {
+            rows: data.map((r: QueueListItem, idx: number) => ({
+                ...r,
+                __key: `${r.queue_id}_${idx}`,
+                id: r.queue_id,
+                queue_id: r.queue_id,
+                start_time: r.start_time,
+                stop_time: r.stop_time,
+                user: r.username,
+            })) as RowData[],
+            total: res?.page_info?.total ?? data.length,
+        }
+    }, [])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const params: QueueQueryParams & Record<string, unknown> = {
-                page: state.page,
-                page_size: state.pageSize,
-            }
-
-            const resolvedOrderBy = resolveQueueOrderBy(state.sortKey)
-            if (resolvedOrderBy) {
-                params.order_by = resolvedOrderBy
-                params.order_dir = state.sortDir || "asc"
-            }
-
-            applyQueueFilters(params, state.filters)
-
-            const res = await queueApi.getList(params)
-            if (res && res.data) {
-                const formattedRows = res.data.map((r: QueueListItem, idx: number) => ({
-                    ...r,
-                    __key: `${r.queue_id}_${idx}`,
-                    id: r.queue_id,
-                    queue_id: r.queue_id,
-                    start_time: r.start_time,
-                    stop_time: r.stop_time,
-                    user: r.username,
-                }))
-                setRows(formattedRows as RowData[])
-                setTotalRows(res.page_info ? res.page_info.total : (res.data.length || 0))
-            }
+            const { rows: nextRows, total } = await queryQueue(state)
+            setRows(nextRows)
+            setTotalRows(total)
         } catch (error) {
             console.error("Failed to fetch queue list:", error)
             message.error("Failed to load queue data")
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryQueue])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryQueue({ ...state, page, pageSize }))
+    }, [queryQueue])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -142,11 +150,11 @@ export function QueuePage() {
         }
     }, [tableState])
 
-    const handleDelete = useCallback(async (selectedKeys: unknown[]) => {
+    const handleDelete = useCallback(async (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         const selectedKeySet = new Set(selectedKeys.map((key) => String(key)))
+        const source = (selectedRecords ?? rows).filter((row) => selectedKeySet.has(String(row.__key ?? row.queue_id ?? row.id)))
         const queueIds = Array.from(new Set(
-            rows
-                .filter((row) => selectedKeySet.has(String(row.__key ?? row.queue_id ?? row.id)))
+            source
                 .map((row) => Number(row.queue_id ?? row.id))
                 .filter((id) => Number.isFinite(id) && id > 0),
         ))
@@ -202,6 +210,7 @@ export function QueuePage() {
             totalRows={totalRows}
             rowKey="__key"
             onTableStateChange={handleTableChange}
+            loadAllMatchingRows={loadAllMatchingRows}
             defaultSortKey="queue_id"
             defaultSortDir="asc"
             onExportCustom={handleExport}

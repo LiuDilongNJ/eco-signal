@@ -13,6 +13,7 @@ import { LinkCollectionsDrawer } from "../../modals/LinkCollectionsDrawer"
 import { projectsApi } from "../../../../../api/endpoints/projects"
 import { filesApi } from "../../../../../api/endpoints/files"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { createUuidColumn } from "../uuidColumn"
 import { FolderKanban, Link2 } from "lucide-react"
 import { message } from "@/components/ui"
@@ -72,9 +73,7 @@ export function ProjectsPage() {
 
     const { isAdmin: meIsAdmin } = usePermissions()
 
-    const fetchTableData = useCallback(async (state: TableState) => {
-        setLoading(true)
-        // Current 模式下，用户手动输入的 project_id 与当前项目不符时，直接展示空结果
+    const queryProjects = useCallback(async (state: TableState) => {
         const userFilterPid = state.filters?.project_id
         if (
             state.navFilter === "current" &&
@@ -84,57 +83,64 @@ export function ProjectsPage() {
         ) {
             const currentPid = currentProjectIdRef.current
             if (currentPid != null && String(userFilterPid) !== String(currentPid)) {
-                setRows([])
-                setTotalRows(0)
-                setLoading(false)
-                return
+                return { rows: [] as RowData[], total: 0 }
             }
         }
 
-        try {
-            const params: any = {
-                page: state.page,
-                page_size: state.pageSize,
-            }
+        const params: any = {
+            page: state.page,
+            page_size: state.pageSize,
+        }
 
-            if (state.sortKey) {
-                params.order_by = state.sortKey
-                params.order_dir = state.sortDir || "asc"
-            }
+        if (state.sortKey) {
+            params.order_by = state.sortKey
+            params.order_dir = state.sortDir || "asc"
+        }
 
-            // Append all column filters
-            Object.entries(state.filters).forEach(([k, v]) => {
-                if (v !== "" && v !== null && v !== undefined) {
-                    if (k === "public" || k === "active") {
-                        params[k] = String(v).toLowerCase() === "true"
-                    } else if (k === "project_id") {
-                        params.project_id = Number(v)
-                    } else if (k === "creation_date") {
-                        const [start, end] = String(v).split(",")
-                        if (start) params.creation_date_from = start
-                        if (end) params.creation_date_to = end
-                    } else {
-                        params[k] = String(v).trim()
-                    }
+        Object.entries(state.filters).forEach(([k, v]) => {
+            if (v !== "" && v !== null && v !== undefined) {
+                if (k === "public" || k === "active") {
+                    params[k] = String(v).toLowerCase() === "true"
+                } else if (k === "project_id") {
+                    params.project_id = Number(v)
+                } else if (k === "creation_date") {
+                    const [start, end] = String(v).split(",")
+                    if (start) params.creation_date_from = start
+                    if (end) params.creation_date_to = end
+                } else {
+                    params[k] = String(v).trim()
                 }
-            })
-
-            const res = await projectsApi.getProjects(params)
-            if (res && res.data) {
-                const formattedRows = res.data.map(p => ({
-                    ...p,
-                    public: p.public ? "True" : "False",
-                    active: p.active ? "True" : "False",
-                }))
-                setRows(formattedRows as RowData[])
-                setTotalRows(res.page_info ? res.page_info.total : 0)
             }
+        })
+
+        const res = await projectsApi.getProjects(params)
+        const data = res?.data ?? []
+        return {
+            rows: data.map(p => ({
+                ...p,
+                public: p.public ? "True" : "False",
+                active: p.active ? "True" : "False",
+            })) as RowData[],
+            total: res?.page_info?.total ?? 0,
+        }
+    }, [])
+
+    const fetchTableData = useCallback(async (state: TableState) => {
+        setLoading(true)
+        try {
+            const { rows: nextRows, total } = await queryProjects(state)
+            setRows(nextRows)
+            setTotalRows(total)
         } catch (error) {
             console.error("Failed to fetch projects:", error)
         } finally {
             setLoading(false)
         }
-    }, [])
+    }, [queryProjects])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryProjects({ ...state, page, pageSize }))
+    }, [queryProjects])
 
     const [batchEditProjectIds, setBatchEditProjectIds] = useState<number[]>([])
     const [batchEditRecords, setBatchEditRecords] = useState<BatchEditProjectRecord[]>([])
@@ -329,6 +335,7 @@ export function ProjectsPage() {
                 totalRows={totalRows}
                 currentRowHighlight={{ idField: "project_id", currentId: loading ? null : currentProjectId }}
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 defaultSortKey="project_id"
                 defaultSortDir="asc"
                 allowMultiEdit={true}
@@ -336,12 +343,12 @@ export function ProjectsPage() {
                     setEditProjectId(null)
                     setAddDrawerOpen(true)
                 }}
-                onEditCustom={(selectedKeys) => {
+                onEditCustom={(selectedKeys, selectedRecords) => {
                     if (selectedKeys.length === 1) {
                         setEditProjectId(selectedKeys[0])
                         setAddDrawerOpen(true)
                     } else if (selectedKeys.length > 1) {
-                        const { ids, records } = extractBatchTargets(selectedKeys, rows, "project_id")
+                        const { ids, records } = extractBatchTargets(selectedKeys, selectedRecords ?? rows, "project_id")
                         setBatchEditProjectIds(ids)
                         setBatchEditRecords(records as unknown as BatchEditProjectRecord[])
                     }
@@ -353,16 +360,16 @@ export function ProjectsPage() {
                 hideAdd={!meIsAdmin}
                 hideDelete={!meIsAdmin}
                 canEditRecord={(record) => rowCan(record, "edit")}
-                renderCustomActions={(selectedRows) => (
+                renderCustomActions={(selectedRows, selectedRecords) => (
                     <>
                         {(
                             <ESButton
                                 appearance="unstyled"
                                 className="data-btn"
-                                title={selectionCan(selectedRows, rows, "project_id", "link")
+                                title={selectionCan(selectedRows, selectedRecords ?? rows, "project_id", "link")
                                     ? "Link the selected project to collections"
                                     : "You do not have permission to link collections"}
-                                disabled={!selectionCan(selectedRows, rows, "project_id", "link") || selectedRows.size !== 1}
+                                disabled={!selectionCan(selectedRows, selectedRecords ?? rows, "project_id", "link") || selectedRows.size !== 1}
                                 onClick={() => {
                                     const projectId = Array.from(selectedRows)[0] as number
                                     setLinkProjectId(projectId)

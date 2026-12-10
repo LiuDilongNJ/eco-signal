@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
@@ -127,7 +127,7 @@ describe("DataPageLayout collection context", () => {
         await userEvent.click(checkboxes[1]!)
         await userEvent.click(checkboxes[2]!)
 
-        expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled()
+        expect(screen.getByRole("button", { name: "Delete (2)" })).toBeDisabled()
     })
 
     it("keeps protected deletion disabled when the confirmation name is unavailable", async () => {
@@ -390,7 +390,7 @@ describe("DataPageLayout permission gating", () => {
         await userEvent.click(checkboxes[1]!)
         expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled()
         await userEvent.click(checkboxes[2]!)
-        expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled()
+        expect(screen.getByRole("button", { name: "Delete (2)" })).toBeDisabled()
     })
 
     it("disables Add when the user lacks write permission", async () => {
@@ -512,5 +512,63 @@ describe("DataPageLayout page size", () => {
         expect(onTableStateChange).toHaveBeenLastCalledWith(
             expect.objectContaining({ pageSize: 50 }),
         )
+    })
+})
+
+describe("DataPageLayout select all matching rows", () => {
+    it("selects the current page, then every filtered row, and delete receives all of them", async () => {
+        const loadAllMatchingRows = vi.fn(async () => [
+            { id: 1, name: "a" },
+            { id: 2, name: "b" },
+            { id: 3, name: "c" },
+        ])
+        const onDeleteRequest = vi.fn()
+
+        render(
+            <DataPageLayout
+                title="Annotations"
+                columns={[{ key: "id", label: "ID", type: "number" }]}
+                rows={[{ id: 1, name: "a" }]}
+                formFields={[]}
+                serverSide
+                totalRows={3}
+                loadAllMatchingRows={loadAllMatchingRows}
+                onDeleteRequest={onDeleteRequest}
+            />,
+        )
+
+        const header = screen.getAllByRole("checkbox")[0]!
+        await userEvent.click(header)
+        expect(loadAllMatchingRows).not.toHaveBeenCalled()
+
+        await userEvent.click(header)
+        await waitFor(() => expect(header).toBeChecked())
+        expect(loadAllMatchingRows).toHaveBeenCalledTimes(1)
+
+        await userEvent.click(screen.getByRole("button", { name: "Delete (3)" }))
+        expect(onDeleteRequest).toHaveBeenCalledTimes(1)
+        const [keys, records] = onDeleteRequest.mock.calls[0] as [unknown[], unknown[]]
+        expect(keys.map(String).sort()).toEqual(["1", "2", "3"])
+        expect(records).toHaveLength(3)
+    })
+
+    it("clears a fully selected page when the table cannot load the remaining rows", async () => {
+        render(
+            <DataPageLayout
+                title="Annotations"
+                columns={[{ key: "id", label: "ID", type: "number" }]}
+                rows={[{ id: 1, name: "a" }]}
+                formFields={[]}
+                serverSide
+                totalRows={3}
+            />,
+        )
+
+        const header = screen.getAllByRole("checkbox")[0]!
+        await userEvent.click(header)
+        expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled()
+
+        await userEvent.click(header)
+        expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled()
     })
 })

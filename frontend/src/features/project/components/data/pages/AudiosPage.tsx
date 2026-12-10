@@ -5,7 +5,7 @@ import { Input as ESInput, Button as ESButton, DropdownMenu, message } from "@/c
 
 import { useState, useCallback, useRef, useEffect } from "react"
 import { DataPageLayout } from "../DataPageLayout"
-import type { ColumnDef, FormFieldDef } from "../DataPageLayout"
+import type { ColumnDef, FormFieldDef, RowData } from "../DataPageLayout"
 import { createUuidColumn } from "../uuidColumn"
 import { mediaApi } from "../../../../../api/endpoints/media"
 import { useProjectStore } from "../../../stores/useProjectStore"
@@ -140,6 +140,8 @@ export function AudiosPage() {
         sensorOptions,
         handleTableChange,
         refresh,
+        loadAllMatchingRows,
+        findKnownRow,
     } = useMediaTableData("audio", currentProjectId, currentCollectionId)
     const deletion = useMediaDeletionConfirmation(
         currentProjectId ? Number(currentProjectId) : null, currentCollectionId, "audio", refresh,
@@ -222,7 +224,7 @@ export function AudiosPage() {
         let failed = 0
         try {
             for (const [i, id] of ids.entries()) {
-                const row = rows.find((r) => Number(r.media_id) === id)
+                const row = findKnownRow(id) ?? rows.find((r) => Number(r.media_id) === id)
                 try {
                     const download = await mediaApi.downloadOriginalAudio(id, projectId)
                     const fallback = (typeof row?.filename === "string" && row.filename) || `${row?.name || "audio"}.wav`
@@ -244,7 +246,7 @@ export function AudiosPage() {
         } finally {
             hideMsg()
         }
-    }, [rows])
+    }, [findKnownRow, rows])
 
     const handleDownloadAudios = useCallback(async (selectedRows: Set<unknown>) => {
         const selectedIds = selectedMediaIds(selectedRows)
@@ -258,7 +260,7 @@ export function AudiosPage() {
         }
         const projectId = Number(currentProjectId)
         const downloadableIds = selectedIds.filter((id) => {
-            const row = rows.find((r) => Number(r.media_id) === id)
+            const row = findKnownRow(id) ?? rows.find((r) => Number(r.media_id) === id)
             return row && !isMetadataValue(row.is_metadata)
         })
         if (downloadableIds.length === 0) {
@@ -271,7 +273,7 @@ export function AudiosPage() {
             return
         }
         await runDownloadBatch(downloadableIds, projectId)
-    }, [currentProjectId, rows, runDownloadBatch])
+    }, [currentProjectId, findKnownRow, rows, runDownloadBatch])
 
     const handleView = useCallback((selectedRowKeys: unknown[]) => {
         if (!canReadMedia) {
@@ -293,7 +295,7 @@ export function AudiosPage() {
                     .map((key) => Number(key))
                     .filter((mediaId) => {
                         if (!Number.isFinite(mediaId) || mediaId <= 0) return false
-                        const row = rows.find((r) => Number(r.media_id) === mediaId)
+                        const row = findKnownRow(mediaId) ?? rows.find((r) => Number(r.media_id) === mediaId)
                         return !row || !isMetadataValue(row.is_metadata)
                     }),
             ),
@@ -307,28 +309,31 @@ export function AudiosPage() {
         for (const mediaId of viewableIds) {
             openMediaDetailTab(projectId, mediaId)
         }
-    }, [canReadMedia, currentProjectId, rows])
+    }, [canReadMedia, currentProjectId, findKnownRow, rows])
 
-    const selectedRowsContainMetadata = useCallback((selectedRows: Set<unknown>) => {
+    const selectedRowsContainMetadata = useCallback((selectedRows: Set<unknown>, source: RowData[] = rows) => {
         const selectedIds = new Set(
             Array.from(selectedRows)
                 .map((id) => Number(id))
                 .filter((id) => Number.isFinite(id) && id > 0),
         )
-        return rows.some((row) => selectedIds.has(Number(row.media_id)) && isMetadataValue(row.is_metadata))
-    }, [rows])
+        return Array.from(selectedIds).some((id) => {
+            const row = source.find((item) => Number(item.media_id) === id) ?? findKnownRow(id)
+            return Boolean(row && isMetadataValue(row.is_metadata))
+        })
+    }, [findKnownRow, rows])
 
-    const selectedRowsContainNonAudio = useCallback((selectedRows: Set<unknown>) => {
+    const selectedRowsContainNonAudio = useCallback((selectedRows: Set<unknown>, source: RowData[] = rows) => {
         const selectedIds = new Set(
             Array.from(selectedRows)
                 .map((id) => Number(id))
                 .filter((id) => Number.isFinite(id) && id > 0),
         )
-        return rows.some((row) => (
-            selectedIds.has(Number(row.media_id)) &&
-            (isMetadataValue(row.is_metadata) || String(row.media_type).toLowerCase() !== "audio")
-        ))
-    }, [rows])
+        return Array.from(selectedIds).some((id) => {
+            const row = source.find((item) => Number(item.media_id) === id) ?? findKnownRow(id)
+            return Boolean(row && (isMetadataValue(row.is_metadata) || String(row.media_type).toLowerCase() !== "audio"))
+        })
+    }, [findKnownRow, rows])
 
     const addDropdownItems = [
         {
@@ -369,16 +374,17 @@ export function AudiosPage() {
                 totalRows={totalRows}
                 rowKey="media_id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 defaultSortKey="media_id"
                 defaultSortDir="asc"
                 allowMultiEdit={true}
-                onEditCustom={(selectedRows) => {
+                onEditCustom={(selectedRows, selectedRecords) => {
                     if (selectedRows.length === 1) {
                         const mediaId = Number(selectedRows[0])
                         setEditMediaId(mediaId)
                         setEditDrawerOpen(true)
                     } else if (selectedRows.length > 1) {
-                        const { ids, records } = extractBatchTargets(selectedRows, rows, "media_id")
+                        const { ids, records } = extractBatchTargets(selectedRows, selectedRecords ?? rows, "media_id")
                         setBatchEditMediaIds(ids)
                         setBatchEditRecords(records as unknown as BatchEditMediaRecord[])
                     } else {
@@ -387,15 +393,16 @@ export function AudiosPage() {
                 }}
                 onDeleteRequest={deletion.requestDeletion}
                 deleteRequestPending={deletion.pending}
-                renderCustomActions={(selectedRows) => {
-                    const audioActionBlockedByMediaType = selectedRowsContainNonAudio(selectedRows)
+                renderCustomActions={(selectedRows, selectedRecords) => {
+                    const source = selectedRecords ?? rows
+                    const audioActionBlockedByMediaType = selectedRowsContainNonAudio(selectedRows, source)
                     const selectedIds = selectedMediaIds(selectedRows)
                     const audioActionDisabled = selectedRows.size === 0 || audioActionBlockedByMediaType
-                    const canLinkSelection = selectionCan(selectedRows, rows, "media_id", "link")
-                    const canAssignSelection = selectionCan(selectedRows, rows, "media_id", "assign")
-                    const canRunAiModelsSelection = selectionCan(selectedRows, rows, "media_id", "run_ai_models")
-                    const canRunAcousticAnalysisSelection = selectionCan(selectedRows, rows, "media_id", "run_analysis")
-                    const chosen = rows.filter((row) => selectedIds.includes(Number(row.media_id)))
+                    const canLinkSelection = selectionCan(selectedRows, source, "media_id", "link")
+                    const canAssignSelection = selectionCan(selectedRows, source, "media_id", "assign")
+                    const canRunAiModelsSelection = selectionCan(selectedRows, source, "media_id", "run_ai_models")
+                    const canRunAcousticAnalysisSelection = selectionCan(selectedRows, source, "media_id", "run_analysis")
+                    const chosen = source.filter((row) => selectedIds.includes(Number(row.media_id)))
                     const metadataRow = chosen.length === 1 ? chosen[0] : null
                     const canShowMetadata = Boolean(metadataRow && !isMetadataValue(metadataRow.is_metadata) && metadataRow.metadata_available)
                     const canResample = chosen.length > 0 && chosen.every((row) => !isMetadataValue(row.is_metadata) && rowCan(row, "edit"))

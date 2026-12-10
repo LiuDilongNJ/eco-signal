@@ -6,6 +6,7 @@ import { Button as ESButton } from "@/components/ui"
 import { useState, useCallback } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { createUuidColumn } from "../uuidColumn"
 import { message } from "@/components/ui"
 import { sitesApi, type SiteCreatePayload, type SiteUpdatePayload } from "../../../../../api/endpoints/sites"
@@ -160,33 +161,42 @@ export function SitesPage() {
     const { can } = usePermissions(currentProjectId, currentCollectionId)
     const canWriteSite = can("site:write")
 
+    const querySites = useCallback(async (state: TableState) => {
+        const params = buildSiteListParams(state, {
+            projectId: currentProjectId,
+            collectionId: currentCollectionId,
+        })
+        const res = await sitesApi.getList(params)
+        const data = res?.data ?? []
+        return {
+            rows: data.map((p: any) => ({
+                ...p,
+                creator_name: p.creator_name ?? String(p.creator_id ?? ""),
+                realm_name: p.realm_name ?? "",
+                biome_name: p.biome_name ?? "",
+                functional_type_name: p.functional_type_name ?? "",
+            })) as RowData[],
+            total: res?.page_info?.total ?? data.length,
+        }
+    }, [currentProjectId, currentCollectionId])
+
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
         try {
-            const params = buildSiteListParams(state, {
-                projectId: currentProjectId,
-                collectionId: currentCollectionId,
-            })
-
-            const res = await sitesApi.getList(params)
-            if (res && res.data) {
-                const formattedRows = res.data.map((p: any) => ({
-                    ...p,
-                    creator_name: p.creator_name ?? String(p.creator_id ?? ""),
-                    realm_name: p.realm_name ?? "",
-                    biome_name: p.biome_name ?? "",
-                    functional_type_name: p.functional_type_name ?? "",
-                }))
-                setRows(formattedRows as RowData[])
-                setTotalRows(res.page_info ? res.page_info.total : (res.data.length || 0))
-            }
+            const { rows: nextRows, total } = await querySites(state)
+            setRows(nextRows)
+            setTotalRows(total)
         } catch (error) {
             console.error("Failed to fetch sites:", error)
             message.error("Failed to load sites")
         } finally {
             setLoading(false)
         }
-    }, [currentProjectId, currentCollectionId])
+    }, [querySites])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => querySites({ ...state, page, pageSize }))
+    }, [querySites])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -202,7 +212,7 @@ export function SitesPage() {
         setModalOpen(true)
     }
 
-    const handleEdit = async (selectedRowKeys: any[]) => {
+    const handleEdit = async (selectedRowKeys: any[], selectedRecords?: RowData[]) => {
         if (selectedRowKeys.length === 1) {
             const id = selectedRowKeys[0] as number
             try {
@@ -218,7 +228,7 @@ export function SitesPage() {
                 message.error("Failed to load site details")
             }
         } else if (selectedRowKeys.length > 1) {
-            const { ids, records } = extractBatchTargets(selectedRowKeys, rows, "site_id")
+            const { ids, records } = extractBatchTargets(selectedRowKeys, selectedRecords ?? rows, "site_id")
             setBatchEditSiteIds(ids)
             setBatchEditRecords(records as unknown as BatchEditSiteRecord[])
         } else {
@@ -376,6 +386,7 @@ export function SitesPage() {
                 totalRows={totalRows}
                 rowKey="site_id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 defaultSortKey="site_id"
                 defaultSortDir="asc"
                 allowMultiEdit={true}
@@ -388,15 +399,15 @@ export function SitesPage() {
                 canAdd={canWriteSite}
                 canEditRecord={(record) => rowCan(record, "edit")}
                 canDeleteRecord={(record) => rowCan(record, "delete")}
-                renderCustomActions={(selectedRows) => (
+                renderCustomActions={(selectedRows, selectedRecords) => (
                     <>
                         <ESButton
                             appearance="unstyled"
                             className="data-btn"
-                            title={selectionCan(selectedRows, rows, "site_id", "link")
+                            title={selectionCan(selectedRows, selectedRecords ?? rows, "site_id", "link")
                                 ? "Link the selected sites to collections"
                                 : "You do not have permission to link sites"}
-                            disabled={!selectionCan(selectedRows, rows, "site_id", "link")}
+                            disabled={!selectionCan(selectedRows, selectedRecords ?? rows, "site_id", "link")}
                             onClick={() => {
                                 setLinkSiteIds(Array.from(selectedRows) as number[])
                                 setLinkDrawerOpen(true)

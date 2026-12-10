@@ -41,6 +41,7 @@ import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
 import { useMultiRowSelection } from "./useMultiRowSelection"
 import { Checkbox, Combobox, ConfigProvider, DataTable, DatePicker, DropdownMenu, FormHelpIcon, getTooltipText, Input, message, RowActions, TableToolbar, Tooltip, theme as antdTheme } from "@/components/ui"
 import type { ThemeConfig } from "@/components/ui"
+import { nextHeaderSelectStep } from "./headerSelectStep"
 import { readTablePageSize, writeTablePageSize } from "./tablePageSizePreference"
 import {
     UUID_COLUMN_WIDTH_COLLAPSED,
@@ -362,16 +363,21 @@ export interface DataPageLayoutProps {
     totalRows?: number
     /** Callback fired when any table state (page, filters, sort, search) changes */
     onTableStateChange?: (state: TableState) => void
+    /**
+     * Load every row matching the current filters, sort, and page size.
+     * The header checkbox uses this for its third state: page → all matching rows → clear.
+     */
+    loadAllMatchingRows?: (state: TableState) => Promise<RowData[]>
     /** Custom handler for Add button - if provided, replaces the built-in CrudFormModal */
     onAddCustom?: () => void
     /** Allow editing when multiple rows are selected */
     allowMultiEdit?: boolean
     /** Custom handler for Edit button - if provided, replaces the built-in CrudFormModal and receives the selected keys */
-    onEditCustom?: (selectedKeys: any[]) => void
+    onEditCustom?: (selectedKeys: any[], selectedRecords?: RowData[]) => void
     /** Custom handler for Delete sequence - if provided, handles the deletion process with the selected keys */
-    onDeleteCustom?: (selectedKeys: any[]) => void
+    onDeleteCustom?: (selectedKeys: any[], selectedRecords?: RowData[]) => void
     /** Let a page prepare and confirm deletion for the selected keys. */
-    onDeleteRequest?: (selectedKeys: Key[]) => void
+    onDeleteRequest?: (selectedKeys: Key[], selectedRecords?: RowData[]) => void
     deleteRequestPending?: boolean
     /** Require the selected record name before deleting high-impact entities. */
     deleteConfirmation?: {
@@ -379,7 +385,7 @@ export interface DataPageLayoutProps {
         nameField: string
     }
     /** Render function for custom actions inserted after Edit */
-    renderCustomActions?: (selectedRows: Set<Key>) => React.ReactNode
+    renderCustomActions?: (selectedRows: Set<Key>, selectedRecords?: RowData[]) => React.ReactNode
     /** Custom handler for Export CSV button */
     onExportCustom?: () => void | Promise<void>
     collectionAssignmentExport?: {
@@ -391,7 +397,7 @@ export interface DataPageLayoutProps {
     /** Optional synchronous CSV/TXT/JSON import endpoint for this list. */
     importConfig?: TabularImportConfig
     /** View：选中行时跳转，传入当前选中行的 key 列表 */
-    onViewCustom?: (selectedKeys: Key[]) => void
+    onViewCustom?: (selectedKeys: Key[], selectedRecords?: RowData[]) => void
     /** Custom row double-click handler; when provided it replaces the default edit-on-double-click behavior. */
     onRowDoubleClickCustom?: (record: RowData) => void
     /** 隐藏 View 按钮 */
@@ -470,6 +476,7 @@ export function DataPageLayout({
     serverSide = false,
     totalRows = 0,
     onTableStateChange,
+    loadAllMatchingRows,
     onAddCustom,
     allowMultiEdit = false,
     onEditCustom,
@@ -758,6 +765,10 @@ export function DataPageLayout({
         writeTablePageSize(nextPageSize)
     }, [])
     const [selectedRows, setSelectedRows] = useState<Set<Key>>(new Set())
+    const [matchingCache, setMatchingCache] = useState<RowData[]>([])
+    const [selectingAll, setSelectingAll] = useState(false)
+    const selectingAllRef = useRef(false)
+    const selectAllRequestRef = useRef(0)
     const [crudModal, setCrudModal] = useState<{ open: boolean; mode: "add" | "edit" }>({ open: false, mode: "add" })
     const tabularImport = useTabularImport({
         label: importConfig ? (IMPORT_RESOURCE_CONFIGS[importConfig.resourceKey] as { subject: string }).subject : "data",
@@ -802,8 +813,37 @@ export function DataPageLayout({
     const showLoadingOverlay = useDelayedFlag(loading, 250)
 
     useEffect(() => {
-        setSelectedRows((prev) => (prev.size === 0 ? prev : new Set()))
+        // A page refresh replaces the visible rows. Keep a selection only when it
+        // covers more than the current page (select all matching rows).
+        setSelectedRows((prev) => {
+            if (prev.size === 0) return prev
+            if (prev.size > allRows.length) return prev
+            return new Set()
+        })
     }, [allRows])
+
+    const selectionScopeKey = useMemo(() => JSON.stringify({
+        columnFilters,
+        searchQuery,
+        sortKey,
+        sortDir,
+        navFilter,
+        currentProjectId,
+        currentCollectionId,
+        title,
+    }), [columnFilters, searchQuery, sortKey, sortDir, navFilter, currentProjectId, currentCollectionId, title])
+    const selectionScopeReadyRef = useRef(false)
+    useEffect(() => {
+        if (!selectionScopeReadyRef.current) {
+            selectionScopeReadyRef.current = true
+            return
+        }
+        selectAllRequestRef.current += 1
+        selectingAllRef.current = false
+        setSelectingAll(false)
+        setSelectedRows(new Set())
+        setMatchingCache([])
+    }, [selectionScopeKey])
 
     useEffect(() => {
         // A chosen rows-per-page value is shared across tables. Follow the prop only
@@ -924,10 +964,20 @@ export function DataPageLayout({
         return record[rowKey as string] as Key
     }, [rowKey])
 
-    const selectedRecords = useMemo(
-        () => allRows.filter((record) => selectedRows.has(getRecordKey(record))),
-        [allRows, getRecordKey, selectedRows],
-    )
+    const selectedRecords = useMemo(() => {
+        const byKey = new Map<string, RowData>()
+        for (const record of matchingCache) byKey.set(String(getRecordKey(record)), record)
+        for (const record of allRows) {
+            const key = String(getRecordKey(record))
+            if (selectedRows.has(getRecordKey(record))) byKey.set(key, record)
+        }
+        const records: RowData[] = []
+        for (const key of selectedRows) {
+            const record = byKey.get(String(key))
+            if (record) records.push(record)
+        }
+        return records
+    }, [allRows, getRecordKey, matchingCache, selectedRows])
     const allSelectedLoaded = selectedRecords.length === selectedRows.size
     const selectionCanEdit = canEdit && allSelectedLoaded && (
         allowMultiEdit
@@ -943,9 +993,10 @@ export function DataPageLayout({
         if (!deleteConfirmation || selectedRows.size !== 1) return null
         const selectedKey = Array.from(selectedRows)[0]
         const selectedRow = allRows.find((row) => String(getRecordKey(row)) === String(selectedKey))
+            ?? matchingCache.find((row) => String(getRecordKey(row)) === String(selectedKey))
         const name = selectedRow?.[deleteConfirmation.nameField]
         return name == null ? null : String(name).trim() || null
-    }, [allRows, deleteConfirmation, getRecordKey, selectedRows])
+    }, [allRows, deleteConfirmation, getRecordKey, matchingCache, selectedRows])
 
     const visibleOrderedKeys = useMemo(
         () => filteredRows.map(getRecordKey),
@@ -955,17 +1006,99 @@ export function DataPageLayout({
     const { handleRowClick: handleMultiRowClick, handleCheckboxChange: handleMultiCheckboxChange } =
         useMultiRowSelection(visibleOrderedKeys, setSelectedRows, selectedRows.size)
 
+    const buildTableState = useCallback((): TableState => {
+        const effectiveFilters = { ...columnFilters }
+        columns.forEach((col) => {
+            if (col.filterType !== "numberRange") return
+            const rawValue = effectiveFilters[col.key]
+            if (rawValue == null || rawValue === "") return
+            const sanitized = sanitizeNumberRangeFilterValue(String(rawValue), numberRangeBoundsForColumn(col.key))
+            if (sanitized) {
+                effectiveFilters[col.key] = sanitized
+            } else {
+                delete effectiveFilters[col.key]
+            }
+        })
+        if (navFilter === "current") {
+            if (currentProjectId != null) {
+                const userPid = columnFilters["project_id"]
+                const hasUserProjectId =
+                    userPid !== undefined &&
+                    userPid !== null &&
+                    String(userPid).trim() !== ""
+                if (!hasUserProjectId) {
+                    effectiveFilters["project_id"] = String(currentProjectId)
+                }
+            }
+            if (title === "Collections" && currentCollectionId != null) {
+                const userCid = columnFilters["collection_id"]
+                const hasUserCollectionId =
+                    userCid !== undefined &&
+                    userCid !== null &&
+                    String(userCid).trim() !== ""
+                if (!hasUserCollectionId) {
+                    effectiveFilters["collection_id"] = String(currentCollectionId)
+                }
+            }
+        }
+
+        return {
+            page: currentPage,
+            pageSize,
+            searchQuery,
+            filters: effectiveFilters,
+            sortKey,
+            sortDir,
+            ...(showNavFilter ? { navFilter } : {}),
+        }
+    }, [columnFilters, columns, currentCollectionId, currentPage, currentProjectId, navFilter, pageSize, searchQuery, showNavFilter, sortDir, sortKey, title])
+
     const toggleSelectAllVisible = useCallback(() => {
         const keys = filteredRows.map(getRecordKey)
-        if (keys.length === 0) return
-        setSelectedRows((prev) => {
-            const next = new Set(prev)
-            const allSelected = keys.every((k) => next.has(k))
-            if (allSelected) keys.forEach((k) => next.delete(k))
-            else keys.forEach((k) => next.add(k))
-            return next
+        if (keys.length === 0 || selectingAllRef.current) return
+        const totalCount = serverSide ? totalRows : filteredRows.length
+        const step = nextHeaderSelectStep({
+            visibleKeys: keys.map(String),
+            selectedKeys: new Set(Array.from(selectedRows).map(String)),
+            totalCount,
+            canLoadAll: Boolean(loadAllMatchingRows),
         })
-    }, [filteredRows, getRecordKey])
+        if (step === "page") {
+            setSelectedRows((prev) => {
+                const next = new Set(prev)
+                keys.forEach((key) => next.add(key))
+                return next
+            })
+            return
+        }
+        if (step === "clear" || !loadAllMatchingRows) {
+            setSelectedRows(new Set())
+            setMatchingCache([])
+            return
+        }
+        const requestId = ++selectAllRequestRef.current
+        selectingAllRef.current = true
+        setSelectingAll(true)
+        const hideLoading = message.loading("Selecting all rows...", 0)
+        void loadAllMatchingRows(buildTableState())
+            .then((loaded) => {
+                if (requestId !== selectAllRequestRef.current) return
+                const next = new Set<Key>()
+                for (const row of loaded) next.add(getRecordKey(row))
+                setMatchingCache(loaded)
+                setSelectedRows(next)
+            })
+            .catch((error) => {
+                console.error("Failed to select all rows:", error)
+                message.error("Failed to select all rows")
+            })
+            .finally(() => {
+                hideLoading()
+                if (requestId !== selectAllRequestRef.current) return
+                selectingAllRef.current = false
+                setSelectingAll(false)
+            })
+    }, [buildTableState, filteredRows, getRecordKey, loadAllMatchingRows, selectedRows, serverSide, totalRows])
 
     const antdColumns = useMemo(() => {
         const wrapCurrentPill = (colKey: string, record: RowData, inner: ReactNode) => {
@@ -1000,6 +1133,16 @@ export function DataPageLayout({
         const selectedSet = selectedRows
         const allVisibleSelected = visibleKeys.length > 0 && visibleKeys.every((k) => selectedSet.has(k))
         const someVisibleSelected = visibleKeys.some((k) => selectedSet.has(k))
+        const totalCount = serverSide ? totalRows : filteredRows.length
+        const allMatchingSelected = allVisibleSelected && totalCount > 0 && selectedSet.size >= totalCount
+        const canSelectAllMatching = Boolean(loadAllMatchingRows) && allVisibleSelected && totalCount > visibleKeys.length && selectedSet.size < totalCount
+        const headerSelectTitle = selectingAll
+            ? "Selecting all rows..."
+            : canSelectAllMatching
+                ? `Select all ${totalCount} filtered rows`
+                : allVisibleSelected
+                    ? "Clear selection"
+                    : "Select rows on this page"
 
         const selectionColumn = {
             key: "__selection",
@@ -1013,10 +1156,11 @@ export function DataPageLayout({
             onCell: () => ({ className: "dpl-td-selection" }),
             [INTERNAL_COL_DEFINE]: { className: "dpl-col-selection" },
             title: (
-                <div className="dpl-select-head" onClick={(e) => e.stopPropagation()}>
+                <div className="dpl-select-head" title={headerSelectTitle} onClick={(e) => e.stopPropagation()}>
                     <Checkbox
-                        indeterminate={someVisibleSelected && !allVisibleSelected}
-                        checked={allVisibleSelected}
+                        indeterminate={!allMatchingSelected && (selectingAll || (someVisibleSelected && !allVisibleSelected) || canSelectAllMatching)}
+                        checked={allMatchingSelected && !selectingAll}
+                        disabled={selectingAll || visibleKeys.length === 0}
                         onChange={toggleSelectAllVisible}
                     />
                 </div>
@@ -1268,7 +1412,7 @@ export function DataPageLayout({
                                             typeof rowKey === "function"
                                                 ? rowKey(_record)
                                                 : (_record[rowKey as string] as Key)
-                                        onViewCustom?.([k])
+                                        onViewCustom?.([k], [_record])
                                     }}
                                 >
                                     <Eye size={14} />
@@ -1324,6 +1468,9 @@ export function DataPageLayout({
         getRecordKey,
         handleMultiCheckboxChange,
         toggleSelectAllVisible,
+        totalRows,
+        selectingAll,
+        loadAllMatchingRows,
         uuidColumnExpanded,
         toggleUuidColumnExpanded,
     ]);
@@ -1417,7 +1564,7 @@ export function DataPageLayout({
     const openEditForRecord = (record: RowData) => {
         const key = getRecordKey(record)
         setSelectedRows(new Set([key]))
-        if (onEditCustom) onEditCustom([key])
+        if (onEditCustom) onEditCustom([key], [record])
         else setCrudModal({ open: true, mode: "edit" })
     }
 
@@ -1433,52 +1580,9 @@ export function DataPageLayout({
 
     useEffect(() => {
         if (onTableStateChange) {
-            const effectiveFilters = { ...columnFilters }
-            columns.forEach((col) => {
-                if (col.filterType !== "numberRange") return
-                const rawValue = effectiveFilters[col.key]
-                if (rawValue == null || rawValue === "") return
-                const sanitized = sanitizeNumberRangeFilterValue(String(rawValue), numberRangeBoundsForColumn(col.key))
-                if (sanitized) {
-                    effectiveFilters[col.key] = sanitized
-                } else {
-                    delete effectiveFilters[col.key]
-                }
-            })
-            if (navFilter === "current") {
-                if (currentProjectId != null) {
-                    const userPid = columnFilters["project_id"]
-                    const hasUserProjectId =
-                        userPid !== undefined &&
-                        userPid !== null &&
-                        String(userPid).trim() !== ""
-                    if (!hasUserProjectId) {
-                        effectiveFilters["project_id"] = String(currentProjectId)
-                    }
-                }
-                if (title === "Collections" && currentCollectionId != null) {
-                    const userCid = columnFilters["collection_id"]
-                    const hasUserCollectionId =
-                        userCid !== undefined &&
-                        userCid !== null &&
-                        String(userCid).trim() !== ""
-                    if (!hasUserCollectionId) {
-                        effectiveFilters["collection_id"] = String(currentCollectionId)
-                    }
-                }
-            }
-
-            onTableStateChange({
-                page: currentPage,
-                pageSize,
-                searchQuery,
-                filters: effectiveFilters,
-                sortKey,
-                sortDir,
-                ...(showNavFilter ? { navFilter } : {}),
-            });
+            onTableStateChange(buildTableState())
         }
-    }, [currentPage, pageSize, columnFilters, searchQuery, sortKey, sortDir, navFilter, currentProjectId, currentCollectionId, onTableStateChange, title, showNavFilter, columns, importRefreshToken]);
+    }, [buildTableState, onTableStateChange, importRefreshToken]);
 
     const importOnly = importConfig?.importOnly === true
     const addBlocked = addDisabled || !canAdd
@@ -1602,7 +1706,7 @@ export function DataPageLayout({
                                         (viewRequiresSingle && selectedRows.size !== 1) ||
                                         (isViewDisabled?.(selectedRows) ?? false)
                                     }
-                                    onClick={() => onViewCustom?.(Array.from(selectedRows))}
+                                    onClick={() => onViewCustom?.(Array.from(selectedRows), selectedRecords)}
                                 >
                                     <Eye size={14} /> View
                                 </ESButton>
@@ -1645,14 +1749,14 @@ export function DataPageLayout({
                                             : noPermissionTooltip
                                     }
                                     disabled={!selectionCanEdit}
-                                    onClick={() => onEditCustom ? onEditCustom(Array.from(selectedRows)) : setCrudModal({ open: true, mode: "edit" })}
+                                    onClick={() => onEditCustom ? onEditCustom(Array.from(selectedRows), selectedRecords) : setCrudModal({ open: true, mode: "edit" })}
                                 >
                                     <Pencil size={14} /> {allowMultiEdit && selectedRecords.length > 1 ? `Edit (${selectedRecords.length})` : "Edit"}
                                 </ESButton>
                             )}
 
 
-                            {renderCustomActions && renderCustomActions(selectedRows)}
+                            {renderCustomActions && renderCustomActions(selectedRows, selectedRecords)}
                             {!hideDelete && (
                                 <ESButton
                                     appearance="unstyled"
@@ -1663,11 +1767,13 @@ export function DataPageLayout({
                                             ? "Select one record to delete"
                                             : deleteConfirmation && !deleteConfirmationName
                                                 ? "This record has no name to confirm"
-                                                : "Delete"}
+                                                : selectedRecords.length > 1
+                                                    ? `Delete ${selectedRecords.length} selected records`
+                                                    : "Delete"}
                                     disabled={deleteRequestPending || !selectionCanDelete || Boolean(deleteConfirmation && (selectedRows.size !== 1 || !deleteConfirmationName))}
-                                    onClick={() => onDeleteRequest ? onDeleteRequest(Array.from(selectedRows)) : setDeleteConfirmOpen(true)}
+                                    onClick={() => onDeleteRequest ? onDeleteRequest(Array.from(selectedRows), selectedRecords) : setDeleteConfirmOpen(true)}
                                 >
-                                    <Trash2 size={14} /> Delete
+                                    <Trash2 size={14} /> {selectedRecords.length > 1 ? `Delete (${selectedRecords.length})` : "Delete"}
                                 </ESButton>
                             )}
                             {!hideExport && (collectionAssignmentExport ? (
@@ -1824,11 +1930,13 @@ export function DataPageLayout({
                     confirmationText={deleteConfirmationName ?? undefined}
                     onConfirm={() => {
                         if (onDeleteCustom) {
-                            onDeleteCustom(Array.from(selectedRows))
+                            onDeleteCustom(Array.from(selectedRows), selectedRecords)
                             setDeleteConfirmOpen(false)
                             setSelectedRows(new Set())
+                            setMatchingCache([])
                         } else {
                             setSelectedRows(new Set())
+                            setMatchingCache([])
                             setDeleteConfirmOpen(false)
                         }
                     }}

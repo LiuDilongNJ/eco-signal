@@ -25,6 +25,7 @@ import {
     type RowData,
     type TableState,
 } from "../DataPageLayout"
+import { collectAllPages } from "../headerSelectStep"
 import { rowCan, selectionCan } from "../rowCapabilities"
 
 const FORM_FIELDS: FormFieldDef[] = []
@@ -199,41 +200,47 @@ export function ModelLogsPage() {
 
     const rows: RowData[] = useMemo(() => runs as unknown as RowData[], [runs])
 
-    const fetchTableData = useCallback(
-        async (state: TableState) => {
-            setLoading(true)
-            try {
-                const params: ListModelRunsParams = {
-                    page: state.page,
-                    page_size: state.pageSize,
-                }
-                if (currentProjectId) {
-                    params.project_id = Number(currentProjectId)
-                }
-                if (state.sortKey) {
-                    params.order_by = state.sortKey
-                    params.order_dir = state.sortDir || "asc"
-                }
-                applyModelRunFilters(params, state.filters)
+    const queryModelRuns = useCallback(async (state: TableState) => {
+        const params: ListModelRunsParams = {
+            page: state.page,
+            page_size: state.pageSize,
+        }
+        if (currentProjectId) params.project_id = Number(currentProjectId)
+        if (state.sortKey) {
+            params.order_by = state.sortKey
+            params.order_dir = state.sortDir || "asc"
+        }
+        applyModelRunFilters(params, state.filters)
+        const res = await modelRunsApi.getList(params)
+        if (res.code !== 0) {
+            throw new Error(res.message || "Failed to load model runs")
+        }
+        const list = res.data ?? []
+        return {
+            rows: list as unknown as RowData[],
+            total: res.page_info?.total ?? list.length,
+        }
+    }, [currentProjectId])
 
-                const res = await modelRunsApi.getList(params)
-                if (res.code !== 0) {
-                    throw new Error(res.message || "Failed to load model runs")
-                }
-                const list = res.data ?? []
-                setRuns(list)
-                setTotalRows(res.page_info?.total ?? list.length)
-            } catch (error) {
-                console.error("Failed to fetch model runs:", error)
-                message.error("Failed to load model runs")
-                setRuns([])
-                setTotalRows(0)
-            } finally {
-                setLoading(false)
-            }
-        },
-        [currentProjectId],
-    )
+    const fetchTableData = useCallback(async (state: TableState) => {
+        setLoading(true)
+        try {
+            const { rows: nextRows, total } = await queryModelRuns(state)
+            setRuns(nextRows as unknown as ModelRunPublic[])
+            setTotalRows(total)
+        } catch (error) {
+            console.error("Failed to fetch model runs:", error)
+            message.error("Failed to load model runs")
+            setRuns([])
+            setTotalRows(0)
+        } finally {
+            setLoading(false)
+        }
+    }, [queryModelRuns])
+
+    const loadAllMatchingRows = useCallback((state: TableState) => {
+        return collectAllPages(state.pageSize, (page, pageSize) => queryModelRuns({ ...state, page, pageSize }))
+    }, [queryModelRuns])
 
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
@@ -365,10 +372,11 @@ export function ModelLogsPage() {
     }, [currentProjectId, deleteAnnTargetIds, handleTableChange, tableState])
 
     const handleViewSelected = useCallback(
-        (selectedKeys: unknown[]) => {
+        (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
             if (selectedKeys.length !== 1) return
             const targetId = Number(selectedKeys[0])
-            const found = runs.find((r) => r.model_run_id === targetId)
+            const found = (selectedRecords as ModelRunPublic[] | undefined)?.find((r) => r.model_run_id === targetId)
+                ?? runs.find((r) => r.model_run_id === targetId)
             if (found) {
                 openRunDetail(found)
             }
@@ -397,6 +405,7 @@ export function ModelLogsPage() {
                 totalRows={totalRows}
                 rowKey="model_run_id"
                 onTableStateChange={handleTableChange}
+                loadAllMatchingRows={loadAllMatchingRows}
                 defaultSortKey="model_run_id"
                 defaultSortDir="asc"
                 hideAdd={true}
@@ -407,15 +416,16 @@ export function ModelLogsPage() {
                 onDeleteCustom={handleDeleteRuns}
                 canDeleteRecord={(record) => rowCan(record, "delete")}
                 onExportCustom={handleExport}
-                renderCustomActions={(selectedRows) => {
+                renderCustomActions={(selectedRows, selectedRecords) => {
                     const selectedIds = Array.from(selectedRows)
                         .map((k) => Number(k))
                         .filter((id) => Number.isFinite(id) && id > 0)
-                    const selectedRuns = runs.filter((r) => selectedIds.includes(r.model_run_id))
+                    const source = (selectedRecords as ModelRunPublic[] | undefined) ?? runs
+                    const selectedRuns = source.filter((r) => selectedIds.includes(r.model_run_id))
                     const hasLinkedAnnotations = selectedRuns.some((r) => r.annotation_count > 0)
                     const hasDeleteAnnPermission = selectionCan(
                         selectedRows,
-                        rows,
+                        source as unknown as RowData[],
                         "model_run_id",
                         "delete_annotations",
                     )
