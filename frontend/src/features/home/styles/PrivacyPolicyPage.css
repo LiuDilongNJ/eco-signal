@@ -22,7 +22,8 @@
   z-index: 1;
   height: 100%;
   overflow: auto;
-  padding: 14px 10px;
+  /* Top inset matches the 80px home nav so content starts below the capsules. */
+  padding: 80px 10px 14px;
   box-sizing: border-box;
 }
 
@@ -38,11 +39,20 @@
 }
 
 .privacy-policy-top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 0 6px 14px;
+  box-sizing: border-box;
+  /* Same geometry as .home-nav-bar: 80px bar, 30px side inset, capsule at y=16. */
+  height: 80px;
+  margin: 0;
+  padding: 0 30px;
 }
 
 .privacy-policy-footer-left,

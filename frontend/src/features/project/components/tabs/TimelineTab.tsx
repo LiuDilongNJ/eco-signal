@@ -37,6 +37,8 @@ const BAR_GAP = 4
 const SIDEBAR_W = 200
 const VIRTUAL_ROW_OVERSCAN = 8
 const DETAIL_DEBOUNCE_MS = 250
+/** Overlay fades in over 240ms. Fast filter switches used to unmount it before that, so the box never appeared. */
+const TIMELINE_LOADING_MIN_MS = 400
 const WHEEL_ZOOM_STEP = 1.14
 const MIN_VIEW_SPAN_MS = 60_000
 const TIMELINE_EDGE_PADDING_RATIO = 0.25
@@ -409,15 +411,20 @@ export function TimelineTab() {
     const scrollBodyRef = useRef<HTMLElement | null>(null)
     const expandedScrollAreaRef = useRef<HTMLDivElement | null>(null)
     const allowDetailAutoWindowRef = useRef(false)
+    const loadRequestRef = useRef(0)
 
     useEffect(() => {
         if (Number.isNaN(projectIdNum)) {
             setData(null)
             setError(null)
             setRenderPending(false)
+            setLoading(false)
             return
         }
+        const requestId = ++loadRequestRef.current
         let cancelled = false
+        let hideTimer = 0
+        const startedAt = performance.now()
         const requestedActiveSite = activeSite
         const requestedDetailKey = requestedActiveSite
             ? `${requestedActiveSite}|${Number.isNaN(collectionIdNum) ? "all" : collectionIdNum}|${mediaTypeFilter}`
@@ -432,7 +439,12 @@ export function TimelineTab() {
             // Re-fit the expanded site after the new media type is loaded.
             allowDetailAutoWindowRef.current = true
         }
+        const finishLoading = () => {
+            if (requestId !== loadRequestRef.current) return
+            setLoading(false)
+        }
             ; (async () => {
+                let failed = false
                 try {
                     const params: Parameters<typeof collectionsApi.getTimeline>[0] = {
                         project_id: projectIdNum,
@@ -450,6 +462,7 @@ export function TimelineTab() {
                     const res = await collectionsApi.getTimeline(params, true)
                     if (cancelled) return
                     if (res.code !== 0 && res.code !== 200) {
+                        failed = true
                         setError(res.message || "Failed to load timeline")
                         setData(null)
                         return
@@ -467,15 +480,24 @@ export function TimelineTab() {
                     }
                 } catch (e: unknown) {
                     if (!cancelled) {
+                        failed = true
                         setError(e instanceof Error ? e.message : "Failed to load timeline")
                         setData(null)
                     }
                 } finally {
-                    if (!cancelled) setLoading(false)
+                    if (cancelled || requestId !== loadRequestRef.current) return
+                    if (failed) {
+                        finishLoading()
+                        return
+                    }
+                    const remain = TIMELINE_LOADING_MIN_MS - (performance.now() - startedAt)
+                    if (remain <= 0) finishLoading()
+                    else hideTimer = window.setTimeout(finishLoading, remain)
                 }
             })()
         return () => {
             cancelled = true
+            window.clearTimeout(hideTimer)
         }
     }, [projectIdNum, collectionIdNum, mediaTypeFilter])
 
@@ -1161,6 +1183,7 @@ export function TimelineTab() {
     } as CSSProperties
 
     const showTimelineLoadingOverlay = loading || renderPending || expandPending
+    const timelineHasChart = filteredTimelineItems.length > 0 && boundsSpan > 0
 
     return (
         <div className="acoustic-timeline dashboard-card" style={activeSiteAccentVars}>
@@ -1197,15 +1220,15 @@ export function TimelineTab() {
             </div>
 
             <div className="acoustic-timeline-body">
-                {loading && !data ? (
+                {error ? (
+                    <div className="acoustic-timeline-error">{error}</div>
+                ) : showTimelineLoadingOverlay && !timelineHasChart ? (
                     <div className="acoustic-timeline-state acoustic-timeline-state--loading">
                         <div className="acoustic-timeline-state__card">
                             <LoadingState label="Loading timeline..." variant="inline" size="lg" />
                         </div>
                     </div>
-                ) : error ? (
-                    <div className="acoustic-timeline-error">{error}</div>
-                ) : !filteredTimelineItems.length || boundsSpan <= 0 ? (
+                ) : !timelineHasChart ? (
                     <div className="acoustic-timeline-state">
                         <EmptyState className="acoustic-timeline-state__card" title="No Data" />
                     </div>

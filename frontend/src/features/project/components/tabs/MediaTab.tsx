@@ -430,7 +430,7 @@ export function MediaTab() {
                 </div>
                 {showLoadingOverlay || loadingMore ? (
                     <LoadingState
-                        label={loadingMore ? "Loading more..." : "Updating media..."}
+                        label={loadingMore ? "Loading more..." : "Loading media..."}
                         variant="overlay"
                         size="lg"
                         className="media-loading-overlay"
