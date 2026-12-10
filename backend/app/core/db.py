@@ -18,6 +18,11 @@ engine = create_engine(
     pool_pre_ping=True,
 )
 
+# Default admin password hash inserted by initial seed data.
+SEEDED_ADMIN_PASSWORD = (
+    "JDJ5JDEwJHguRG9TQmZ5dmtiRTRPUEkxRlRKR3VRMTFXUmVNZWVDZkRDcy5QTDRSdENiMWpMNVF6TlMu"
+)
+
 
 def sync_db_sequences(session: Session) -> None:
     """Synchronize all PostgreSQL sequence values with the current maximum column values."""
@@ -74,7 +79,7 @@ def init_db(session: Session) -> None:
     if not user:
         user = session.get(User, 1)
 
-    if user:
+    if user and (not user.password or user.password == SEEDED_ADMIN_PASSWORD):
         user.username = settings.FIRST_SUPERUSER
         user.password = get_password_hash(settings.FIRST_SUPERUSER_PASSWORD)
         user.role_id = admin_role.role_id

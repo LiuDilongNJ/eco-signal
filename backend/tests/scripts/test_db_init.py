@@ -1,7 +1,7 @@
 """Unit tests for core/db.py init_db branches (lines 21-22, 28-34)."""
 from unittest.mock import MagicMock, patch
 
-from app.core.db import init_db
+from app.core.db import SEEDED_ADMIN_PASSWORD, init_db
 
 
 def test_init_db_creates_admin_role_when_missing():
@@ -47,16 +47,23 @@ def test_init_db_updates_existing_user1_when_superuser_missing():
 
     # session.get(User, 1) returns a user
     existing_user = MagicMock()
+    existing_user.password = SEEDED_ADMIN_PASSWORD
     mock_session.get.return_value = existing_user
 
     with patch("app.core.db.role_repository"), patch(
+        "app.core.db.settings.FIRST_SUPERUSER",
+        "admin",
+    ), patch("app.core.db.settings.FIRST_SUPERUSER_PASSWORD", "new-secret"), patch(
         "app.core.db.get_password_hash",
         return_value="hashed_pw",
     ):
         init_db(mock_session)
 
+    assert existing_user.username == "admin"
+    assert existing_user.password == "hashed_pw"
+    assert existing_user.role_id == 1
     mock_session.add.assert_called_with(existing_user)
-    mock_session.commit.assert_called()
+    mock_session.commit.assert_called_once()
 
 
 def test_init_db_updates_existing_superuser_to_configured_password():
@@ -65,6 +72,7 @@ def test_init_db_updates_existing_superuser_to_configured_password():
     existing_role = MagicMock()
     existing_role.role_id = 1
     existing_user = MagicMock()
+    existing_user.password = SEEDED_ADMIN_PASSWORD
 
     mock_session.exec.return_value.first.side_effect = [existing_role, existing_user]
 
@@ -83,6 +91,86 @@ def test_init_db_updates_existing_superuser_to_configured_password():
     assert existing_user.role_id == 1
     mock_session.add.assert_called_with(existing_user)
     mock_session.commit.assert_called_once()
+
+
+def test_init_db_updates_existing_superuser_when_password_empty():
+    """When the admin user has an empty password, init_db applies the configured password."""
+    mock_session = MagicMock()
+    existing_role = MagicMock()
+    existing_role.role_id = 1
+    existing_user = MagicMock()
+    existing_user.password = ""
+
+    mock_session.exec.return_value.first.side_effect = [existing_role, existing_user]
+
+    with patch("app.core.db.role_repository"), patch(
+        "app.core.db.settings.FIRST_SUPERUSER",
+        "admin",
+    ), patch("app.core.db.settings.FIRST_SUPERUSER_PASSWORD", "new-secret"), patch(
+        "app.core.db.get_password_hash",
+        return_value="hashed_pw",
+    ) as mock_hash:
+        init_db(mock_session)
+
+    mock_hash.assert_called_once_with("new-secret")
+    assert existing_user.password == "hashed_pw"
+    mock_session.add.assert_called_with(existing_user)
+    mock_session.commit.assert_called_once()
+
+
+def test_init_db_preserves_custom_password_on_restart():
+    """When the admin password has been changed from the seeded default, init_db must not overwrite it."""
+    mock_session = MagicMock()
+    existing_role = MagicMock()
+    existing_role.role_id = 1
+    existing_user = MagicMock()
+    existing_user.username = "custom_admin"
+    existing_user.password = "custom-hashed-password"
+    existing_user.role_id = 1
+
+    mock_session.exec.return_value.first.side_effect = [existing_role, existing_user]
+
+    with patch("app.core.db.role_repository"), patch(
+        "app.core.db.settings.FIRST_SUPERUSER",
+        "admin",
+    ), patch("app.core.db.settings.FIRST_SUPERUSER_PASSWORD", "new-secret"), patch(
+        "app.core.db.get_password_hash",
+    ) as mock_hash:
+        init_db(mock_session)
+
+    mock_hash.assert_not_called()
+    assert existing_user.username == "custom_admin"
+    assert existing_user.password == "custom-hashed-password"
+    mock_session.add.assert_not_called()
+    mock_session.commit.assert_not_called()
+
+
+def test_init_db_preserves_user1_custom_password_when_superuser_username_differs():
+    """When falling back to user id=1, init_db must preserve a customized password and username."""
+    mock_session = MagicMock()
+    existing_role = MagicMock()
+    existing_role.role_id = 1
+    existing_user = MagicMock()
+    existing_user.username = "renamed_admin"
+    existing_user.password = "custom-hashed-password"
+    existing_user.role_id = 1
+
+    mock_session.exec.return_value.first.side_effect = [existing_role, None]
+    mock_session.get.return_value = existing_user
+
+    with patch("app.core.db.role_repository"), patch(
+        "app.core.db.settings.FIRST_SUPERUSER",
+        "admin",
+    ), patch("app.core.db.settings.FIRST_SUPERUSER_PASSWORD", "new-secret"), patch(
+        "app.core.db.get_password_hash",
+    ) as mock_hash:
+        init_db(mock_session)
+
+    mock_hash.assert_not_called()
+    assert existing_user.username == "renamed_admin"
+    assert existing_user.password == "custom-hashed-password"
+    mock_session.add.assert_not_called()
+    mock_session.commit.assert_not_called()
 
 
 def test_init_db_does_nothing_when_both_missing():
