@@ -227,7 +227,25 @@ try {
     Write-Host '[3/5] Starting dependencies'
     Invoke-Compose @('up', '-d', '--no-build', '--wait', 'db', 'geo_db', 'redis', 'rabbitmq')
     Write-Host '[3.5/5] Initializing geo_db'
-    Invoke-Compose @('up', '--no-build', '--no-deps', '--force-recreate', '--exit-code-from', 'geo_init', 'geo_init')
+    Invoke-Compose @('up', '-d', '--no-build', '--no-deps', '--force-recreate', 'geo_init')
+    $geoInitContainerId = (& docker @script:composeArgs ps -a -q geo_init | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $geoInitContainerId) {
+        throw 'geo_init container not found after startup'
+    }
+    $geoInitContainerId = $geoInitContainerId.Trim()
+    & docker @script:composeArgs logs -f geo_init
+    $geoInitExitCode = (& docker wait $geoInitContainerId | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Failed to wait for geo_init container'
+    }
+    $geoInitExitCode = "$geoInitExitCode".Trim()
+    if ($geoInitExitCode -notmatch '^\d+$') {
+        throw 'Unable to determine geo_init exit code.'
+    }
+    if ($geoInitExitCode -ne '0') {
+        throw "Geo initialization failed with exit code $geoInitExitCode."
+    }
+    Write-Host 'Geo initialization completed successfully.' -ForegroundColor Green
     Write-Host '[4/5] Applying database setup once'
     Invoke-Compose @('run', '--rm', '--no-deps', '-e', 'SKIP_PRESTART=true', 'backend', 'bash', '/app/scripts/prestart.sh')
     Write-Host '[5/5] Starting application services'

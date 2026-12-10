@@ -41,7 +41,9 @@ elif args[0] == 'inspect':
     else:
         print(json.dumps([{"Config":{"Labels":{"ecosignal.tls-mode":"static","ecosignal.domain":"app.test","com.docker.compose.project.working_dir":os.getcwd()}}}]))
 elif 'ps' in args and '-q' in args:
-    print('frontend-test')
+    print('geo-init-test' if 'geo_init' in args else 'frontend-test')
+elif args[:1] == ['wait']:
+    print(os.getenv('GEO_INIT_EXIT', '0'))
 if 'prune' in args and '--help' not in args and os.getenv('FAIL_PRUNE'):
     sys.exit(1)
 if 'install' in args and os.getenv('FAIL_INSTALL'):
@@ -296,3 +298,26 @@ def test_cleanup_failure_keeps_successful_deployment(entrypoint):
     result, _ = run('deploy', flags=('prune',), FAIL_PRUNE='1')
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'cleanup failed' in (result.stdout + result.stderr).lower()
+
+
+def test_deployment_runs_geo_init_without_abort_on_exit(entrypoint):
+    _, run = entrypoint
+    result, commands = run('deploy')
+    assert result.returncode == 0, result.stdout + result.stderr
+    geo_init_up = next(command for command in commands if 'up' in command and 'geo_init' in command)
+    assert '-d' in geo_init_up
+    assert '--exit-code-from' not in geo_init_up
+    assert '--abort-on-container-exit' not in geo_init_up
+    assert any('logs' in command and '-f' in command and 'geo_init' in command for command in commands)
+    assert any(command == ['wait', 'geo-init-test'] for command in commands)
+    assert 'Geo initialization completed successfully.' in result.stdout
+
+
+def test_deployment_fails_when_geo_init_exits_nonzero(entrypoint):
+    path, run = entrypoint
+    result, commands = run('deploy', GEO_INIT_EXIT='1')
+    assert result.returncode != 0
+    assert (path / 'maintenance/maintenance.flag').exists()
+    assert 'Geo initialization completed successfully.' not in result.stdout
+    assert 'Deployment succeeded' not in result.stdout
+    assert not any('prestart.sh' in part for command in commands for part in command)

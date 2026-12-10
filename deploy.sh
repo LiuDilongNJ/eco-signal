@@ -309,7 +309,28 @@ enable_maintenance
 echo "[3/5] Starting dependencies"
 run_compose up -d --no-build --wait db geo_db redis rabbitmq
 echo "[3.5/5] Initializing geo_db"
-run_compose up --no-build --no-deps --force-recreate --exit-code-from geo_init geo_init
+run_compose up -d --no-build --no-deps --force-recreate geo_init
+geo_init_container_id="$(run_compose ps -a -q geo_init | head -n 1)"
+if [[ -z "$geo_init_container_id" ]]; then
+    echo "ERROR: geo_init container not found after startup" >&2
+    exit 1
+fi
+run_compose logs -f geo_init || true
+geo_init_exit_code="$(docker wait "$geo_init_container_id")"
+geo_init_exit_code="${geo_init_exit_code//[[:space:]]/}"
+if [[ ! "$geo_init_exit_code" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: Unable to determine geo_init exit code." >&2
+    exit 1
+fi
+if [[ "$geo_init_exit_code" != "0" ]]; then
+    echo "ERROR: Geo initialization failed with exit code ${geo_init_exit_code}." >&2
+    exit "$geo_init_exit_code"
+fi
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    printf '\033[32mGeo initialization completed successfully.\033[0m\n'
+else
+    echo "Geo initialization completed successfully."
+fi
 
 echo "[4/5] Applying database setup once"
 run_compose run --rm --no-deps -e SKIP_PRESTART=true backend bash /app/scripts/prestart.sh
