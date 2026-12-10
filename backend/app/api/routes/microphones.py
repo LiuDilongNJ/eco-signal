@@ -7,7 +7,9 @@ from sqlmodel import select
 from app.api.deps import SessionDep, get_current_active_superuser
 from app.api.responses import csv_response
 from app.models import Microphone, RecorderMicrophone
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.device import (
+    MicrophoneBatchUpdateRequest,
     MicrophoneCreate,
     MicrophoneListItem,
     MicrophoneOption,
@@ -186,6 +188,29 @@ def update_microphone(session: SessionDep, microphone_id: int, body: MicrophoneU
     """
     device_service.update_microphone(session, microphone_id, body)
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="批量更新麦克风 / Batch Update Microphones",
+)
+def batch_update_microphones(
+    session: SessionDep, payload: MicrophoneBatchUpdateRequest
+) -> Any:
+    """
+    批量更新多个麦克风记录。 / Atomically batch update multiple microphone records.
+
+    仅管理员可访问。 / Admin only.
+    """
+    updated_count = device_service.batch_update_microphones(
+        session, payload.microphone_ids, payload.updates
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} microphone(s)",
+    )
 
 
 @router.delete(

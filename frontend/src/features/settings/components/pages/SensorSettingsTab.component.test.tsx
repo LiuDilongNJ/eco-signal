@@ -47,7 +47,10 @@ vi.mock("antd", async (importOriginal) => {
 
 vi.mock("../../../../api/endpoints/cameras", () => ({ camerasApi: api.cameras }))
 vi.mock("../../../../api/endpoints/lenses", () => ({ fetchLensListAll }))
-vi.mock("../../../../api/endpoints/microphones", () => ({ microphonesApi: api.microphones }))
+vi.mock("../../../../api/endpoints/microphones", () => ({
+    microphonesApi: api.microphones,
+    fetchMicrophoneListAll: vi.fn().mockResolvedValue({ data: [] }),
+}))
 vi.mock("../../../../api/endpoints/recorders", () => ({ recordersApi: api.recorders }))
 vi.mock("../../../../api/endpoints/sensors", () => ({ sensorsApi: api.sensors }))
 
@@ -61,6 +64,7 @@ vi.mock("@/store/useAppStore", () => ({
 }))
 
 vi.mock("../../../project/hooks/useAntdBrandConfig", () => ({
+    useAntdBrandConfig: () => ({}),
     useAppDefaultAntdBrandConfig: () => ({}),
 }))
 

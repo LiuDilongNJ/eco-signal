@@ -1,6 +1,6 @@
 import { apiClient } from "../client"
 import { getApiData } from "../utils"
-import type { CollectionAssignmentExportParams, FilterOptionLabel, FilterOptionUser } from "../utils"
+import type { BatchUpdateResponse, CollectionAssignmentExportParams, FilterOptionLabel, FilterOptionUser } from "../utils"
 import type { MediaCapabilities } from "../capabilities"
 
 export interface MediaDeletionPreview {
@@ -426,6 +426,22 @@ export const mediaApi = {
             payload,
             { params: { project_id: projectId } },
         )
+    },
+
+    /** 批量更新媒体记录 */
+    async batchUpdate(
+        projectId: number,
+        payload: {
+            media_ids: number[]
+            updates: Record<string, unknown>
+        },
+    ): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/media",
+            payload,
+            { params: { project_id: projectId } },
+        )
+        return getApiData(res)
     },
 
     async getDeletionPreview(mediaIds: number[], projectId: number, signal?: AbortSignal): Promise<MediaDeletionPreview> {

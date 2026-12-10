@@ -16,7 +16,9 @@ from app.core.config import settings
 from app.csv_import import attach_import_metadata, parse_import_upload
 from app.enums.collection import CollectionSphere
 from app.models import Project, User
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.collection import (
+    CollectionBatchUpdateRequest,
     CollectionCreate,
     CollectionCreateResponse,
     CollectionDetail,
@@ -271,6 +273,29 @@ def update_collection(
     """
     collection_service.update_collection(session, collection_id, collection_in, current_user)
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="批量更新集合 / Batch Update Collections",
+)
+def batch_update_collections(
+    session: SessionDep,
+    payload: CollectionBatchUpdateRequest,
+    current_user: ActiveManager,
+) -> Any:
+    """
+    批量更新多个集合；对每个集合校验 collection:write 与公开策略，任意失败整批回滚。 /
+    Atomically batch update collections after checking collection:write and public access rules.
+    """
+    updated_count = collection_service.batch_update_collections(
+        session, payload.collection_ids, payload.updates, current_user
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} collection(s)",
+    )
 
 
 @router.delete("/{collection_id}", response_model=ApiResponse, summary="删除集合 / Delete Collection")

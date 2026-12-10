@@ -1,5 +1,5 @@
 import { apiClient } from "../client"
-import type { FilterOptionUser } from "../utils"
+import { getApiData, type BatchUpdateResponse, type FilterOptionUser } from "../utils"
 import type { CollectionCapabilities } from "../capabilities"
 
 export interface CollectionPublic {
@@ -149,6 +149,18 @@ export const collectionsApi = {
             `/v1/collections/${id}`,
             payload,
         )
+    },
+
+    /** 批量更新 Collection */
+    async batchUpdate(payload: {
+        collection_ids: number[]
+        updates: Record<string, unknown>
+    }): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/collections",
+            payload,
+        )
+        return getApiData(res)
     },
 
     /** 删除 Collection */

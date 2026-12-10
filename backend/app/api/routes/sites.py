@@ -8,10 +8,12 @@ from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.responses import csv_response
 from app.csv_import import attach_import_metadata, parse_import_upload
 from app.repositories.collection_scope import resolve_project_collection_scope
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.device import SiteOption
 from app.schemas.response import ApiResponse, PagedApiResponse, api_success
 from app.schemas.site import (
     IucnGetOptionsResponse,
+    SiteBatchUpdateRequest,
     SiteCollectionSyncRequest,
     SiteCreate,
     SiteCreateResponse,
@@ -427,6 +429,34 @@ def update_site(
         session, project_id=project_id, site_id=site_id, data=data, current_user=current_user
     )
     return api_success(message="Site updated successfully")
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="批量更新站点 / Batch Update Sites",
+)
+def batch_update_sites(
+    session: SessionDep,
+    current_user: CurrentUser,
+    payload: SiteBatchUpdateRequest,
+    project_id: int = Query(..., description="项目 ID（必填） / Project ID (required)"),
+) -> Any:
+    """
+    批量更新多个站点；对每个站点校验 site:write 权限与地理约束，任意失败整批回滚。 /
+    Atomically batch update sites after validating site:write permissions and geo rules.
+    """
+    updated_count = site_service.batch_update_sites(
+        session,
+        project_id=project_id,
+        site_ids=payload.site_ids,
+        data=payload.updates,
+        current_user=current_user,
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} site(s)",
+    )
 
 
 @router.get(

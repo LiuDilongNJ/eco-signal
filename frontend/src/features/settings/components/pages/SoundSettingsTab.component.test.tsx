@@ -36,6 +36,7 @@ vi.mock("@/store/useAppStore", () => ({
 }))
 
 vi.mock("../../../project/hooks/useAntdBrandConfig", () => ({
+    useAntdBrandConfig: () => ({}),
     useAppDefaultAntdBrandConfig: () => ({}),
 }))
 

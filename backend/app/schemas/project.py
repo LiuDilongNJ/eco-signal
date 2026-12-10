@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import Field, computed_field, field_serializer, field_validator
+from pydantic import Field, PositiveInt, computed_field, field_serializer, field_validator
 from sqlmodel import SQLModel
 
 from app.media_paths import build_media_public_url, logical_project_media_path
@@ -40,6 +40,28 @@ class ProjectUpdate(SQLModel):
     @classmethod
     def validate_url(cls, value: Optional[str]) -> Optional[str]:
         return validate_optional_http_url(value)
+
+
+class ProjectBatchUpdateFields(SQLModel):
+    """Fields eligible for batch updating projects."""
+
+    url: str | None = Field(default=None, max_length=255)
+    description: str | None = None
+    doi: str | None = Field(default=None, max_length=255)
+    public: bool | None = None
+    active: bool | None = None
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: Optional[str]) -> Optional[str]:
+        return validate_optional_http_url(value)
+
+
+class ProjectBatchUpdateRequest(SQLModel):
+    """Request body for batch updating project records."""
+
+    project_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    updates: ProjectBatchUpdateFields
 
 
 class ProjectPublic(SQLModel):

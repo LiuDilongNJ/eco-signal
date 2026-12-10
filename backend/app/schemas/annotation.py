@@ -83,6 +83,34 @@ class AnnotationUpdate(SQLModel):
         return self
 
 
+class AnnotationBatchUpdateFields(SQLModel):
+    """Fields eligible for batch updating annotation records."""
+
+    sound_id: int | None = None
+    object_type: Literal["organism", "other"] | None = None
+    reference: bool | None = None
+    comments: str | None = None
+    taxon_id: int | None = None
+    uncertain: bool | None = None
+    sound_distance_m: int | None = None
+    distance_not_estimable: bool | None = None
+    individual_num: int | None = Field(default=None, ge=1)
+    animal_sound_type: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_conditional_fields(self) -> "AnnotationBatchUpdateFields":
+        if self.distance_not_estimable is True:
+            self.sound_distance_m = None
+        return self
+
+
+class AnnotationBatchUpdateRequest(SQLModel):
+    """Request body for batch updating annotation records."""
+
+    annotation_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    updates: AnnotationBatchUpdateFields
+
+
 class AnnotationPublic(SQLModel):
     """Schema for returning annotation records."""
     annotation_id: int

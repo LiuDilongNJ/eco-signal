@@ -11,6 +11,8 @@ import { message } from "@/components/ui"
 import { sitesApi, type SiteCreatePayload, type SiteUpdatePayload } from "../../../../../api/endpoints/sites"
 import { useProjectStore } from "../../../stores/useProjectStore"
 import { SiteFormDrawer } from "../../modals/SiteFormDrawer"
+import { BatchEditSiteDrawer, type BatchEditSiteRecord } from "../../modals/BatchEditSiteDrawer"
+import { extractBatchTargets } from "../../modals/batchEditUtils"
 import { LinkSiteToCollectionsDrawer } from "../../modals/LinkSiteToCollectionsDrawer"
 import { MapPin, Link as LinkIcon } from "lucide-react"
 import { downloadFile } from "@/utils/download"
@@ -150,6 +152,8 @@ export function SitesPage() {
 
     const [linkDrawerOpen, setLinkDrawerOpen] = useState(false)
     const [linkSiteIds, setLinkSiteIds] = useState<number[]>([])
+    const [batchEditSiteIds, setBatchEditSiteIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<BatchEditSiteRecord[]>([])
 
     const currentProjectId = useProjectStore(s => s.currentProjectId)
     const currentCollectionId = useProjectStore(s => s.currentCollectionId)
@@ -213,8 +217,12 @@ export function SitesPage() {
                 console.error("Failed to fetch site details", err)
                 message.error("Failed to load site details")
             }
+        } else if (selectedRowKeys.length > 1) {
+            const { ids, records } = extractBatchTargets(selectedRowKeys, rows, "site_id")
+            setBatchEditSiteIds(ids)
+            setBatchEditRecords(records as unknown as BatchEditSiteRecord[])
         } else {
-            message.warning("Please select exactly one site to edit")
+            message.warning("Please select a site to edit")
         }
     }
 
@@ -370,6 +378,7 @@ export function SitesPage() {
                 onTableStateChange={handleTableChange}
                 defaultSortKey="site_id"
                 defaultSortDir="asc"
+                allowMultiEdit={true}
                 onAddCustom={handleAdd}
                 onEditCustom={handleEdit}
                 onDeleteCustom={handleDelete}
@@ -419,6 +428,19 @@ export function SitesPage() {
                 onClose={() => {
                     setLinkDrawerOpen(false)
                     setLinkSiteIds([])
+                }}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
+            />
+            <BatchEditSiteDrawer
+                open={batchEditSiteIds.length > 0}
+                projectId={currentProjectId ? Number(currentProjectId) : null}
+                siteIds={batchEditSiteIds}
+                records={batchEditRecords}
+                onClose={() => {
+                    setBatchEditSiteIds([])
+                    setBatchEditRecords([])
                 }}
                 onSuccess={() => {
                     if (tableState) handleTableChange(tableState)

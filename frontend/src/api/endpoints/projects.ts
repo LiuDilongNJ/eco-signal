@@ -1,5 +1,5 @@
 import { apiClient } from "../client"
-import type { FilterOptionUser } from "../utils"
+import { getApiData, type BatchUpdateResponse, type FilterOptionUser } from "../utils"
 import type { ApiResponse } from "../../types"
 import type { Contributor, ProjectStats } from "../../features/project/types"
 import type { ProjectCapabilities } from "../capabilities"
@@ -125,6 +125,18 @@ export const projectsApi = {
     /** 更新项目 */
     updateProject(project_id: number, payload: Partial<CreateProjectPayload>) {
         return apiClient.patch<{ code: number; message: string; data: any }>(`/v1/projects/${project_id}`, payload)
+    },
+
+    /** 批量更新项目 */
+    async batchUpdate(payload: {
+        project_ids: number[]
+        updates: Record<string, unknown>
+    }): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/projects",
+            payload,
+        )
+        return getApiData(res)
     },
 
     /** 删除项目 */

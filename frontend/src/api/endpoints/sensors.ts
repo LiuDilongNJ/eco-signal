@@ -11,6 +11,7 @@
  * 前端通过固定根路径 `/api` 请求同源 `/api/v1/sensors`，开发环境由 Vite 代理到 `http://localhost:8000`。
  */
 import { apiClient } from "../client"
+import { type BatchUpdateResponse, getApiData } from "../utils"
 
 export interface SensorOption {
     sensor_id: number
@@ -140,6 +141,17 @@ export const sensorsApi = {
 
     update(sensorId: number, body: SensorUpdateBody) {
         return apiClient.put<SensorMutationResponse>(`/v1/sensors/${sensorId}`, body)
+    },
+
+    async batchUpdate(payload: {
+        sensor_ids: number[]
+        updates: Record<string, unknown>
+    }): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/sensors",
+            payload,
+        )
+        return getApiData(res)
     },
 
     delete(sensorId: number) {

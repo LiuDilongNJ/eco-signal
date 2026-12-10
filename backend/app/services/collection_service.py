@@ -23,6 +23,7 @@ from app.models import (
 )
 from app.repositories import collection_repository, permission_repository
 from app.schemas.collection import (
+    CollectionBatchUpdateFields,
     CollectionCreate,
     CollectionPublic,
     CollectionTaxonResponse,
@@ -37,6 +38,11 @@ from app.services import (
     permission_service,
 )
 from app.services.authorization_policy import AuthorizationAction
+from app.services.batch_helpers import (
+    ensure_batch_updates,
+    reject_null_fields,
+    resolve_batch_records,
+)
 
 _COLLECTION_EXPORT_COLUMNS = [
     CsvColumn("collection_id"), CsvColumn("uuid"),
@@ -299,6 +305,49 @@ def update_collection(
         setattr(collection, field, value)
     
     collection_repository.update(session, db_obj=collection, obj_in=update_data)
+
+
+def batch_update_collections(
+    session: Session,
+    collection_ids: list[int],
+    updates: CollectionBatchUpdateFields,
+    user: User,
+) -> int:
+    """Atomically batch update collections after checking collection:write and public rules."""
+    update_data = updates.model_dump(exclude_unset=True)
+    ensure_batch_updates(update_data)
+    reject_null_fields(update_data, ("public_access", "public_tags"))
+    unique_ids, col_by_id = resolve_batch_records(
+        collection_ids,
+        lambda ids: collection_repository.get_by_ids(session, ids),
+        lambda c: c.collection_id,
+        "Collection(s)",
+    )
+
+    authz = authorization_service.evaluator(session, user, None)
+    for cid in unique_ids:
+        authz.require(
+            AuthorizationAction.COLLECTION_EDIT,
+            authorization_service.AuthorizationSubject(frozenset({cid})),
+            detail="Access denied",
+        )
+
+    if update_data.get("public_access") is True:
+        for cid in unique_ids:
+            project_ids = permission_repository.get_project_ids_for_collection(session, cid)
+            _ensure_public_collection_allowed_in_projects(session, project_ids)
+
+    try:
+        for cid in unique_ids:
+            collection = col_by_id[cid]
+            for field, value in update_data.items():
+                setattr(collection, field, value)
+            session.add(collection)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)
 
 
 def delete_collection(session: Session, collection_id: int, user: User) -> ApiResponse:

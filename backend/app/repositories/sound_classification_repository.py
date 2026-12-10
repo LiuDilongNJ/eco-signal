@@ -68,6 +68,47 @@ class SoundClassificationRepository:
     def get(self, session: Session, sound_id: int) -> SoundClassification | None:
         return session.get(SoundClassification, sound_id)
 
+    def get_by_ids(self, session: Session, sound_ids: list[int]) -> list[SoundClassification]:
+        if not sound_ids:
+            return []
+        return list(
+            session.exec(
+                select(SoundClassification).where(SoundClassification.sound_id.in_(sound_ids))
+            ).all()
+        )
+
+    def get_referenced_ids(self, session: Session, sound_ids: list[int]) -> set[int]:
+        if not sound_ids:
+            return set()
+        return set(
+            session.exec(
+                select(Annotation.sound_id)
+                .where(Annotation.sound_id.in_(sound_ids))
+                .distinct()
+            ).all()
+        )
+
+    def has_duplicate_excluding_ids(
+        self,
+        session: Session,
+        soundscape_component: str,
+        sound_type: str | None,
+        exclude_ids: set[int],
+    ) -> bool:
+        stmt = select(func.count()).select_from(SoundClassification).where(
+            func.lower(func.trim(SoundClassification.soundscape_component))
+            == soundscape_component.casefold()
+        )
+        if sound_type is None or not sound_type.strip():
+            stmt = stmt.where(SoundClassification.sound_type.is_(None))
+        else:
+            stmt = stmt.where(
+                func.lower(func.trim(SoundClassification.sound_type)) == sound_type.strip().casefold()
+            )
+        if exclude_ids:
+            stmt = stmt.where(SoundClassification.sound_id.notin_(exclude_ids))
+        return session.exec(stmt).one() > 0
+
     def has_duplicate(
         self,
         session: Session,

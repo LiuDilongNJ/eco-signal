@@ -157,6 +157,11 @@ class LabelRepository(BaseRepository[Label, Label, Label]):
     def get_by_id(self, session: Session, label_id: int) -> Label | None:
         return session.get(Label, label_id)
 
+    def get_by_ids(self, session: Session, label_ids: list[int]) -> list[Label]:
+        if not label_ids:
+            return []
+        return list(session.exec(select(Label).where(Label.label_id.in_(label_ids))).all())
+
     def get_label_media_by_label(self, session: Session, label_id: int) -> Sequence[LabelMedia]:
         """Get all label_media rows for a given label."""
         statement = select(LabelMedia).where(LabelMedia.label_id == label_id)

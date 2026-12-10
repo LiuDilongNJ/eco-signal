@@ -346,7 +346,14 @@ class SiteRepository(BaseRepository[Site, SiteCreate, SiteUpdate]):
         session.refresh(site)
         return site
 
-    def update_site(self, session: Session, *, db_obj: Site, data: SiteUpdate) -> Site:
+    def update_site(
+        self,
+        session: Session,
+        *,
+        db_obj: Site,
+        data: SiteUpdate | Any,
+        commit: bool = True,
+    ) -> Site:
         """Update a Site record and resolve location source by geo selection rules."""
         update_data = data.model_dump(exclude_unset=True)
         if "gadm0_gid" in update_data:
@@ -418,8 +425,11 @@ class SiteRepository(BaseRepository[Site, SiteCreate, SiteUpdate]):
             )
 
         session.add(db_obj)
-        session.commit()
-        session.refresh(db_obj)
+        if commit:
+            session.commit()
+            session.refresh(db_obj)
+        else:
+            session.flush()
         return db_obj
 
     # Collection binding
@@ -1267,6 +1277,14 @@ class SiteRepository(BaseRepository[Site, SiteCreate, SiteUpdate]):
         query = select(Site).where(Site.site_id == site_id)
         query = self._load_relations(query)
         return session.exec(query).first()
+
+    def get_by_ids(self, session: Session, site_ids: list[int]) -> list[Site]:
+        """Get multiple sites with relationships loaded in a single query."""
+        if not site_ids:
+            return []
+        query = select(Site).where(Site.site_id.in_(site_ids))
+        query = self._load_relations(query)
+        return list(session.exec(query).all())
 
 
 # Singleton instance

@@ -1,5 +1,6 @@
 import { apiClient } from "../client"
 import type { ImportResult as TabularImportResult } from "../tabularImport"
+import { type BatchUpdateResponse, getApiData } from "../utils"
 
 export interface CameraLensInfo {
     lens_id: number
@@ -90,6 +91,17 @@ export const camerasApi = {
 
     update(cameraId: number, body: CameraUpdateBody) {
         return apiClient.put<{ code: number; message: string; data: CameraPublic }>(`/v1/cameras/${cameraId}`, body)
+    },
+
+    async batchUpdate(payload: {
+        camera_ids: number[]
+        updates: Record<string, unknown>
+    }): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/cameras",
+            payload,
+        )
+        return getApiData(res)
     },
 
     delete(cameraId: number) {

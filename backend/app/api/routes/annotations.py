@@ -10,6 +10,7 @@ from app.csv_import import attach_import_metadata, parse_import_upload
 from app.enums import MediaType
 from app.schemas.annotation import (
     AnnotationBatchDelete,
+    AnnotationBatchUpdateRequest,
     AnnotationCreate,
     AnnotationCreateResponse,
     AnnotationDeletionPreview,
@@ -18,6 +19,7 @@ from app.schemas.annotation import (
     AnnotationUpdate,
     AnnotationWithReviews,
 )
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.response import ApiResponse, PagedApiResponse, api_page, api_success
 from app.services import (
     annotation_service,
@@ -412,6 +414,34 @@ def update_annotation(
         data=data,
     )
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="批量更新标注 / Batch Update Annotations",
+)
+def batch_update_annotations(
+    session: SessionDep,
+    current_user: CurrentUser,
+    payload: AnnotationBatchUpdateRequest,
+    project_id: int = Query(..., description="项目 ID / Project ID"),
+) -> Any:
+    """
+    批量更新多条标注；对所有目标标注校验编辑权限与媒体类型规则，任意失败则整批回滚。 /
+    Atomically batch update annotations after per-record permission and media-type validation.
+    """
+    updated_count = annotation_service.batch_update_annotations(
+        session,
+        current_user=current_user,
+        project_id=project_id,
+        annotation_ids=payload.annotation_ids,
+        data=payload.updates,
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} annotation(s)",
+    )
 
 
 def _require_annotation_deletion(

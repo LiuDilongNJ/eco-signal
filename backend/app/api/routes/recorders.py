@@ -6,7 +6,9 @@ from sqlmodel import select
 
 from app.api.deps import SessionDep, get_current_active_superuser
 from app.models import Recorder
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.device import (
+    RecorderBatchUpdateRequest,
     RecorderCreate,
     RecorderListItem,
     RecorderMicrophoneCreate,
@@ -164,6 +166,27 @@ def update_recorder(session: SessionDep, recorder_id: int, body: RecorderUpdate)
     """
     device_service.update_recorder(session, recorder_id, body)
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="批量更新录音机 / Batch Update Recorders",
+)
+def batch_update_recorders(session: SessionDep, payload: RecorderBatchUpdateRequest) -> Any:
+    """
+    批量更新多个录音机记录。 / Atomically batch update multiple recorder records.
+
+    仅管理员可访问。 / Admin only.
+    """
+    updated_count = device_service.batch_update_recorders(
+        session, payload.recorder_ids, payload.updates
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} recorder(s)",
+    )
 
 
 @router.delete(

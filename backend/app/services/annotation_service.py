@@ -16,6 +16,7 @@ from app.repositories.permission_repository import permission_repository
 from app.repositories.review_repository import review_repository
 from app.repositories.task_repository import task_repository
 from app.schemas.annotation import (
+    AnnotationBatchUpdateFields,
     AnnotationCreate,
     AnnotationDeletionPreview,
     AnnotationNavigation,
@@ -26,6 +27,11 @@ from app.schemas.annotation import (
 from app.schemas.review import ReviewRead
 from app.services import authorization_service, permission_service
 from app.services.authorization_policy import AuthorizationAction
+from app.services.batch_helpers import (
+    ensure_batch_updates,
+    reject_null_fields,
+    resolve_batch_records,
+)
 
 _PHOTO_AUDIO_FIELDS = (
     "sound_id", "animal_sound_type", "sound_distance_m", "distance_not_estimable", "confidence",
@@ -570,6 +576,22 @@ def validate_annotation_create(
     return payload
 
 
+def _apply_annotation_update_fields(
+    annotation: Annotation,
+    media_type: str,
+    update_data: dict,
+) -> None:
+    final_values = {
+        field: getattr(annotation, field)
+        for field in (*_PHOTO_AUDIO_FIELDS, *_PHOTO_ORGANISM_FIELDS, "object_type", "reference", "comments", "sound_id")
+    }
+    final_values.update(update_data)
+    normalized = _normalize_annotation_fields(media_type, final_values)
+    for field, value in {**update_data, **normalized}.items():
+        if hasattr(annotation, field):
+            setattr(annotation, field, value)
+
+
 def update_annotation(
     session: Session,
     current_user: User,
@@ -586,10 +608,9 @@ def update_annotation(
     annotation = annotation_repository.get(session, annotation_id)
     if not annotation:
         raise HTTPException(status_code=404, detail="Annotation not found")
-        
+
     collection_ids = _verify_media_and_get_project_collections(session, annotation.media_id, project_id)
-        
-    # Check permissions
+
     authorization_service.evaluator(session, current_user, project_id).require(
         AuthorizationAction.ANNOTATION_EDIT,
         authorization_service.AuthorizationSubject(
@@ -597,7 +618,7 @@ def update_annotation(
         ),
         detail="Not authorized to update this annotation",
     )
-                
+
     update_data = data.model_dump(exclude_unset=True)
     if not update_data:
         return
@@ -609,20 +630,100 @@ def update_annotation(
         update_data.get("min_y", annotation.min_y),
         update_data.get("max_y", annotation.max_y),
     )
-        
+
     media = session.get(Media, annotation.media_id)
     if media is None:
         raise HTTPException(status_code=404, detail="Media not found")
-    final_values = {
-        field: getattr(annotation, field)
-        for field in (*_PHOTO_AUDIO_FIELDS, *_PHOTO_ORGANISM_FIELDS, "object_type", "reference", "comments", "sound_id")
-    }
-    final_values.update(update_data)
-    annotation_repository.update(
-        session,
-        db_obj=annotation,
-        obj_in=_normalize_annotation_fields(media.media_type, final_values),
+    _apply_annotation_update_fields(annotation, media.media_type, update_data)
+    session.add(annotation)
+    session.commit()
+
+
+def batch_update_annotations(
+    session: Session,
+    current_user: User,
+    project_id: int,
+    annotation_ids: list[int],
+    data: AnnotationBatchUpdateFields,
+) -> int:
+    """Atomically update multiple annotations after per-record permission and type checks."""
+    update_data = data.model_dump(exclude_unset=True)
+    ensure_batch_updates(update_data)
+    reject_null_fields(update_data, ("reference",))
+
+    if "sound_id" in update_data and update_data["sound_id"] is not None:
+        if session.get(SoundClassification, update_data["sound_id"]) is None:
+            raise HTTPException(status_code=422, detail="Sound classification not found")
+    if "taxon_id" in update_data and update_data["taxon_id"] is not None:
+        if session.get(Taxon, update_data["taxon_id"]) is None:
+            raise HTTPException(status_code=422, detail="Taxon not found")
+
+    unique_ids, ann_by_id = resolve_batch_records(
+        annotation_ids,
+        lambda ids: annotation_repository.get_by_ids(session, ids),
+        lambda a: a.annotation_id,
+        "Annotation(s)",
     )
+
+    media_ids = {ann_by_id[aid].media_id for aid in unique_ids}
+    media_rows = media_repository.get_by_ids(session, list(media_ids))
+    media_by_id = {m.media_id: m for m in media_rows if m.media_id is not None}
+    media_collections = authorization_service.media_collection_map(session, media_ids, project_id)
+    authz = authorization_service.evaluator(session, current_user, project_id)
+
+    for aid in unique_ids:
+        ann = ann_by_id[aid]
+        collection_ids = media_collections.get(ann.media_id, set())
+        if not collection_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="Media does not belong to the specified project",
+            )
+        authz.require(
+            AuthorizationAction.ANNOTATION_EDIT,
+            authorization_service.AuthorizationSubject(
+                frozenset(collection_ids), owner_id=ann.creator_id
+            ),
+            detail="Not authorized to update one or more annotations",
+        )
+
+    prepared: list[tuple[Annotation, str]] = []
+    for aid in unique_ids:
+        ann = ann_by_id[aid]
+        media = media_by_id.get(ann.media_id)
+        if media is None:
+            raise HTTPException(status_code=404, detail="Media not found")
+        if media.media_type == "photo":
+            audio_only_sent = [
+                f for f in _PHOTO_AUDIO_FIELDS
+                if f in update_data and update_data[f] is not None
+            ]
+            if audio_only_sent:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "Photo annotations cannot set audio-only fields: "
+                        + ", ".join(audio_only_sent)
+                    ),
+                )
+        # Dry-run normalization so validation errors abort cleanly before mutating any row.
+        preview_values = {
+            field: getattr(ann, field)
+            for field in (*_PHOTO_AUDIO_FIELDS, *_PHOTO_ORGANISM_FIELDS, "object_type", "reference", "comments", "sound_id")
+        }
+        preview_values.update(update_data)
+        _normalize_annotation_fields(media.media_type, preview_values)
+        prepared.append((ann, media.media_type))
+
+    try:
+        for ann, media_type in prepared:
+            _apply_annotation_update_fields(ann, media_type, update_data)
+            session.add(ann)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)
 
 
 def get_annotations_for_deletion(session: Session, annotation_ids: list[int]) -> list[Annotation]:

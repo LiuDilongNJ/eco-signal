@@ -8,6 +8,7 @@ from app.api.deps import (
     ActiveAdmin,
     ActiveManager,
     CanWriteProject,
+    CurrentUser,
     CurrentUserOptional,
     SessionDep,
 )
@@ -15,8 +16,10 @@ from app.api.responses import csv_response
 from app.core.config import settings
 from app.csv_import import attach_import_metadata, parse_import_upload
 from app.models import User
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.option import ProjectOption
 from app.schemas.project import (
+    ProjectBatchUpdateRequest,
     ProjectCardPublic,
     ProjectCollectionLinkOptionsResponse,
     ProjectCollectionSyncRequest,
@@ -326,6 +329,29 @@ def update_project(
     """
     project_service.update_project(session, project_id, project_in)
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="批量更新项目 / Batch Update Projects",
+)
+def batch_update_projects(
+    session: SessionDep,
+    payload: ProjectBatchUpdateRequest,
+    current_user: ActiveManager,
+) -> Any:
+    """
+    批量更新多个项目；对每个项目校验 project:write 权限及公开约束，任意失败整批回滚。 /
+    Atomically batch update projects after verifying project:write permissions.
+    """
+    updated_count = project_service.batch_update_projects(
+        session, payload.project_ids, payload.updates, current_user
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} project(s)",
+    )
 
 
 @router.delete("/{project_id}", response_model=ApiResponse, summary="删除项目 / Delete Project")

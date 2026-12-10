@@ -10,6 +10,8 @@ import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { usersApi } from "../../../../../api/endpoints/users"
 import { AddUserDrawer } from "../../modals/AddUserDrawer"
+import { BatchEditUserDrawer, type BatchEditUserRecord } from "../../modals/BatchEditUserDrawer"
+import { extractBatchTargets } from "../../modals/batchEditUtils"
 import { ResetPasswordDrawer } from "../../modals/ResetPasswordDrawer"
 import { SetContributorDrawer } from "../../modals/SetContributorDrawer"
 import { UserPermissionDrawer } from "../../modals/UserPermissionDrawer"
@@ -86,6 +88,8 @@ export function UsersPage() {
     const [loading, setLoading] = useState(true)
     const [addDrawerOpen, setAddDrawerOpen] = useState(false)
     const [editUserId, setEditUserId] = useState<number | null>(null)
+    const [batchEditUserIds, setBatchEditUserIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<BatchEditUserRecord[]>([])
     const [resetPasswordOpen, setResetPasswordOpen] = useState(false)
     const [resetPwdUserId, setResetPwdUserId] = useState<number | null>(null)
     const [contributorDrawerOpen, setContributorDrawerOpen] = useState(false)
@@ -377,6 +381,7 @@ export function UsersPage() {
                 onTableStateChange={handleTableChange}
                 defaultSortKey="user_id"
                 defaultSortDir="asc"
+                allowMultiEdit={true}
                 onAddCustom={() => {
                     setEditUserId(null)
                     setAddDrawerOpen(true)
@@ -385,6 +390,10 @@ export function UsersPage() {
                     if (selectedKeys.length === 1) {
                         setEditUserId(selectedKeys[0])
                         setAddDrawerOpen(true)
+                    } else if (selectedKeys.length > 1) {
+                        const { ids, records } = extractBatchTargets(selectedKeys, rows, "user_id")
+                        setBatchEditUserIds(ids)
+                        setBatchEditRecords(records as unknown as BatchEditUserRecord[])
                     }
                 }}
                 onDeleteCustom={handleDeleteSubmit}
@@ -471,6 +480,19 @@ export function UsersPage() {
                 onClose={() => {
                     setPermissionDrawerOpen(false)
                     setPermissionUserIds([])
+                }}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
+            />
+            <BatchEditUserDrawer
+                open={batchEditUserIds.length > 0}
+                currentUserId={currentUserId}
+                userIds={batchEditUserIds}
+                records={batchEditRecords}
+                onClose={() => {
+                    setBatchEditUserIds([])
+                    setBatchEditRecords([])
                 }}
                 onSuccess={() => {
                     if (tableState) handleTableChange(tableState)

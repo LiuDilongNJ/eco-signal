@@ -20,12 +20,14 @@ from app.schemas import (
     UserUpdate,
     UserUpdateMe,
 )
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.response import PagedApiResponse, ApiResponse, api_success
 from app.schemas.user import (
     SetContributorRequest,
     CreatorOption,
     CurrentUserPermissionsPublic,
     CurrentUserPublic,
+    UserBatchUpdateRequest,
     UserListPublic,
     UserPreferenceUpdate,
     UserPublic,
@@ -400,6 +402,30 @@ def update_user(
     """
     user_service.update_user(session, user_id, user_in, current_user)
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="批量更新用户 / Batch Update Users",
+)
+def batch_update_users(
+    *,
+    session: SessionDep,
+    current_user: ActiveManager,
+    payload: UserBatchUpdateRequest,
+) -> Any:
+    """
+    批量更新多名用户信息（仅限当前管理者权责范围内的用户）；任意失败整批回滚。 /
+    Atomically batch update users within the manager's scope.
+    """
+    updated_count = user_service.batch_update_users(
+        session, payload.user_ids, payload.updates, current_user
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} user(s)",
+    )
 
 
 @router.put(

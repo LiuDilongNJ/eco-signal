@@ -27,6 +27,8 @@ import {
     getSettingsStageDrawerStyles,
 } from "../settingsDrawerUi"
 import { renderRequiredLabel } from "../../utils/formValidation"
+import { extractBatchTargets } from "../../../project/components/modals/batchEditUtils"
+import { BatchEditSettingsDrawer, type SettingsBatchFieldSpec } from "../BatchEditSettingsDrawer"
 import {
     SOUND_COLUMNS,
     soundListParamsFromTableState,
@@ -39,6 +41,16 @@ import "../../../project/components/modals/styles/FormDrawer.css"
 import "../style/settings-forms.css"
 import "../style/sound-settings.css"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
+
+const SOUND_BATCH_FIELDS: readonly SettingsBatchFieldSpec[] = [
+    {
+        key: "soundscape_component",
+        label: "Soundscape Component",
+        kind: "text",
+        required: true,
+        maxLength: 200,
+    },
+]
 
 function apiMessage(error: unknown, fallback: string): string {
     return error instanceof Error ? error.message : fallback
@@ -58,6 +70,8 @@ export function SoundSettingsTab() {
     const [editingId, setEditingId] = useState<number | null>(null)
     const [formLoading, setFormLoading] = useState(false)
     const [formSaving, setFormSaving] = useState(false)
+    const [batchEditIds, setBatchEditIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<RowData[]>([])
     const [form] = Form.useForm<SoundFormValues>()
 
 
@@ -115,8 +129,14 @@ export function SoundSettingsTab() {
     }
 
     const openEdit = async (selectedKeys: unknown[]) => {
-        if (selectedKeys.length !== 1) {
-            message.warning("Please select exactly one sound to edit")
+        if (selectedKeys.length === 0) {
+            message.warning("Please select at least one sound to edit")
+            return
+        }
+        if (selectedKeys.length > 1) {
+            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            setBatchEditIds(ids)
+            setBatchEditRecords(records)
             return
         }
         const soundId = Number(selectedKeys[0])
@@ -252,6 +272,7 @@ export function SoundSettingsTab() {
                 onTableStateChange={handleTableChange}
                 addDropdownItems={addDropdownItems}
                 addDisabled={csvImport.importing}
+                allowMultiEdit={true}
                 onEditCustom={openEdit}
                 onDeleteCustom={handleDelete}
                 onExportCustom={handleExport}
@@ -298,6 +319,24 @@ export function SoundSettingsTab() {
                     </div>
                 </CustomScrollArea>
             </FormDrawer>
+
+            <BatchEditSettingsDrawer
+                open={batchEditIds.length > 0}
+                title={`Batch Edit Sounds (${batchEditIds.length})`}
+                banner="Sound classifications referenced by annotations or producing duplicate (Soundscape Component, Sound Type) pairs cannot be modified and will abort the batch."
+                fields={SOUND_BATCH_FIELDS}
+                records={batchEditRecords}
+                successLabel="sound classification(s)"
+                onSubmit={async (updates) => {
+                    const res = await soundClassificationsApi.batchUpdate({ sound_ids: batchEditIds, updates })
+                    return res.updated_count
+                }}
+                onClose={() => {
+                    setBatchEditIds([])
+                    setBatchEditRecords([])
+                }}
+                onSuccess={refreshTable}
+            />
 
         </ConfigProvider>
     )

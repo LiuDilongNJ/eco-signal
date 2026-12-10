@@ -13,12 +13,18 @@ from app.repositories.label_repository import (
 )
 from app.repositories.task_repository import task_repository
 from app.schemas.label import (
+    LabelAdminBatchUpdateFields,
     LabelAdminCreateRequest,
     LabelAdminPublic,
     LabelAdminUpdateRequest,
     LabelCreateRequest,
 )
 from app.schemas.media import MediaBatchFailedItem, MediaBatchOperationResponse
+from app.services.batch_helpers import (
+    ensure_batch_updates,
+    reject_null_fields,
+    resolve_batch_records,
+)
 
 _LABEL_SETTING_EXPORT_COLUMNS = [
     CsvColumn("label_id"), CsvColumn("name"), CsvColumn("type"),
@@ -168,6 +174,35 @@ def update_label_setting(
     session.commit()
     session.refresh(label)
     return get_label_setting(session, label_id)
+
+
+def batch_update_label_settings(
+    session: Session,
+    label_ids: list[int],
+    updates: LabelAdminBatchUpdateFields,
+) -> int:
+    """Atomically batch update label settings in a single transaction."""
+    update_data = updates.model_dump(exclude_unset=True)
+    ensure_batch_updates(update_data)
+    reject_null_fields(update_data, ("type",))
+    _validate_label_type(update_data["type"])
+
+    unique_ids, label_by_id = resolve_batch_records(
+        label_ids,
+        lambda ids: label_repository.get_by_ids(session, ids),
+        lambda lbl: lbl.label_id,
+        "Label(s)",
+    )
+    try:
+        for lid in unique_ids:
+            label = label_by_id[lid]
+            label.type = update_data["type"]
+            session.add(label)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)
 
 
 def delete_label_setting(session: Session, label_id: int) -> None:

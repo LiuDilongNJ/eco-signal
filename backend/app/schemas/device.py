@@ -348,3 +348,98 @@ class SensorPublic(SQLModel):
     @classmethod
     def serialize_creation_date(cls, value: datetime) -> str:
         return value.strftime("%Y-%m-%d %H:%M:%S")
+
+
+class CameraBatchUpdateFields(SQLModel):
+    """Fields allowed for batch camera updates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str | None = Field(default=None, max_length=100)
+    brand: str | None = Field(default=None, max_length=100)
+
+
+class CameraBatchUpdateRequest(SQLModel):
+    """Payload for batch updating cameras."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    camera_ids: list[int] = Field(..., min_length=1)
+    updates: CameraBatchUpdateFields
+
+
+class LensBatchUpdateFields(SQLModel):
+    """Fields allowed for batch lens updates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    focal_length: str | None = Field(default=None, max_length=50)
+    max_aperture: str | None = Field(default=None, max_length=20)
+    brand: str | None = Field(default=None, max_length=100)
+
+
+class LensBatchUpdateRequest(SQLModel):
+    """Payload for batch updating lenses."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lens_ids: list[int] = Field(..., min_length=1)
+    updates: LensBatchUpdateFields
+
+
+class RecorderBatchUpdateFields(SQLModel):
+    """Fields allowed for batch recorder updates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str | None = Field(default=None, max_length=100)
+    brand: str | None = Field(default=None, max_length=100)
+
+
+class RecorderBatchUpdateRequest(SQLModel):
+    """Payload for batch updating recorders."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recorder_ids: list[int] = Field(..., min_length=1)
+    updates: RecorderBatchUpdateFields
+
+
+class MicrophoneBatchUpdateFields(SQLModel):
+    """Fields allowed for batch microphone updates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    microphone_element: str | None = Field(default=None, max_length=100)
+    sensitivity: int | None = None
+    signal_to_noise_ratio: int | None = None
+
+
+class MicrophoneBatchUpdateRequest(SQLModel):
+    """Payload for batch updating microphones."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    microphone_ids: list[int] = Field(..., min_length=1)
+    updates: MicrophoneBatchUpdateFields
+
+
+class SensorBatchUpdateFields(SQLModel):
+    """Fields allowed for batch sensor updates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recorder_id: int | None = None
+    microphone_id: int | None = None
+    camera_id: int | None = None
+    lens_id: int | None = None
+    description: str | None = None
+
+
+class SensorBatchUpdateRequest(SQLModel):
+    """Payload for batch updating sensors."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sensor_ids: list[int] = Field(..., min_length=1)
+    updates: SensorBatchUpdateFields

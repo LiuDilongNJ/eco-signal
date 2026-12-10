@@ -38,6 +38,7 @@ import { IMPORT_RESOURCE_CONFIGS, type ImportResourceKey } from "@/features/impo
 import { useTabularImport } from "@/features/imports/useTabularImport"
 import { useProjectStore } from "../../stores/useProjectStore"
 import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
+import { useMultiRowSelection } from "./useMultiRowSelection"
 import { Checkbox, Combobox, ConfigProvider, DataTable, DatePicker, DropdownMenu, FormHelpIcon, getTooltipText, Input, message, RowActions, TableToolbar, Tooltip, theme as antdTheme } from "@/components/ui"
 import type { ThemeConfig } from "@/components/ui"
 import {
@@ -362,6 +363,8 @@ export interface DataPageLayoutProps {
     onTableStateChange?: (state: TableState) => void
     /** Custom handler for Add button - if provided, replaces the built-in CrudFormModal */
     onAddCustom?: () => void
+    /** Allow editing when multiple rows are selected */
+    allowMultiEdit?: boolean
     /** Custom handler for Edit button - if provided, replaces the built-in CrudFormModal and receives the selected keys */
     onEditCustom?: (selectedKeys: any[]) => void
     /** Custom handler for Delete sequence - if provided, handles the deletion process with the selected keys */
@@ -467,6 +470,7 @@ export function DataPageLayout({
     totalRows = 0,
     onTableStateChange,
     onAddCustom,
+    allowMultiEdit = false,
     onEditCustom,
     onDeleteCustom,
     onDeleteRequest,
@@ -917,10 +921,14 @@ export function DataPageLayout({
         () => allRows.filter((record) => selectedRows.has(getRecordKey(record))),
         [allRows, getRecordKey, selectedRows],
     )
-    const selectionCanEdit = canEdit
-        && selectedRecords.length === 1
-        && (canEditRecord?.(selectedRecords[0]!) ?? true)
+    const allSelectedLoaded = selectedRecords.length === selectedRows.size
+    const selectionCanEdit = canEdit && allSelectedLoaded && (
+        allowMultiEdit
+            ? selectedRecords.length >= 1 && selectedRecords.every((record) => canEditRecord?.(record) ?? true)
+            : selectedRecords.length === 1 && (canEditRecord?.(selectedRecords[0]!) ?? true)
+    )
     const selectionCanDelete = canDelete
+        && allSelectedLoaded
         && selectedRecords.length > 0
         && selectedRecords.every((record) => canDeleteRecord?.(record) ?? true)
 
@@ -932,24 +940,13 @@ export function DataPageLayout({
         return name == null ? null : String(name).trim() || null
     }, [allRows, deleteConfirmation, getRecordKey, selectedRows])
 
-    const toggleRowSelected = useCallback((key: Key, selected: boolean) => {
-        setSelectedRows((prev) => {
-            const next = new Set(prev)
-            if (selected) next.add(key)
-            else next.delete(key)
-            return next
-        })
-    }, [])
-
-    const toggleRowSelection = useCallback((record: RowData) => {
-        const key = getRecordKey(record)
-        setSelectedRows((prev) => {
-            const next = new Set(prev)
-            if (next.has(key)) next.delete(key)
-            else next.add(key)
-            return next
-        })
-    }, [getRecordKey])
+    const visibleOrderedKeys = useMemo(
+        () => filteredRows.map(getRecordKey),
+        [filteredRows, getRecordKey],
+    )
+    const checkboxShiftRef = useRef(false)
+    const { handleRowClick: handleMultiRowClick, handleCheckboxChange: handleMultiCheckboxChange } =
+        useMultiRowSelection(visibleOrderedKeys, setSelectedRows, selectedRows.size)
 
     const toggleSelectAllVisible = useCallback(() => {
         const keys = filteredRows.map(getRecordKey)
@@ -1020,10 +1017,20 @@ export function DataPageLayout({
             render: (_t: unknown, record: RowData) => {
                 const key = getRecordKey(record)
                 return (
-                    <div className="dpl-select-cell" onClick={(e) => e.stopPropagation()}>
+                    <div
+                        className="dpl-select-cell"
+                        onPointerDown={(e) => {
+                            checkboxShiftRef.current = e.shiftKey
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
                         <Checkbox
                             checked={selectedSet.has(key)}
-                            onChange={(e) => toggleRowSelected(key, e.target.checked)}
+                            onChange={(e) => {
+                                const shiftHeld = checkboxShiftRef.current
+                                checkboxShiftRef.current = false
+                                handleMultiCheckboxChange(key, e.target.checked, shiftHeld)
+                            }}
                         />
                     </div>
                 )
@@ -1308,7 +1315,7 @@ export function DataPageLayout({
         filteredRows,
         selectedRows,
         getRecordKey,
-        toggleRowSelected,
+        handleMultiCheckboxChange,
         toggleSelectAllVisible,
         uuidColumnExpanded,
         toggleUuidColumnExpanded,
@@ -1625,11 +1632,15 @@ export function DataPageLayout({
                                 <ESButton
                                     appearance="unstyled"
                                     className="data-btn"
-                                    title={selectionCanEdit ? "Edit the selected record" : noPermissionTooltip}
+                                    title={
+                                        selectionCanEdit
+                                            ? (selectedRecords.length > 1 ? `Edit ${selectedRecords.length} selected records` : "Edit the selected record")
+                                            : noPermissionTooltip
+                                    }
                                     disabled={!selectionCanEdit}
                                     onClick={() => onEditCustom ? onEditCustom(Array.from(selectedRows)) : setCrudModal({ open: true, mode: "edit" })}
                                 >
-                                    <Pencil size={14} /> Edit
+                                    <Pencil size={14} /> {allowMultiEdit && selectedRecords.length > 1 ? `Edit (${selectedRecords.length})` : "Edit"}
                                 </ESButton>
                             )}
 
@@ -1730,7 +1741,7 @@ export function DataPageLayout({
                                     if (target.closest(
                                         ".dpl-td-selection, .dpl-select-cell, button, a, input, textarea, select, [role='button'], [contenteditable='true']",
                                     )) return
-                                    toggleRowSelection(record)
+                                    handleMultiRowClick(getRecordKey(record), e.shiftKey)
                                 },
                                 onDoubleClick: (e) => {
                                     const t = e.target as HTMLElement

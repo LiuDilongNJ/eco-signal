@@ -1,5 +1,5 @@
 import { apiClient } from "../client"
-import { getApiData } from "../utils"
+import { getApiData, type BatchUpdateResponse } from "../utils"
 import type { UserCapabilities } from "../capabilities"
 
 export interface UserPublic {
@@ -102,6 +102,16 @@ export const usersApi = {
     },
     updateUser(user_id: number, payload: any) {
         return apiClient.patch<{ code: number; message: string; data: any }>(`/v1/users/${user_id}`, payload)
+    },
+    async batchUpdate(payload: {
+        user_ids: number[]
+        updates: Record<string, unknown>
+    }): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/users",
+            payload,
+        )
+        return getApiData(res)
     },
     resetUserPassword(user_id: number, payload: { new_password: string }) {
         return apiClient.put<{ code: number; message: string; data: any }>(

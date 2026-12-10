@@ -6,6 +6,7 @@ import { reviewsApi, type ReviewsExportParams, type ReviewsListParams } from "..
 import { useProjectStore } from "../../../stores/useProjectStore"
 import { ClipboardCheck } from "lucide-react"
 import { ReviewFormDrawer } from "../../modals/ReviewFormDrawer"
+import { BatchEditReviewDrawer, type BatchEditReviewRecord } from "../../modals/BatchEditReviewDrawer"
 import { downloadFile } from "@/utils/download"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
 import { usePermissions } from "@/hooks/usePermissions"
@@ -88,6 +89,7 @@ export function ReviewsPage() {
     const [editDrawerOpen, setEditDrawerOpen] = useState(false)
     const [editData, setEditData] = useState<Record<string, any>>({})
     const [submitting, setSubmitting] = useState(false)
+    const [batchEditRecords, setBatchEditRecords] = useState<BatchEditReviewRecord[]>([])
 
     const currentProjectId = useProjectStore((s) => s.currentProjectId)
     const currentCollectionId = useProjectStore((s) => s.currentCollectionId)
@@ -166,8 +168,14 @@ export function ReviewsPage() {
     }, [scheduleTableFetch])
 
     const handleEdit = (selectedRowKeys: any[]) => {
-        if (selectedRowKeys.length !== 1) {
-            message.warning("Please select exactly one review to edit")
+        if (selectedRowKeys.length === 0) {
+            message.warning("Please select a review to edit")
+            return
+        }
+        if (selectedRowKeys.length > 1) {
+            const keySet = new Set(selectedRowKeys.map((k) => String(k)))
+            const chosen = rows.filter((r) => keySet.has(String(r.id)))
+            setBatchEditRecords(chosen as unknown as BatchEditReviewRecord[])
             return
         }
         const id = selectedRowKeys[0]
@@ -353,6 +361,7 @@ export function ReviewsPage() {
                 onTableStateChange={handleTableChange}
                 defaultSortKey="annotation_id"
                 defaultSortDir="asc"
+                allowMultiEdit={true}
                 onEditCustom={handleEdit}
                 onDeleteCustom={handleDelete}
                 onExportCustom={handleExport}
@@ -371,6 +380,15 @@ export function ReviewsPage() {
                 initialData={editData}
                 onSubmit={handleSubmit}
                 submitting={submitting}
+            />
+            <BatchEditReviewDrawer
+                open={batchEditRecords.length > 0}
+                projectId={currentProjectId ? Number(currentProjectId) : null}
+                records={batchEditRecords}
+                onClose={() => setBatchEditRecords([])}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
             />
         </>
     )

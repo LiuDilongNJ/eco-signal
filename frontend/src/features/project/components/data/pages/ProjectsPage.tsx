@@ -7,6 +7,8 @@ import { useState, useCallback, useRef, useEffect } from "react"
 import type { Key } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import { AddProjectDrawer } from "../../modals/AddProjectDrawer"
+import { BatchEditProjectDrawer, type BatchEditProjectRecord } from "../../modals/BatchEditProjectDrawer"
+import { extractBatchTargets } from "../../modals/batchEditUtils"
 import { LinkCollectionsDrawer } from "../../modals/LinkCollectionsDrawer"
 import { projectsApi } from "../../../../../api/endpoints/projects"
 import { filesApi } from "../../../../../api/endpoints/files"
@@ -134,6 +136,8 @@ export function ProjectsPage() {
         }
     }, [])
 
+    const [batchEditProjectIds, setBatchEditProjectIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<BatchEditProjectRecord[]>([])
     const scheduleTableFetch = useTableFetchScheduler(fetchTableData)
 
     const handleTableChange = useCallback((state: TableState) => {
@@ -327,6 +331,7 @@ export function ProjectsPage() {
                 onTableStateChange={handleTableChange}
                 defaultSortKey="project_id"
                 defaultSortDir="asc"
+                allowMultiEdit={true}
                 onAddCustom={() => {
                     setEditProjectId(null)
                     setAddDrawerOpen(true)
@@ -335,6 +340,10 @@ export function ProjectsPage() {
                     if (selectedKeys.length === 1) {
                         setEditProjectId(selectedKeys[0])
                         setAddDrawerOpen(true)
+                    } else if (selectedKeys.length > 1) {
+                        const { ids, records } = extractBatchTargets(selectedKeys, rows, "project_id")
+                        setBatchEditProjectIds(ids)
+                        setBatchEditRecords(records as unknown as BatchEditProjectRecord[])
                     }
                 }}
                 onDeleteCustom={handleDeleteSubmit}
@@ -374,6 +383,18 @@ export function ProjectsPage() {
                     setEditProjectId(null)
                 }}
                 onSubmit={handleAddSubmit}
+            />
+            <BatchEditProjectDrawer
+                open={batchEditProjectIds.length > 0}
+                projectIds={batchEditProjectIds}
+                records={batchEditRecords}
+                onClose={() => {
+                    setBatchEditProjectIds([])
+                    setBatchEditRecords([])
+                }}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
             />
             <LinkCollectionsDrawer
                 open={linkDrawerOpen}

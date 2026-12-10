@@ -8,7 +8,14 @@ from sqlmodel import select
 from app.api.deps import SessionDep, get_current_active_superuser
 from app.api.responses import csv_response
 from app.models import Sensor
-from app.schemas.device import SensorCreate, SensorOption, SensorPublic, SensorUpdate
+from app.schemas.batch import BatchUpdateResponse
+from app.schemas.device import (
+    SensorBatchUpdateRequest,
+    SensorCreate,
+    SensorOption,
+    SensorPublic,
+    SensorUpdate,
+)
 from app.schemas.response import PagedApiResponse, ApiResponse, api_page, api_success
 from app.services import device_service
 from app.utils import parse_uuid
@@ -211,6 +218,27 @@ def update_sensor(session: SessionDep, sensor_id: int, body: SensorUpdate) -> An
     """
     device_service.update_sensor(session, sensor_id, body)
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="批量更新传感器 / Batch Update Sensors",
+)
+def batch_update_sensors(session: SessionDep, payload: SensorBatchUpdateRequest) -> Any:
+    """
+    批量更新多个传感器记录。 / Atomically batch update multiple sensor records.
+
+    仅管理员可访问。 / Admin only.
+    """
+    updated_count = device_service.batch_update_sensors(
+        session, payload.sensor_ids, payload.updates
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} sensor(s)",
+    )
 
 
 @router.delete(

@@ -1,9 +1,9 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlmodel import Session, select
+from sqlmodel import Session, SQLModel, select
 
 from app.csv_export import CsvColumn, export_columns_csv
 from app.csv_import import (
@@ -27,29 +27,39 @@ from app.models.device import (
 from app.models.media import License
 from app.repositories import device_repository
 from app.schemas.device import (
+    CameraBatchUpdateFields,
     CameraCreate,
     CameraLensCreate,
     CameraLensInfo,
     CameraListItem,
     CameraPublic,
     CameraUpdate,
+    LensBatchUpdateFields,
     LensCreate,
     LensListItem,
     LensPublic,
     LensUpdate,
     LicensePublic,
+    MicrophoneBatchUpdateFields,
     MicrophoneCreate,
     MicrophoneListItem,
     MicrophonePublic,
     MicrophoneUpdate,
+    RecorderBatchUpdateFields,
     RecorderCreate,
     RecorderListItem,
     RecorderMicrophoneCreate,
     RecorderMicrophoneInfo,
     RecorderPublic,
     RecorderUpdate,
+    SensorBatchUpdateFields,
     SensorPublic,
     SensorUpdate,
+)
+from app.services.batch_helpers import (
+    ensure_batch_updates,
+    reject_null_fields,
+    resolve_batch_records,
 )
 
 
@@ -944,3 +954,143 @@ def delete_sensor(session: Session, sensor_id: int) -> None:
     if device_repository.is_sensor_in_use(session, sensor_id):
         raise HTTPException(status_code=400, detail="Cannot delete sensor: it is referenced by media records")
     device_repository.delete_sensor(session, sensor)
+
+
+def _batch_update_simple_devices[TDevice: SQLModel](
+    session: Session,
+    ids: list[int],
+    updates: SQLModel,
+    fetcher: Callable[[list[int]], Sequence[TDevice]],
+    id_getter: Callable[[TDevice], int | None],
+    entity_label: str,
+) -> int:
+    changes = updates.model_dump(exclude_unset=True)
+    ensure_batch_updates(changes)
+    unique_ids, by_id = resolve_batch_records(ids, fetcher, id_getter, entity_label)
+    try:
+        for item_id in unique_ids:
+            obj = by_id[item_id]
+            for key, value in changes.items():
+                setattr(obj, key, value)
+            session.add(obj)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)
+
+
+def batch_update_cameras(
+    session: Session,
+    camera_ids: list[int],
+    updates: CameraBatchUpdateFields,
+) -> int:
+    return _batch_update_simple_devices(
+        session,
+        camera_ids,
+        updates,
+        lambda ids: device_repository.get_cameras_by_ids(session, ids),
+        lambda c: c.camera_id,
+        "Camera(s)",
+    )
+
+
+def batch_update_lenses(
+    session: Session,
+    lens_ids: list[int],
+    updates: LensBatchUpdateFields,
+) -> int:
+    return _batch_update_simple_devices(
+        session,
+        lens_ids,
+        updates,
+        lambda ids: device_repository.get_lenses_by_ids(session, ids),
+        lambda l: l.lens_id,
+        "Lens(es)",
+    )
+
+
+def batch_update_recorders(
+    session: Session,
+    recorder_ids: list[int],
+    updates: RecorderBatchUpdateFields,
+) -> int:
+    return _batch_update_simple_devices(
+        session,
+        recorder_ids,
+        updates,
+        lambda ids: device_repository.get_recorders_by_ids(session, ids),
+        lambda r: r.recorder_id,
+        "Recorder(s)",
+    )
+
+
+def batch_update_microphones(
+    session: Session,
+    microphone_ids: list[int],
+    updates: MicrophoneBatchUpdateFields,
+) -> int:
+    return _batch_update_simple_devices(
+        session,
+        microphone_ids,
+        updates,
+        lambda ids: device_repository.get_microphones_by_ids(session, ids),
+        lambda m: m.microphone_id,
+        "Microphone(s)",
+    )
+
+
+def batch_update_sensors(
+    session: Session,
+    sensor_ids: list[int],
+    updates: SensorBatchUpdateFields,
+) -> int:
+    """Atomically update multiple sensors after checking FK and audio/photo type rules."""
+    changes = updates.model_dump(exclude_unset=True)
+    ensure_batch_updates(changes)
+    reject_null_fields(changes, ("recorder_id", "microphone_id", "camera_id", "lens_id"))
+
+    unique_ids, by_id = resolve_batch_records(
+        sensor_ids,
+        lambda ids: device_repository.get_sensors_by_ids(session, ids),
+        lambda s: s.sensor_id,
+        "Sensor(s)",
+    )
+    _validate_sensor_device_refs(
+        session,
+        changes.get("recorder_id"),
+        changes.get("microphone_id"),
+        changes.get("camera_id"),
+        changes.get("lens_id"),
+    )
+
+    prepared: list[tuple[Sensor, int | None, int | None, int | None, int | None]] = []
+    for sid in unique_ids:
+        sensor = by_id[sid]
+        eff_rec = changes["recorder_id"] if "recorder_id" in changes else sensor.recorder_id
+        eff_mic = changes["microphone_id"] if "microphone_id" in changes else sensor.microphone_id
+        eff_cam = changes["camera_id"] if "camera_id" in changes else sensor.camera_id
+        eff_lens = changes["lens_id"] if "lens_id" in changes else sensor.lens_id
+        _validate_sensor_type_constraint(
+            sensor.sensor_type,
+            eff_rec,
+            eff_mic,
+            eff_cam,
+            eff_lens,
+        )
+        prepared.append((sensor, eff_rec, eff_mic, eff_cam, eff_lens))
+
+    try:
+        for sensor, eff_rec, eff_mic, eff_cam, eff_lens in prepared:
+            if sensor.sensor_type == "photo" and eff_cam is not None and eff_lens is not None:
+                device_repository.ensure_camera_lens(session, eff_cam, eff_lens)
+            if sensor.sensor_type == "audio" and eff_rec is not None and eff_mic is not None:
+                device_repository.ensure_recorder_microphone(session, eff_rec, eff_mic)
+            for key, value in changes.items():
+                setattr(sensor, key, value)
+            session.add(sensor)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)

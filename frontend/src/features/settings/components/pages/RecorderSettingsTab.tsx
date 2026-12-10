@@ -30,6 +30,13 @@ import { SettingsRelationDetailList } from "../SettingsRelationDetailList"
 import { buildRecorderWritePayload } from "../../utils/settingsPayload"
 import { useSettingsCsvImport } from "../../utils/useSettingsCsvImport"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
+import { extractBatchTargets } from "../../../project/components/modals/batchEditUtils"
+import { BatchEditSettingsDrawer, type SettingsBatchFieldSpec } from "../BatchEditSettingsDrawer"
+
+const RECORDER_BATCH_FIELDS: readonly SettingsBatchFieldSpec[] = [
+    { key: "version", label: "Version", kind: "text", maxLength: 100 },
+    { key: "brand", label: "Brand", kind: "text", maxLength: 100 },
+]
 
 const COLUMNS: ColumnDef[] = [
     { key: "recorder_id", label: "ID", type: "number", width: "72px", sortable: true, filterable: true },
@@ -91,6 +98,8 @@ export function RecorderSettingsTab() {
     const [formMode, setFormMode] = useState<"create" | "edit">("create")
     const [editingId, setEditingId] = useState<number | null>(null)
     const [formSaving, setFormSaving] = useState(false)
+    const [batchEditIds, setBatchEditIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<RowData[]>([])
     const [form] = Form.useForm<RecorderFormValues>()
 
     const [detailOpen, setDetailOpen] = useState(false)
@@ -177,8 +186,14 @@ export function RecorderSettingsTab() {
     }
 
     const handleEdit = async (selectedKeys: unknown[]) => {
-        if (selectedKeys.length !== 1) {
-            message.warning("Please select exactly one recorder to edit")
+        if (selectedKeys.length === 0) {
+            message.warning("Please select at least one recorder to edit")
+            return
+        }
+        if (selectedKeys.length > 1) {
+            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            setBatchEditIds(ids)
+            setBatchEditRecords(records)
             return
         }
         const id = selectedKeys[0] as number
@@ -447,6 +462,7 @@ export function RecorderSettingsTab() {
                     { key: "import", label: "Import Data", icon: <FileUp size={14} />, onClick: () => csvImport.showInstructions() },
                 ]}
                 addDisabled={csvImport.importing}
+                allowMultiEdit={true}
                 onEditCustom={handleEdit}
                 onDeleteCustom={handleDelete}
                 onExportCustom={handleExport}
@@ -666,6 +682,26 @@ export function RecorderSettingsTab() {
                     </div>
                 </CustomScrollArea>
             </FormDrawer>
+
+            <BatchEditSettingsDrawer
+                open={batchEditIds.length > 0}
+                title={`Batch Edit Recorders (${batchEditIds.length})`}
+                banner="Only modified fields are sent. Untouched fields remain unchanged for every selected recorder."
+                fields={RECORDER_BATCH_FIELDS}
+                records={batchEditRecords}
+                successLabel="recorder(s)"
+                onSubmit={async (updates) => {
+                    const res = await recordersApi.batchUpdate({ recorder_ids: batchEditIds, updates })
+                    return res.updated_count
+                }}
+                onClose={() => {
+                    setBatchEditIds([])
+                    setBatchEditRecords([])
+                }}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
+            />
         </ConfigProvider>
     )
 }

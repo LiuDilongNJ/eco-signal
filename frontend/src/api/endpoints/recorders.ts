@@ -1,5 +1,6 @@
 import { apiClient } from "../client"
 import type { ImportResult as TabularImportResult } from "../tabularImport"
+import { type BatchUpdateResponse, getApiData } from "../utils"
 
 export interface RecorderOption {
     recorder_id: number
@@ -92,6 +93,17 @@ export const recordersApi = {
 
     update(id: number, body: RecorderUpdateBody) {
         return apiClient.put<{ code: number; message: string }>(`/v1/recorders/${id}`, body)
+    },
+
+    async batchUpdate(payload: {
+        recorder_ids: number[]
+        updates: Record<string, unknown>
+    }): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/recorders",
+            payload,
+        )
+        return getApiData(res)
     },
 
     addMicrophone(recorderId: number, body: RecorderMicrophoneCreateBody) {

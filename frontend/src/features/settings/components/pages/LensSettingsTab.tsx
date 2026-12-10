@@ -27,6 +27,8 @@ import { buildLensWritePayload } from "../../utils/settingsPayload"
 import { useSettingsCsvImport } from "../../utils/useSettingsCsvImport"
 import { renderRequiredLabel } from "../../utils/formValidation"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
+import { extractBatchTargets } from "../../../project/components/modals/batchEditUtils"
+import { BatchEditSettingsDrawer, type SettingsBatchFieldSpec } from "../BatchEditSettingsDrawer"
 
 const COLUMNS: ColumnDef[] = [
     { key: "lens_id", label: "ID", type: "number", width: "72px", sortable: true, filterable: true },
@@ -35,6 +37,12 @@ const COLUMNS: ColumnDef[] = [
     { key: "focal_length", label: "Focal length", type: "text", width: "120px", sortable: true, filterable: true },
     { key: "max_aperture", label: "Max aperture", type: "text", width: "120px", sortable: true, filterable: true },
     { key: "brand", label: "Brand", type: "text", width: "120px", sortable: true, filterable: true },
+]
+
+const LENS_BATCH_FIELDS: readonly SettingsBatchFieldSpec[] = [
+    { key: "focal_length", label: "Focal length", kind: "text", maxLength: 50 },
+    { key: "max_aperture", label: "Max aperture", kind: "text", maxLength: 20 },
+    { key: "brand", label: "Brand", kind: "text", maxLength: 100 },
 ]
 
 const FORM_FIELDS: FormFieldDef[] = [
@@ -69,6 +77,8 @@ export function LensSettingsTab() {
     const [formMode, setFormMode] = useState<"create" | "edit">("create")
     const [editingId, setEditingId] = useState<number | null>(null)
     const [formSaving, setFormSaving] = useState(false)
+    const [batchEditIds, setBatchEditIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<RowData[]>([])
     const [form] = Form.useForm<{ name?: string; focal_length?: string; max_aperture?: string; brand?: string }>()
 
     const [detailOpen, setDetailOpen] = useState(false)
@@ -143,8 +153,14 @@ export function LensSettingsTab() {
     }
 
     const handleEdit = (selectedKeys: unknown[]) => {
-        if (selectedKeys.length !== 1) {
-            message.warning("Please select exactly one lens to edit")
+        if (selectedKeys.length === 0) {
+            message.warning("Please select at least one lens to edit")
+            return
+        }
+        if (selectedKeys.length > 1) {
+            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            setBatchEditIds(ids)
+            setBatchEditRecords(records)
             return
         }
         const id = selectedKeys[0] as number
@@ -312,6 +328,7 @@ export function LensSettingsTab() {
                     { key: "import", label: "Import Data", icon: <FileUp size={14} />, onClick: () => csvImport.showInstructions() },
                 ]}
                 addDisabled={csvImport.importing}
+                allowMultiEdit={true}
                 onEditCustom={handleEdit}
                 onDeleteCustom={handleDelete}
                 onExportCustom={handleExport}
@@ -405,6 +422,26 @@ export function LensSettingsTab() {
             </div>
                 </CustomScrollArea>
             </FormDrawer>
+
+            <BatchEditSettingsDrawer
+                open={batchEditIds.length > 0}
+                title={`Batch Edit Lenses (${batchEditIds.length})`}
+                banner="Only modified fields are sent. Untouched fields remain unchanged for every selected lens."
+                fields={LENS_BATCH_FIELDS}
+                records={batchEditRecords}
+                successLabel="lens(es)"
+                onSubmit={async (updates) => {
+                    const res = await lensesApi.batchUpdate({ lens_ids: batchEditIds, updates })
+                    return res.updated_count
+                }}
+                onClose={() => {
+                    setBatchEditIds([])
+                    setBatchEditRecords([])
+                }}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
+            />
         </ConfigProvider>
     )
 }

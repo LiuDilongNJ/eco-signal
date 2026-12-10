@@ -16,10 +16,16 @@ from app.repositories.sound_classification_repository import (
     sound_classification_repository,
 )
 from app.schemas.sound_classification import (
+    SoundClassificationBatchUpdateFields,
     SoundClassificationCreate,
     SoundClassificationPublic,
     SoundClassificationUpdate,
     SoundClassificationWrite,
+)
+from app.services.batch_helpers import (
+    ensure_batch_updates,
+    reject_null_fields,
+    resolve_batch_records,
 )
 
 # Import CSV headers use the settings list display labels; field key -> header.
@@ -90,6 +96,60 @@ def update_sound_classification(
         raise HTTPException(status_code=409, detail="Sound classification already exists")
     item = sound_classification_repository.update(session, item, data)
     return SoundClassificationPublic.model_validate(item)
+
+
+def batch_update_sound_classifications(
+    session: Session,
+    sound_ids: list[int],
+    updates: SoundClassificationBatchUpdateFields,
+) -> int:
+    """Atomically batch update sound classifications after reference and duplicate checks."""
+    update_data = updates.model_dump(exclude_unset=True)
+    ensure_batch_updates(update_data)
+    reject_null_fields(update_data, ("soundscape_component",))
+    new_component = update_data["soundscape_component"]
+
+    unique_ids, by_id = resolve_batch_records(
+        sound_ids,
+        lambda ids: sound_classification_repository.get_by_ids(session, ids),
+        lambda item: item.sound_id,
+        "Sound classification(s)",
+    )
+
+    referenced = sound_classification_repository.get_referenced_ids(session, unique_ids)
+    if referenced:
+        raise HTTPException(
+            status_code=409,
+            detail="Sound classification is referenced by annotation records",
+        )
+
+    exclude_set = set(unique_ids)
+    seen_pairs: set[tuple[str, str | None]] = set()
+    for sid in unique_ids:
+        item = by_id[sid]
+        norm_type = item.sound_type.strip().casefold() if item.sound_type and item.sound_type.strip() else None
+        pair = (new_component.casefold(), norm_type)
+        if pair in seen_pairs:
+            raise HTTPException(status_code=409, detail="Sound classification already exists")
+        seen_pairs.add(pair)
+        if sound_classification_repository.has_duplicate_excluding_ids(
+            session,
+            new_component,
+            item.sound_type,
+            exclude_set,
+        ):
+            raise HTTPException(status_code=409, detail="Sound classification already exists")
+
+    try:
+        for sid in unique_ids:
+            item = by_id[sid]
+            item.soundscape_component = new_component
+            session.add(item)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)
 
 
 def delete_sound_classification(session: Session, sound_id: int) -> None:

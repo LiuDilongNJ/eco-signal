@@ -7,7 +7,9 @@ from fastapi import APIRouter, Depends, Query
 from app.api.deps import SessionDep, get_current_active_superuser
 from app.api.responses import csv_response
 from app.models.user import User
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.label import (
+    LabelAdminBatchUpdateRequest,
     LabelAdminCreateRequest,
     LabelAdminPublic,
     LabelAdminUpdateRequest,
@@ -174,6 +176,28 @@ def update_label_setting(
     更新标签名称或类型。 / Update label name or type.
     """
     return api_success(data=label_service.update_label_setting(session, label_id, body))
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="批量更新标签设置 / Batch Update Label Settings",
+)
+def batch_update_label_settings(
+    session: SessionDep,
+    payload: LabelAdminBatchUpdateRequest,
+) -> Any:
+    """
+    管理员批量更新多个标签设置。 / Atomically batch update label settings (admin only).
+    """
+    updated_count = label_service.batch_update_label_settings(
+        session, payload.label_ids, payload.updates
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} label(s)",
+    )
 
 
 @router.delete(

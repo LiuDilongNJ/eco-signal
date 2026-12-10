@@ -6,15 +6,17 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 
 from app.api.deps import SessionDep, get_current_active_superuser
 from app.api.responses import csv_response
+from app.csv_import import attach_import_metadata, parse_import_upload
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.response import ApiResponse, PagedApiResponse, api_page, api_success
 from app.schemas.sound_classification import (
+    SoundClassificationBatchUpdateRequest,
     SoundClassificationCreate,
     SoundClassificationImportResponse,
     SoundClassificationPublic,
     SoundClassificationUpdate,
 )
 from app.services import sound_classification_service
-from app.csv_import import attach_import_metadata, parse_import_upload
 
 router = APIRouter(prefix="/sound-classification-records", tags=["声景分类 / sound classifications"])
 
@@ -118,6 +120,30 @@ def update_sound_classification(
 ) -> Any:
     """替换声景分类字段。 / Replace sound classification fields."""
     return api_success(data=sound_classification_service.update_sound_classification(session, sound_id, body))
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="批量更新声景分类 / Batch Update Sound Classifications",
+)
+def batch_update_sound_classifications(
+    session: SessionDep,
+    payload: SoundClassificationBatchUpdateRequest,
+) -> Any:
+    """
+    批量更新多个声景分类的声景组成成分。 / Atomically batch update soundscape components across sound classifications.
+
+    仅管理员可访问。 / Admin only.
+    """
+    updated_count = sound_classification_service.batch_update_sound_classifications(
+        session, payload.sound_ids, payload.updates
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} sound classification(s)",
+    )
 
 
 @router.delete(

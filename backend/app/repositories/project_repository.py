@@ -423,6 +423,13 @@ class ProjectRepository(BaseRepository[Project, ProjectCreate, ProjectUpdate]):
         )
         session.exec(statement)
 
+    def get_by_ids(self, session: Session, project_ids: list[int]) -> list[Project]:
+        """Return Project records matching the given IDs."""
+        if not project_ids:
+            return []
+        statement = select(Project).where(Project.project_id.in_(project_ids))
+        return list(session.exec(statement).all())
+
 
 # Singleton instance
 project_repository = ProjectRepository()

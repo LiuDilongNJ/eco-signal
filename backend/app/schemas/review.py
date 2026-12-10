@@ -21,6 +21,20 @@ class ReviewUpdate(SQLModel):
     note: Optional[str] = Field(default=None, max_length=200)
 
 
+class ReviewKey(SQLModel):
+    """Composite key identifying one annotation review row."""
+
+    annotation_id: int = Field(gt=0)
+    reviewer_id: int = Field(gt=0)
+
+
+class ReviewBatchUpdateRequest(SQLModel):
+    """Request body for batch updating annotation reviews."""
+
+    items: list[ReviewKey] = Field(min_length=1, max_length=500)
+    updates: ReviewUpdate
+
+
 class ReviewRead(SQLModel):
     """
     Schema for returning annotation review details in list API.

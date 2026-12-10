@@ -33,6 +33,8 @@ import {
     buildSensorWritePayload,
     type SensorFormValues,
 } from "../../utils/sensorForm"
+import { extractBatchTargets } from "../../../project/components/modals/batchEditUtils"
+import { BatchEditSensorDrawer, type BatchEditSensorRecord } from "../BatchEditSensorDrawer"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
 import { SENSOR_COLUMNS } from "./sensorSettingsColumns"
 import { SensorIcon } from "../SensorIcon"
@@ -70,6 +72,8 @@ export function SensorSettingsTab() {
     const [editingId, setEditingId] = useState<number | null>(null)
     const [formSaving, setFormSaving] = useState(false)
     const [formAuxLoading, setFormAuxLoading] = useState(false)
+    const [batchEditIds, setBatchEditIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<BatchEditSensorRecord[]>([])
     const [form] = Form.useForm<SensorFormValues>()
 
     const [recorderSelectOptions, setRecorderSelectOptions] = useState<{ value: number; label: string }[]>([])
@@ -224,9 +228,13 @@ export function SensorSettingsTab() {
                         name: r.name ?? "",
                         serial_number: r.serial_number ?? "",
                         sensor_type: r.sensor_type ?? "",
+                        recorder_id: r.recorder_id ?? null,
                         recorder_name: r.recorder_name ?? "",
+                        microphone_id: r.microphone_id ?? null,
                         microphone_name: r.microphone_name ?? "",
+                        camera_id: r.camera_id ?? null,
                         camera_name: r.camera_name ?? "",
+                        lens_id: r.lens_id ?? null,
                         lens_name: r.lens_name ?? "",
                         description: r.description ?? "",
                         creation_date: created,
@@ -275,8 +283,14 @@ export function SensorSettingsTab() {
     }
 
     const handleEdit = async (selectedKeys: unknown[]) => {
-        if (selectedKeys.length !== 1) {
-            message.warning("Please select exactly one sensor to edit")
+        if (selectedKeys.length === 0) {
+            message.warning("Please select at least one sensor to edit")
+            return
+        }
+        if (selectedKeys.length > 1) {
+            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            setBatchEditIds(ids)
+            setBatchEditRecords(records as unknown as BatchEditSensorRecord[])
             return
         }
         const id = selectedKeys[0] as number
@@ -442,6 +456,7 @@ export function SensorSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                allowMultiEdit={true}
                 onAddCustom={() => void openCreate()}
                 onEditCustom={(keys) => void handleEdit(keys)}
                 onDeleteCustom={handleDelete}
@@ -668,6 +683,19 @@ export function SensorSettingsTab() {
             </div>
                 </CustomScrollArea>
             </FormDrawer>
+
+            <BatchEditSensorDrawer
+                open={batchEditIds.length > 0}
+                sensorIds={batchEditIds}
+                records={batchEditRecords}
+                onClose={() => {
+                    setBatchEditIds([])
+                    setBatchEditRecords([])
+                }}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
+            />
 
         </ConfigProvider>
     )

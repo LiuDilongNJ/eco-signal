@@ -70,6 +70,7 @@ from app.schemas.media import (
     AudioSettingPublic,
     MediaBatchFailedItem,
     MediaBatchOperationResponse,
+    MediaBatchUpdateFields,
     MediaBrowseGalleryItem,
     MediaBrowseListItem,
     MediaCollectionLinkOptionsResponse,
@@ -98,6 +99,11 @@ from app.services import (
 )
 from app.services import detail_cache_service as detail_cache
 from app.services.authorization_policy import AuthorizationAction
+from app.services.batch_helpers import (
+    ensure_batch_updates,
+    reject_null_fields,
+    resolve_batch_records,
+)
 from app.spectrogram import (
     DETAIL_DEFAULT_FFT_SIZE,
     DETAIL_DEFAULT_MIN_FREQ,
@@ -3128,38 +3134,23 @@ def _build_media_public(
     )
 
 
-def update_media(
+def _prepare_media_update(
     session: Session,
-    media_id: int,
-    media_in: MediaUpdate,
+    media: Media,
+    raw_payload: dict[str, Any],
+    *,
     current_user: User | None = None,
     project_id: int | None = None,
-) -> None:
-    """
-    Update a media record.
-
-    Requires write permission on the media's collection.
-
-    Args:
-        session: Database session
-        media_id: Media ID
-        media_in: MediaUpdate data
-    Returns:
-        None
-    """
-    media = media_repository.get(session, media_id)
-    if not media:
-        raise HTTPException(status_code=404, detail="Media not found")
-
-    # Project authorization is enforced by the route dependency.
-
-    raw_payload = media_in.model_dump(exclude_unset=True)
-
-    # Extract audio setting fields from the raw payload BEFORE sanitization,
-    # because _sanitize_media_update_payload only allows Media-table columns and
-    # would strip these fields, making audio_update_data always empty.
+    restrict_file_technical_fields: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     audio_setting_fields = {
         "recording_gain_db",
+        "sampling_rate_hz",
+        "bit_depth",
+        "channel_num",
+        "duration_s",
+    }
+    metadata_only_audio_fields = {
         "sampling_rate_hz",
         "bit_depth",
         "channel_num",
@@ -3172,8 +3163,6 @@ def update_media(
         "duty_cycle_period",
     }
     forbidden_fields = sorted(set(raw_payload) & audio_only_fields)
-    # Photo media (including photo metadata) has no audio-only fields; audio
-    # metadata keeps its manually-entered technical settings, so it is allowed.
     if media.media_type == MediaType.PHOTO.value and forbidden_fields:
         raise HTTPException(
             status_code=422,
@@ -3189,6 +3178,16 @@ def update_media(
             detail="Audio setting fields can only be updated for audio media",
         )
 
+    if (
+        restrict_file_technical_fields
+        and not media.is_metadata
+        and (set(raw_payload) & metadata_only_audio_fields)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Technical audio settings can only be batch-updated on metadata audio records",
+        )
+
     update_data = _sanitize_media_update_payload(media, raw_payload)
     if "creator_id" in raw_payload:
         if raw_payload["creator_id"] is None:
@@ -3196,17 +3195,19 @@ def update_media(
         else:
             if current_user is None or project_id is None:
                 raise HTTPException(status_code=400, detail="Creator update requires project context")
-            collection_ids = list(session.exec(
-                select(MediaCollection.collection_id)
-                .join(
-                    ProjectCollection,
-                    ProjectCollection.collection_id == MediaCollection.collection_id,
-                )
-                .where(
-                    MediaCollection.media_id == media_id,
-                    ProjectCollection.project_id == project_id,
-                )
-            ).all())
+            collection_ids = list(
+                session.exec(
+                    select(MediaCollection.collection_id)
+                    .join(
+                        ProjectCollection,
+                        ProjectCollection.collection_id == MediaCollection.collection_id,
+                    )
+                    .where(
+                        MediaCollection.media_id == media.media_id,
+                        ProjectCollection.project_id == project_id,
+                    )
+                ).all()
+            )
             if not collection_ids:
                 raise HTTPException(
                     status_code=403,
@@ -3227,37 +3228,130 @@ def update_media(
     if "sensor_id" in update_data and update_data["sensor_id"] is not None:
         sensor = session.get(Sensor, update_data["sensor_id"])
         if sensor is None:
-            raise HTTPException(status_code=422, detail=f"Sensor with id={update_data['sensor_id']} not found")
+            raise HTTPException(
+                status_code=422,
+                detail=f"Sensor with id={update_data['sensor_id']} not found",
+            )
         _validate_sensor_matches_media_type(sensor, media.media_type)
 
+    if "site_id" in update_data and update_data["site_id"] is not None:
+        if session.get(Site, update_data["site_id"]) is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Site with id={update_data['site_id']} not found",
+            )
+
+    if "license_id" in update_data and update_data["license_id"] is not None:
+        if session.get(License, update_data["license_id"]) is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"License with id={update_data['license_id']} not found",
+            )
+
+    if audio_update_data and media.audio_setting is None and not media.is_metadata:
+        raise HTTPException(
+            status_code=409,
+            detail="Audio media has no associated audio settings",
+        )
+
+    return update_data, audio_update_data
+
+
+def _commit_media_updates(
+    session: Session,
+    media: Media,
+    update_data: dict[str, Any],
+    audio_update_data: dict[str, Any],
+) -> None:
+    media.sqlmodel_update(update_data)
+    session.add(media)
+
+    if audio_update_data:
+        audio_setting = media.audio_setting
+        if audio_setting is None:
+            audio_setting = AudioSetting(duration_s=0.0)
+            media.audio_setting = audio_setting
+        audio_setting.sqlmodel_update(audio_update_data)
+        session.add(audio_setting)
+
+
+def update_media(
+    session: Session,
+    media_id: int,
+    media_in: MediaUpdate,
+    current_user: User | None = None,
+    project_id: int | None = None,
+) -> None:
+    """
+    Update a media record.
+
+    Requires write permission on the media's collection.
+    """
+    media = media_repository.get(session, media_id)
+    if not media:
+        raise HTTPException(status_code=404, detail="Media not found")
+
+    raw_payload = media_in.model_dump(exclude_unset=True)
+    update_data, audio_update_data = _prepare_media_update(
+        session,
+        media,
+        raw_payload,
+        current_user=current_user,
+        project_id=project_id,
+    )
     try:
-        # Do not use media_repository.update here: it commits independently and would
-        # make a later settings failure leave a partially persisted PATCH behind.
-        media.sqlmodel_update(update_data)
-        session.add(media)
-
-        if audio_update_data:
-            audio_setting = media.audio_setting
-            if audio_setting is None:
-                # Metadata records may lack technical settings; create one so the
-                # user-provided values can be persisted. Real audio media always
-                # has settings extracted from its source file.
-                if media.is_metadata:
-                    audio_setting = AudioSetting(duration_s=0.0)
-                    media.audio_setting = audio_setting
-                else:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Audio media has no associated audio settings",
-                    )
-            audio_setting.sqlmodel_update(audio_update_data)
-            session.add(audio_setting)
-
+        # Validate before mutating so validation 4xx errors do not roll back outer sessions.
+        _commit_media_updates(session, media, update_data, audio_update_data)
         session.commit()
         session.refresh(media)
     except Exception:
         session.rollback()
         raise
+
+
+def batch_update_media(
+    session: Session,
+    media_ids: list[int],
+    updates: MediaBatchUpdateFields,
+    *,
+    current_user: User,
+    project_id: int,
+) -> int:
+    """Atomically update multiple media records within a single transaction."""
+    raw_payload = updates.model_dump(exclude_unset=True)
+    ensure_batch_updates(raw_payload)
+    reject_null_fields(raw_payload, ("sensor_id", "recording_gain_db", "sampling_rate_hz", "duration_s"))
+    unique_ids, media_by_id = resolve_batch_records(
+        media_ids,
+        lambda ids: media_repository.get_by_ids(session, ids),
+        lambda m: m.media_id,
+        "Media",
+    )
+
+    for mid in unique_ids:
+        require_media_resource_write(session, current_user, mid, project_id=project_id)
+
+    prepared: list[tuple[Media, dict[str, Any], dict[str, Any]]] = []
+    for mid in unique_ids:
+        media = media_by_id[mid]
+        update_data, audio_update_data = _prepare_media_update(
+            session,
+            media,
+            raw_payload,
+            current_user=current_user,
+            project_id=project_id,
+            restrict_file_technical_fields=True,
+        )
+        prepared.append((media, update_data, audio_update_data))
+
+    try:
+        for media, update_data, audio_update_data in prepared:
+            _commit_media_updates(session, media, update_data, audio_update_data)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)
 
 
 def _validate_sensor_matches_media_type(sensor: Sensor, media_type: MediaType | str) -> None:

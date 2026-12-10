@@ -19,12 +19,24 @@ import "../style/settings-forms.css"
 import { downloadFile } from "@/utils/download"
 import { renderRequiredLabel } from "../../utils/formValidation"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
+import { extractBatchTargets } from "../../../project/components/modals/batchEditUtils"
+import { BatchEditSettingsDrawer, type SettingsBatchFieldSpec } from "../BatchEditSettingsDrawer"
 
 const { Title } = Typography
 
 const TYPE_OPTIONS: { label: string; value: LabelType }[] = [
     { label: "Private", value: "private" },
     { label: "Public", value: "public" },
+]
+
+const LABEL_BATCH_FIELDS: readonly SettingsBatchFieldSpec[] = [
+    {
+        key: "type",
+        label: "Type",
+        kind: "select",
+        required: true,
+        options: TYPE_OPTIONS,
+    },
 ]
 
 const BASE_COLUMNS: ColumnDef[] = [
@@ -123,6 +135,8 @@ export function LabelSettingsTab() {
     const [formMode, setFormMode] = useState<"create" | "edit">("create")
     const [editingId, setEditingId] = useState<number | null>(null)
     const [formSaving, setFormSaving] = useState(false)
+    const [batchEditIds, setBatchEditIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<RowData[]>([])
     const [form] = Form.useForm<LabelFormValues>()
 
     const fetchTableData = useCallback(async (state: TableState) => {
@@ -180,8 +194,14 @@ export function LabelSettingsTab() {
     }
 
     const handleEdit = (selectedKeys: unknown[]) => {
-        if (selectedKeys.length !== 1) {
-            message.warning("Please select exactly one label to edit")
+        if (selectedKeys.length === 0) {
+            message.warning("Please select at least one label to edit")
+            return
+        }
+        if (selectedKeys.length > 1) {
+            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            setBatchEditIds(ids)
+            setBatchEditRecords(records)
             return
         }
         const id = selectedKeys[0] as number
@@ -307,6 +327,7 @@ export function LabelSettingsTab() {
                 totalRows={totalRows}
                 rowKey="id"
                 onTableStateChange={handleTableChange}
+                allowMultiEdit={true}
                 onAddCustom={openCreate}
                 onEditCustom={handleEdit}
                 onDeleteCustom={handleDelete}
@@ -390,6 +411,26 @@ export function LabelSettingsTab() {
                     </div>
                 </CustomScrollArea>
             </FormDrawer>
+
+            <BatchEditSettingsDrawer
+                open={batchEditIds.length > 0}
+                title={`Batch Edit Labels (${batchEditIds.length})`}
+                banner="Only modified fields are sent. Untouched fields remain unchanged for every selected label."
+                fields={LABEL_BATCH_FIELDS}
+                records={batchEditRecords}
+                successLabel="label(s)"
+                onSubmit={async (updates) => {
+                    const res = await labelSettingsApi.batchUpdate({ label_ids: batchEditIds, updates })
+                    return res.updated_count
+                }}
+                onClose={() => {
+                    setBatchEditIds([])
+                    setBatchEditRecords([])
+                }}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
+            />
         </ConfigProvider>
     )
 }

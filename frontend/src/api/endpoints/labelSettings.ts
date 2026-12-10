@@ -2,6 +2,7 @@
  * 标签设置 / Label settings（`GET/POST/PUT/DELETE /api/v1/label-settings`，Redoc tag: label-settings）
  */
 import { apiClient } from "../client"
+import { type BatchUpdateResponse, getApiData } from "../utils"
 
 export type LabelType = "private" | "public"
 
@@ -97,6 +98,17 @@ export const labelSettingsApi = {
             `/v1/label-settings/${labelId}`,
             body,
         )
+    },
+
+    async batchUpdate(payload: {
+        label_ids: number[]
+        updates: Record<string, unknown>
+    }): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/label-settings",
+            payload,
+        )
+        return getApiData(res)
     },
 
     delete(labelId: number) {

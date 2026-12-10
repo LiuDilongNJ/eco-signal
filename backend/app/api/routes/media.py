@@ -23,9 +23,11 @@ from app.core.config import settings
 from app.csv_import import attach_import_metadata, parse_import_upload
 from app.models import User
 from app.repositories.collection_scope import resolve_project_collection_scope
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.media import (
     AudioFileMetadataPublic,
     MediaBatchOperationResponse,
+    MediaBatchUpdateRequest,
     MediaBrowseGalleryItem,
     MediaBrowseListItem,
     MediaCollectionLinkOptionsResponse,
@@ -552,6 +554,36 @@ def update_media(
         project_id=project_id,
     )
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="批量更新媒体 / Batch Update Media",
+)
+def batch_update_media(
+    session: SessionDep,
+    payload: MediaBatchUpdateRequest,
+    current_user: CurrentUser,
+    project_id: int = Query(..., description="项目 ID（必填） / Project ID (required)"),
+) -> Any:
+    """
+    批量更新多条媒体记录。 / Atomically batch update multiple media records.
+
+    对每条记录均校验 media:write 权限；任意记录校验失败或无权时整批回滚。 /
+    Verifies media:write permission on every record and rolls back atomically on any failure.
+    """
+    updated_count = media_service.batch_update_media(
+        session,
+        payload.media_ids,
+        payload.updates,
+        current_user=current_user,
+        project_id=project_id,
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} media record(s)",
+    )
 
 
 @router_views.put(

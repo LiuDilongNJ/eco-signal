@@ -1,5 +1,5 @@
 import { apiClient } from "../client"
-import type { CollectionAssignmentExportParams, FilterOptionUser } from "../utils"
+import { getApiData, type BatchUpdateResponse, type CollectionAssignmentExportParams, type FilterOptionUser } from "../utils"
 import type { GetMediaParams } from "./media"
 
 /** POST /v1/sites — matches backend SiteCreate */
@@ -206,6 +206,22 @@ export const sitesApi = {
         return apiClient.patch<any>(`/v1/sites/${id}`, data, {
             params: projectId ? { project_id: projectId } : undefined,
         })
+    },
+
+    /** 批量更新站点 */
+    async batchUpdate(
+        payload: {
+            site_ids: number[]
+            updates: Record<string, unknown>
+        },
+        projectId: number,
+    ): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/sites",
+            payload,
+            { params: { project_id: projectId } },
+        )
+        return getApiData(res)
     },
 
     /** 删除站点 */

@@ -13,6 +13,8 @@ import { useProjectStore } from "../../../stores/useProjectStore"
 import { ScanLine, ListChecks } from "lucide-react"
 import { AssignTasksDrawer } from "../../modals/AssignTasksDrawer"
 import { AnnotationFormDrawer } from "../../modals/AnnotationFormDrawer"
+import { BatchEditAnnotationDrawer, type BatchEditAnnotationRecord } from "../../modals/BatchEditAnnotationDrawer"
+import { extractBatchTargets } from "../../modals/batchEditUtils"
 import { ConfirmDialog } from "../../modals/ConfirmDialog"
 import { ModelRunDetailModal } from "../../modals/ModelRunDetailModal"
 import { useAnnotationDeletionConfirmation } from "../../modals/useAnnotationDeletionConfirmation"
@@ -136,6 +138,8 @@ export function AnnotationsPage() {
     const [editDrawerOpen, setEditDrawerOpen] = useState(false)
     const [editData, setEditData] = useState<Record<string, any>>({})
     const [editId, setEditId] = useState<number | null>(null)
+    const [batchEditIds, setBatchEditIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<BatchEditAnnotationRecord[]>([])
     const [submitting, setSubmitting] = useState(false)
     const [tableState, setTableState] = useState<TableState | null>(null)
     const [selectedModelRunId, setSelectedModelRunId] = useState<number | null>(null)
@@ -233,8 +237,12 @@ export function AnnotationsPage() {
                 console.error("Failed to fetch annotation details", err)
                 message.error("Failed to load details")
             }
+        } else if (selectedRowKeys.length > 1) {
+            const { ids, records } = extractBatchTargets(selectedRowKeys, rows, "annotation_id")
+            setBatchEditIds(ids)
+            setBatchEditRecords(records as unknown as BatchEditAnnotationRecord[])
         } else {
-            message.warning("Please select exactly one annotation to edit")
+            message.warning("Please select an annotation to edit")
         }
     }
 
@@ -419,6 +427,7 @@ export function AnnotationsPage() {
                 onTableStateChange={handleTableChange}
                 defaultSortKey="annotation_id"
                 defaultSortDir="asc"
+                allowMultiEdit={true}
                 onEditCustom={handleEdit}
                 onDeleteRequest={(keys) => void deletion.prepareDeletion(keys, handleDelete)}
                 deleteRequestPending={deletion.pending}
@@ -500,6 +509,19 @@ export function AnnotationsPage() {
                 submitting={submitting}
                 onClose={() => setEditDrawerOpen(false)}
                 onSubmit={handleSubmit}
+            />
+            <BatchEditAnnotationDrawer
+                open={batchEditIds.length > 0}
+                projectId={currentProjectId ? Number(currentProjectId) : null}
+                annotationIds={batchEditIds}
+                records={batchEditRecords}
+                onClose={() => {
+                    setBatchEditIds([])
+                    setBatchEditRecords([])
+                }}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
             />
             <ModelRunDetailModal
                 open={selectedModelRunId != null}

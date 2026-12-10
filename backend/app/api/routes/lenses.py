@@ -6,7 +6,9 @@ from sqlmodel import select
 
 from app.api.deps import CurrentUser, SessionDep, get_current_active_superuser
 from app.models import Lens
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.device import (
+    LensBatchUpdateRequest,
     LensCreate,
     LensListItem,
     LensOption,
@@ -170,6 +172,27 @@ def update_lens(session: SessionDep, lens_id: int, body: LensUpdate) -> Any:
     """
     device_service.update_lens(session, lens_id, body)
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="批量更新镜头 / Batch Update Lenses",
+)
+def batch_update_lenses(session: SessionDep, payload: LensBatchUpdateRequest) -> Any:
+    """
+    批量更新多个镜头记录。 / Atomically batch update multiple lens records.
+
+    仅管理员可访问。 / Admin only.
+    """
+    updated_count = device_service.batch_update_lenses(
+        session, payload.lens_ids, payload.updates
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} lens(es)",
+    )
 
 
 @router.delete(

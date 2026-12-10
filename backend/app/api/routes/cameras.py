@@ -4,7 +4,9 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 
 from app.api.deps import SessionDep, get_current_active_superuser
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.device import (
+    CameraBatchUpdateRequest,
     CameraCreate,
     CameraLensCreate,
     CameraListItem,
@@ -147,6 +149,27 @@ def update_camera(session: SessionDep, camera_id: int, body: CameraUpdate) -> An
     """
     device_service.update_camera(session, camera_id, body)
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="批量更新相机 / Batch Update Cameras",
+)
+def batch_update_cameras(session: SessionDep, payload: CameraBatchUpdateRequest) -> Any:
+    """
+    批量更新多个相机记录。 / Atomically batch update multiple camera records.
+
+    仅管理员可访问。 / Admin only.
+    """
+    updated_count = device_service.batch_update_cameras(
+        session, payload.camera_ids, payload.updates
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} camera(s)",
+    )
 
 
 @router.delete(

@@ -1,0 +1,176 @@
+.batch-edit-drawer-body {
+    padding: 24px;
+}
+
+.batch-edit-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    line-height: 1.45;
+    margin-bottom: 20px;
+}
+
+.batch-edit-banner--warning {
+    border-color: var(--warning, #d97706);
+    color: var(--text-primary);
+}
+
+.batch-edit-field-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 8px;
+    width: 100%;
+    height: 24px;
+    min-height: 24px;
+    margin-bottom: 8px;
+}
+
+.batch-edit-field-label {
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 22px;
+    color: var(--text-main);
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.batch-edit-field-label .site-form-field-label-help-trigger,
+.batch-edit-field-label .form-drawer-label-external-link {
+    margin-inline-start: 5px;
+    flex-shrink: 0;
+}
+
+.batch-edit-field-label .form-drawer-label-external-link {
+    display: inline-flex;
+    align-items: center;
+    line-height: 0;
+    color: var(--brand);
+}
+
+.batch-edit-field-label .form-drawer-label-external-link:hover {
+    color: var(--brand-hover, var(--brand));
+}
+
+.batch-edit-field-label .form-drawer-required-suffix {
+    margin-inline-start: 2px;
+    flex-shrink: 0;
+}
+
+.batch-edit-field-label-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.batch-edit-field-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
+    flex-shrink: 0;
+}
+
+.batch-edit-pill {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 18px;
+    border: 1px solid var(--border-color);
+    white-space: nowrap;
+}
+
+.batch-edit-pill--mixed {
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+}
+
+.batch-edit-pill--modified {
+    background: color-mix(in srgb, var(--brand) 14%, transparent);
+    border-color: color-mix(in srgb, var(--brand) 45%, var(--border-color));
+    color: var(--brand);
+}
+
+.batch-edit-reset-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 5px;
+    height: 20px;
+    line-height: 1;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.batch-edit-reset-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover, var(--bg-secondary));
+    border-color: var(--border-color);
+}
+
+.batch-edit-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.batch-edit-field {
+    display: flex;
+    flex-direction: column;
+}
+
+.batch-edit-color-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.batch-edit-dropdown-loading {
+    display: flex;
+    justify-content: center;
+    padding: 8px;
+}
+
+.batch-edit-section-title {
+    margin: 4px 0 -4px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-color);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: none;
+    letter-spacing: 0.01em;
+}
+
+.batch-edit-footer-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.batch-edit-error-text {
+    color: var(--danger, #dc2626);
+    font-size: 12px;
+    margin-top: 6px;
+}

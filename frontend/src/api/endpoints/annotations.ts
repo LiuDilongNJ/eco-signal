@@ -1,5 +1,5 @@
 import { apiClient } from "../client"
-import { getApiData, type FilterOptionUser } from "../utils"
+import { getApiData, type BatchUpdateResponse, type FilterOptionUser } from "../utils"
 import type { AnnotationReviewRead } from "./reviews"
 import type { AnnotationCapabilities } from "../capabilities"
 
@@ -217,6 +217,22 @@ export const annotationsApi = {
             { params: { project_id: projectId } },
         )
         return getApiData(res) as AnnotationPublic
+    },
+
+    /** PATCH /v1/annotations — 批量更新标注 */
+    async batchUpdate(
+        projectId: number,
+        payload: {
+            annotation_ids: number[]
+            updates: Record<string, unknown>
+        },
+    ): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/annotations",
+            payload,
+            { params: { project_id: projectId } },
+        )
+        return getApiData(res)
     },
 
     /** §4.5 标注详情（含审阅列表）GET /v1/annotations/{annotation_id} */

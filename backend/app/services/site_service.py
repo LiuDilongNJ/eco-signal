@@ -18,6 +18,7 @@ from app.schemas.response import PagedApiResponse, api_page
 from app.schemas.site import (
     IucnGetOption,
     IucnGetOptionsResponse,
+    SiteBatchUpdateFields,
     SiteCreate,
     SiteLinkOptionsResponse,
     SiteMapGeometryItem,
@@ -30,6 +31,7 @@ from app.schemas.site import (
 )
 from app.services import access_scope_service, authorization_service, permission_service
 from app.services.authorization_policy import AuthorizationAction
+from app.services.batch_helpers import ensure_batch_updates, resolve_batch_records
 
 _SITE_EXPORT_COLUMNS = [
     CsvColumn("site_id"), CsvColumn("uuid"), CsvColumn("name"),
@@ -862,6 +864,57 @@ def update_site(session: Session, project_id: int | None, site_id: int, data: Si
     site = site_repository.update_site(session, db_obj=site, data=data)
     site = site_repository.get_site_with_relations(session, site_id)
     return _build_site_public(site)
+
+
+def batch_update_sites(
+    session: Session,
+    project_id: int,
+    site_ids: list[int],
+    data: SiteBatchUpdateFields,
+    current_user: User,
+) -> int:
+    """Atomically batch update sites after checking site:write and geo consistency."""
+    ensure_batch_updates(data.model_fields_set)
+    unique_ids, site_by_id = resolve_batch_records(
+        site_ids,
+        lambda ids: site_repository.get_by_ids(session, ids),
+        lambda s: s.site_id,
+        "Site(s)",
+    )
+    sites = [site_by_id[sid] for sid in unique_ids]
+
+    authz = authorization_service.evaluator(session, current_user, project_id)
+    for site in sites:
+        authz.require(
+            AuthorizationAction.SITE_EDIT,
+            authorization_service.AuthorizationSubject(
+                frozenset(sc.collection_id for sc in (site.site_collections or []))
+            ),
+            detail="No site:write permission on one or more sites",
+        )
+
+    admin_geo_keys = {"iho_id", "gadm0_gid", "gadm1_gid", "gadm2_gid"}
+    if admin_geo_keys & data.model_fields_set:
+        if any(s.longitude is not None or s.latitude is not None for s in sites):
+            raise HTTPException(
+                status_code=422,
+                detail="Administrative region fields can only be batch-updated on sites without coordinates",
+            )
+
+    iucn_keys = {"realm_id", "biome_id", "functional_type_id"}
+    if iucn_keys & data.model_fields_set:
+        data.realm_id, data.biome_id, data.functional_type_id = _resolve_iucn_ids(
+            session, data.realm_id, data.biome_id, data.functional_type_id
+        )
+
+    try:
+        for site in sites:
+            site_repository.update_site(session, db_obj=site, data=data, commit=False)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)
 
 
 def sync_site_collections(

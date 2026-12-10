@@ -10,6 +10,8 @@ import { createUuidColumn } from "../uuidColumn"
 import { FileArchive, Library, PackageOpen } from "lucide-react"
 import { collectionsApi } from "../../../../../api/endpoints/collections"
 import { AddCollectionDrawer } from "../../modals/AddCollectionDrawer"
+import { BatchEditCollectionDrawer, type BatchEditCollectionRecord } from "../../modals/BatchEditCollectionDrawer"
+import { extractBatchTargets } from "../../modals/batchEditUtils"
 import type { CollectionTaxonDraft } from "../../modals/SetTaxonsDrawer"
 import {
     ExportBundleDrawer,
@@ -79,6 +81,8 @@ export function CollectionsPage() {
     const [editCollectionId, setEditCollectionId] = useState<number | null>(null)
     const [importBundleOpen, setImportBundleOpen] = useState(false)
     const [exportBundleOpen, setExportBundleOpen] = useState(false)
+    const [batchEditCollectionIds, setBatchEditCollectionIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<BatchEditCollectionRecord[]>([])
     const [exportBundleCollection, setExportBundleCollection] = useState<{
         collection_id: number
         name?: string
@@ -369,8 +373,13 @@ export function CollectionsPage() {
                     if (selectedKeys.length === 1) {
                         setEditCollectionId(selectedKeys[0])
                         setAddDrawerOpen(true)
+                    } else if (selectedKeys.length > 1) {
+                        const { ids, records } = extractBatchTargets(selectedKeys, rows, "collection_id")
+                        setBatchEditCollectionIds(ids)
+                        setBatchEditRecords(records as unknown as BatchEditCollectionRecord[])
                     }
                 }}
+                allowMultiEdit={true}
                 onDeleteCustom={handleDeleteSubmit}
                 deleteConfirmation={{ entityLabel: "collection", nameField: "name" }}
                 onExportCustom={handleExport}
@@ -431,6 +440,20 @@ export function CollectionsPage() {
                 projectId={currentProjectId ? Number(currentProjectId) : null}
                 collection={exportBundleCollection}
                 onClose={() => setExportBundleOpen(false)}
+            />
+            <BatchEditCollectionDrawer
+                open={batchEditCollectionIds.length > 0}
+                collectionIds={batchEditCollectionIds}
+                records={batchEditRecords}
+                onClose={() => {
+                    setBatchEditCollectionIds([])
+                    setBatchEditRecords([])
+                }}
+                onSuccess={() => {
+                    if (currentProjectId != null) void fetchCollectionOptions(currentProjectId)
+                    requestDataMenuRefresh()
+                    if (tableState) handleTableChange(tableState)
+                }}
             />
         </>
     )

@@ -10,6 +10,8 @@ import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef } from "../DataPageLayout"
 import { createUuidColumn } from "../uuidColumn"
 import { PhotoMediaDrawer } from "../../modals/UploadPhotoDrawer"
+import { BatchEditMediaDrawer, type BatchEditMediaRecord } from "../../modals/BatchEditMediaDrawer"
+import { extractBatchTargets } from "../../modals/batchEditUtils"
 import { LinkItemToCollectionsDrawer } from "../../modals/LinkItemToCollectionsDrawer"
 import { SetLabelsDrawer } from "../../modals/SetLabelsDrawer"
 import { AssignTasksDrawer } from "../../modals/AssignTasksDrawer"
@@ -80,6 +82,8 @@ export function PhotosPage() {
     const currentCollectionId = useProjectStore((state) => state.currentCollectionId)
     const fileInputRef = useRef<HTMLInputElement>(null)
     const [editMediaId, setEditMediaId] = useState<number | null>(null)
+    const [batchEditMediaIds, setBatchEditMediaIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<BatchEditMediaRecord[]>([])
     const [linkMediaIds, setLinkMediaIds] = useState<number[]>([])
     const [labelMediaIds, setLabelMediaIds] = useState<number[]>([])
     const [assignMediaIds, setAssignMediaIds] = useState<number[]>([])
@@ -254,16 +258,17 @@ export function PhotosPage() {
                 onTableStateChange={handleTableChange}
                 defaultSortKey="media_id"
                 defaultSortDir="asc"
+                allowMultiEdit={true}
                 onEditCustom={(selectedRows) => {
-                    if (selectedRows.length !== 1) {
-                        message.warning(
-                            selectedRows.length === 0
-                                ? "Please select a photo to edit"
-                                : "Please select only one photo to edit",
-                        )
-                        return
+                    if (selectedRows.length === 1) {
+                        setEditMediaId(Number(selectedRows[0]))
+                    } else if (selectedRows.length > 1) {
+                        const { ids, records } = extractBatchTargets(selectedRows, rows, "media_id")
+                        setBatchEditMediaIds(ids)
+                        setBatchEditRecords(records as unknown as BatchEditMediaRecord[])
+                    } else {
+                        message.warning("Please select a photo to edit")
                     }
-                    setEditMediaId(Number(selectedRows[0]))
                 }}
                 onDeleteRequest={deletion.requestDeletion}
                 deleteRequestPending={deletion.pending}
@@ -391,6 +396,23 @@ export function PhotosPage() {
                 sensors={sensorOptions}
                 userOptions={creatorOptions}
                 onClose={() => setEditMediaId(null)}
+                onSuccess={refresh}
+            />
+
+            <BatchEditMediaDrawer
+                open={batchEditMediaIds.length > 0}
+                mediaType="photo"
+                projectId={currentProjectId ? Number(currentProjectId) : null}
+                mediaIds={batchEditMediaIds}
+                records={batchEditRecords}
+                siteOptions={siteOptions}
+                licenseOptions={licenseOptions}
+                sensorOptions={sensorOptions}
+                userOptions={creatorOptions}
+                onClose={() => {
+                    setBatchEditMediaIds([])
+                    setBatchEditRecords([])
+                }}
                 onSuccess={refresh}
             />
 

@@ -90,3 +90,20 @@ class LabelAdminUpdateRequest(SQLModel):
         if not name:
             raise ValueError("Label name cannot be empty")
         return name
+
+
+class LabelAdminBatchUpdateFields(SQLModel):
+    """Fields allowed for batch admin label setting updates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Optional[LabelType] = None
+
+
+class LabelAdminBatchUpdateRequest(SQLModel):
+    """Payload for batch updating label settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label_ids: list[int] = Field(..., min_length=1)
+    updates: LabelAdminBatchUpdateFields

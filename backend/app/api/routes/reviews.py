@@ -7,8 +7,9 @@ from app.api.deps import CurrentUser, SessionDep
 from app.api.responses import csv_response
 from app.csv_import import attach_import_metadata, parse_import_upload
 from app.enums import MediaType
+from app.schemas.batch import BatchUpdateResponse
 from app.schemas.response import ApiResponse, PagedApiResponse, api_page, api_success
-from app.schemas.review import ReviewCreate, ReviewRead, ReviewUpdate
+from app.schemas.review import ReviewBatchUpdateRequest, ReviewCreate, ReviewRead, ReviewUpdate
 from app.services import authorization_service, review_service, tabular_import_service
 from app.services.authorization_policy import AuthorizationAction
 
@@ -165,6 +166,35 @@ def create_review(
         data=data,
     )
     return api_success()
+
+
+@router.patch(
+    "",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="批量更新评审 | Batch update reviews",
+)
+def batch_update_reviews(
+    *,
+    session: SessionDep,
+    current_user: CurrentUser,
+    project_id: int = Query(..., description="项目 ID | Project ID"),
+    payload: ReviewBatchUpdateRequest,
+) -> Any:
+    """
+    批量更新多条评审信息，并在同一事务中同步标记关联任务为已评审；任意失败整批回滚。 /
+    Atomically batch update annotation reviews and mark related tasks as reviewed.
+    """
+    updated_count = review_service.batch_update_reviews(
+        session=session,
+        user=current_user,
+        project_id=project_id,
+        items=payload.items,
+        update_data=payload.updates.model_dump(exclude_unset=True),
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated {updated_count} review(s)",
+    )
 
 
 @router_views.put("/annotations/{annotation_id}/reviews/{reviewer_id}", response_model=ApiResponse[None], summary="更新评审信息 | Update review information")

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import EmailStr, field_serializer, field_validator
+from pydantic import EmailStr, PositiveInt, field_serializer, field_validator
 from sqlmodel import Field, SQLModel
 
 from app.models import UserPreference
@@ -54,6 +54,25 @@ class UserUpdate(SQLModel):
     @classmethod
     def validate_color(cls, v: Optional[str]) -> Optional[str]:
         return _normalize_hex_color(v)
+
+
+class UserBatchUpdateFields(SQLModel):
+    """Fields eligible for batch updating users."""
+
+    active: bool | None = None
+    color: str | None = Field(default=None, min_length=7, max_length=7)
+
+    @field_validator("color")
+    @classmethod
+    def validate_color(cls, v: Optional[str]) -> Optional[str]:
+        return _normalize_hex_color(v)
+
+
+class UserBatchUpdateRequest(SQLModel):
+    """Request body for batch updating user records."""
+
+    user_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    updates: UserBatchUpdateFields
 
 
 class UserUpdateMe(SQLModel):

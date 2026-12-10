@@ -1107,6 +1107,13 @@ class MediaRepository(BaseRepository[Media, dict, MediaUpdate]):
             for row in rows
         ], has_more
 
+    def get_by_ids(self, session: Session, media_ids: list[int]) -> list[Media]:
+        """Return Media records matching the given IDs."""
+        if not media_ids:
+            return []
+        statement = select(Media).where(Media.media_id.in_(media_ids))
+        return list(session.exec(statement).all())
+
     def bind_to_collections(
         self,
         session: Session,

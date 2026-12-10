@@ -45,6 +45,7 @@ import {
     Download,
     RotateCcw,
     ListChecks,
+    Pencil,
     Trash2,
     MapPin,
     Cpu,
@@ -88,6 +89,8 @@ import {
 } from "../../../../api/endpoints/annotations"
 import { tasksApi, type AssignableUserPublic } from "../../../../api/endpoints/tasks"
 import { ModelRunDetailModal } from "../modals/ModelRunDetailModal"
+import { BatchEditAnnotationDrawer, type BatchEditAnnotationRecord } from "../modals/BatchEditAnnotationDrawer"
+import { clearBrowserTextSelection, computeNextRowSelection } from "../data/useMultiRowSelection"
 import {
     readUuidColumnExpanded,
     UUID_COLUMN_WIDTH_COLLAPSED,
@@ -778,6 +781,9 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
 
     const [annotationListTick, setAnnotationListTick] = useState(0)
     const [selectedAnnotationKeys, setSelectedAnnotationKeys] = useState<Key[]>([])
+    const [batchEditAnnotationsOpen, setBatchEditAnnotationsOpen] = useState(false)
+    const annotationSelectionAnchorRef = useRef<number | null>(null)
+    const annotationCheckboxShiftRef = useRef(false)
     /** 与表格勾选同步；在 setState updater 内更新，避免「勾选后立刻点分配任务」时 state 尚未提交读到旧值 */
     const annotationTableSelectedIdsRef = useRef<number[]>([])
     /** 避免表格勾选状态未变时重复 seek */
@@ -892,6 +898,10 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
         selectedAnnotations.length === selectedAnnotationKeys.length &&
         selectedAnnotations.length > 0 &&
         selectedAnnotations.every((annotation) => annotation.capabilities?.delete === true)
+    const canEditSelectedAnnotations =
+        selectedAnnotations.length === selectedAnnotationKeys.length &&
+        selectedAnnotations.length > 0 &&
+        selectedAnnotations.every((annotation) => annotation.capabilities?.edit === true)
     /** GET /v1/labels，用于工具栏标签文案与接口定义对齐 */
     const [toolbarLabelsCatalog, setToolbarLabelsCatalog] = useState<LabelPublic[]>([])
     const [labelPopoverOpen, setLabelPopoverOpen] = useState(false)
@@ -2073,19 +2083,39 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
         viewportSize.w,
     ])
 
+    useEffect(() => {
+        if (selectedAnnotationKeys.length === 0) {
+            annotationSelectionAnchorRef.current = null
+        }
+    }, [selectedAnnotationKeys.length])
+
     /** 不使用 Table rowSelection：antd/rc-table 在 scroll.y 下 onChange 的 keys 可能整页错位；改为自定义列 + 显式 state */
-    const toggleAnnotationRowSelected = useCallback((recordId: number, selected: boolean) => {
-        setSelectedAnnotationKeys((prev) => {
-            const s = new Set(prev.map((k) => Number(k)))
-            if (selected) s.add(recordId)
-            else s.delete(recordId)
-            const next = Array.from(s)
-            annotationTableSelectedIdsRef.current = next
-                .map((k) => Number(k))
-                .filter((n) => Number.isFinite(n) && n > 0)
-            return next
-        })
-    }, [])
+    const toggleAnnotationRowSelected = useCallback(
+        (recordId: number, selected: boolean, shiftKey = false) => {
+            if (shiftKey) {
+                clearBrowserTextSelection()
+            }
+            const orderedIds = annotationTableRows.map((row) => row.annotation_id)
+            setSelectedAnnotationKeys((prev) => {
+                const currentSet = new Set(
+                    prev.map((k) => Number(k)).filter((n) => Number.isFinite(n) && n > 0),
+                )
+                const { nextSelected, nextAnchorKey } = computeNextRowSelection({
+                    orderedKeys: orderedIds,
+                    currentSelected: currentSet,
+                    anchorKey: annotationSelectionAnchorRef.current,
+                    clickedKey: recordId,
+                    shiftKey,
+                    targetSelected: selected,
+                })
+                annotationSelectionAnchorRef.current = nextAnchorKey
+                const next = Array.from(nextSelected)
+                annotationTableSelectedIdsRef.current = next
+                return next
+            })
+        },
+        [annotationTableRows],
+    )
 
     const isAnnotationTableRowSelectIgnoredTarget = (target: EventTarget | null) => {
         if (!(target instanceof HTMLElement)) return true
@@ -2143,10 +2173,20 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
                 </div>
             ),
             render: (_t: unknown, record: StudioAnnotationRow) => (
-                <div className="studio-annot-select-cell" onClick={(e) => e.stopPropagation()}>
+                <div
+                    className="studio-annot-select-cell"
+                    onPointerDown={(e) => {
+                        annotationCheckboxShiftRef.current = e.shiftKey
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                >
                     <Checkbox
                         checked={selectedSet.has(record.annotation_id)}
-                        onChange={(e) => toggleAnnotationRowSelected(record.annotation_id, e.target.checked)}
+                        onChange={(e) => {
+                            const shiftHeld = annotationCheckboxShiftRef.current
+                            annotationCheckboxShiftRef.current = false
+                            toggleAnnotationRowSelected(record.annotation_id, e.target.checked, shiftHeld)
+                        }}
                     />
                 </div>
             ),
@@ -7439,6 +7479,18 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
                                         <>
                                             <ESButton appearance="unstyled"
                                                 type="button"
+                                                className="data-btn"
+                                                style={{ padding: 8, justifyContent: "center" }}
+                                                title={canEditSelectedAnnotations
+                                                    ? "Batch edit selected annotation rows"
+                                                    : "Select editable annotation rows to batch edit"}
+                                                disabled={!canEditSelectedAnnotations}
+                                                onClick={() => setBatchEditAnnotationsOpen(true)}
+                                            >
+                                                <Pencil size={16} />
+                                            </ESButton>
+                                            <ESButton appearance="unstyled"
+                                                type="button"
                                                 className={`data-btn ${rightPanel === "assign-task" ? "active" : ""}`}
                                                 style={{ padding: 8, justifyContent: "center" }}
                                                 title="Assign task to selected annotation rows (users with collection access)"
@@ -9028,6 +9080,16 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
             modelRunId={selectedModelRunId}
             projectId={currentProjectId}
             onClose={() => setSelectedModelRunId(null)}
+        />
+        <BatchEditAnnotationDrawer
+            open={batchEditAnnotationsOpen}
+            projectId={currentProjectId != null ? Number(currentProjectId) : null}
+            annotationIds={selectedAnnotations.map((a) => a.annotation_id)}
+            records={selectedAnnotations as unknown as BatchEditAnnotationRecord[]}
+            onClose={() => setBatchEditAnnotationsOpen(false)}
+            onSuccess={() => {
+                setAnnotationListTick((n) => n + 1)
+            }}
         />
         </>
     )

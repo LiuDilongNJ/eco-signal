@@ -476,6 +476,13 @@ class UserRepository(BaseRepository[User, UserCreate, UserUpdate]):
         )
         return list(session.exec(stmt).all())
 
+    def get_by_ids(self, session: Session, user_ids: list[int]) -> list[User]:
+        """Return User records matching the given IDs."""
+        if not user_ids:
+            return []
+        statement = select(User).where(User.user_id.in_(user_ids))
+        return list(session.exec(statement).all())
+
 
 # Singleton instance
 user_repository = UserRepository()

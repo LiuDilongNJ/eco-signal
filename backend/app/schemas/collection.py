@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Optional, Any
 from uuid import UUID
 
-from pydantic import Field, ConfigDict, field_serializer, field_validator
+from pydantic import ConfigDict, Field, PositiveInt, field_serializer, field_validator
 from sqlmodel import SQLModel
 
 from app.enums.collection import CollectionSphere
@@ -45,8 +45,6 @@ class CollectionCreate(SQLModel):
     @classmethod
     def validate_urls(cls, value: Optional[str]) -> Optional[str]:
         return validate_optional_http_url(value)
-    
-
 
 
 class CollectionUpdate(SQLModel):
@@ -73,6 +71,39 @@ class CollectionUpdate(SQLModel):
     @classmethod
     def validate_urls(cls, value: Optional[str]) -> Optional[str]:
         return validate_optional_http_url(value)
+
+
+class CollectionBatchUpdateFields(SQLModel):
+    """Fields eligible for batch updating collections."""
+
+    doi: str | None = Field(default=None, max_length=255)
+    description: str | None = None
+    sphere: str | None = Field(default=None, max_length=100)
+    external_media_url: str | None = Field(default=None, max_length=255)
+    project_url: str | None = Field(default=None, max_length=255)
+    public_access: bool | None = None
+    public_tags: bool | None = None
+
+    @field_validator("sphere")
+    @classmethod
+    def validate_sphere(cls, v: Optional[str]) -> Optional[str]:
+        if not v:
+            return None
+        if v not in [e.value for e in CollectionSphere]:
+            raise ValueError(f"sphere must be one of: {[e.value for e in CollectionSphere]}")
+        return v
+
+    @field_validator("external_media_url", "project_url")
+    @classmethod
+    def validate_urls(cls, value: Optional[str]) -> Optional[str]:
+        return validate_optional_http_url(value)
+
+
+class CollectionBatchUpdateRequest(SQLModel):
+    """Request body for batch updating collection records."""
+
+    collection_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    updates: CollectionBatchUpdateFields
     
 
 

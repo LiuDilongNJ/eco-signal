@@ -1,5 +1,6 @@
 import { apiClient } from "../client"
 import type { ImportResult as TabularImportResult } from "../tabularImport"
+import { type BatchUpdateResponse, getApiData } from "../utils"
 
 export interface LensPublic {
     lens_id: number
@@ -76,6 +77,17 @@ export const lensesApi = {
 
     update(lensId: number, body: LensUpdateBody) {
         return apiClient.put<{ code: number; message: string; data: LensPublic }>(`/v1/lenses/${lensId}`, body)
+    },
+
+    async batchUpdate(payload: {
+        lens_ids: number[]
+        updates: Record<string, unknown>
+    }): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/lenses",
+            payload,
+        )
+        return getApiData(res)
     },
 
     delete(lensId: number) {

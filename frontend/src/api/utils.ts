@@ -14,6 +14,10 @@ export function getApiData<T>(res: { code?: number; message?: string; data?: T }
     return res.data
 }
 
+export interface BatchUpdateResponse {
+    updated_count: number
+}
+
 export interface CollectionAssignmentExportParams {
     project_id: number
     collection_id?: number

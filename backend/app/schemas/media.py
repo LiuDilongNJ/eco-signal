@@ -233,6 +233,32 @@ class MediaUpdate(SQLModel):
         return v
 
 
+class MediaBatchUpdateFields(SQLModel):
+    """Fields eligible for batch updating media records."""
+
+    medium: str | None = None
+    note: str | None = None
+    doi: str | None = None
+    site_id: int | None = None
+    sensor_id: int | None = None
+    license_id: int | None = None
+    creator_id: int | None = None
+    recording_gain_db: int | None = None
+    sampling_rate_hz: int | None = None
+    bit_depth: int | None = None
+    channel_num: int | None = None
+    duration_s: float | None = None
+    duty_cycle_recording: int | None = None
+    duty_cycle_period: int | None = None
+
+
+class MediaBatchUpdateRequest(SQLModel):
+    """Request body for batch updating media records."""
+
+    media_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    updates: MediaBatchUpdateFields
+
+
 class MediaListPublic(MediaBase):
     """Schema for media list responses without content-derived dimensions."""
     media_id: int

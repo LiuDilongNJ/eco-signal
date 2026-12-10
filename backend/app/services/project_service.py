@@ -23,6 +23,7 @@ from app.models.site import SiteProject
 from app.repositories import permission_repository, project_repository
 from app.repositories.site_repository import site_repository
 from app.schemas.project import (
+    ProjectBatchUpdateFields,
     ProjectCardPublic,
     ProjectCreate,
     ProjectPublic,
@@ -31,6 +32,11 @@ from app.schemas.project import (
 from app.services import authorization_service
 from app.schemas.response import ApiResponse, PagedApiResponse, api_page
 from app.services import permission_service
+from app.services.batch_helpers import (
+    ensure_batch_updates,
+    reject_null_fields,
+    resolve_batch_records,
+)
 
 PROJECT_NAME_CONFLICT_DETAIL = "Project with same name already exists"
 
@@ -266,6 +272,73 @@ def update_project(
     except IntegrityError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail=PROJECT_NAME_CONFLICT_DETAIL) from exc
+
+
+def batch_update_projects(
+    session: Session,
+    project_ids: list[int],
+    updates: ProjectBatchUpdateFields,
+    current_user: User,
+) -> int:
+    """Atomically batch update projects after checking project:write permissions."""
+    update_data = updates.model_dump(exclude_unset=True)
+    ensure_batch_updates(update_data)
+    reject_null_fields(update_data, ("public", "active"))
+
+    if "url" in update_data:
+        update_data["url"] = update_data.get("url") or ""
+
+    if "doi" in update_data:
+        update_data["doi"] = _normalize_project_doi(update_data.get("doi"))
+
+    unique_ids, proj_by_id = resolve_batch_records(
+        project_ids,
+        lambda ids: project_repository.get_by_ids(session, ids),
+        lambda p: p.project_id,
+        "Project(s)",
+    )
+
+    if not permission_service.is_admin(current_user):
+        for pid in unique_ids:
+            if not permission_service.has_resource_permission(
+                session,
+                current_user,
+                resource_type="project",
+                action="write",
+                project_id=pid,
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Not authorized to update one or more selected projects",
+                )
+
+    if update_data.get("public") is False:
+        has_public_collections = session.exec(
+            select(Collection.collection_id)
+            .join(ProjectCollection, ProjectCollection.collection_id == Collection.collection_id)
+            .where(
+                ProjectCollection.project_id.in_(unique_ids),
+                Collection.public_access == True,
+            )
+            .limit(1)
+        ).first()
+        if has_public_collections:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot make project private while it has public collections",
+            )
+
+    try:
+        for pid in unique_ids:
+            project = proj_by_id[pid]
+            for field, value in update_data.items():
+                setattr(project, field, value)
+            session.add(project)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)
 
 
 def delete_project(session: Session, project_id: int, user: User) -> ApiResponse:

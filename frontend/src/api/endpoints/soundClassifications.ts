@@ -1,6 +1,7 @@
 import { apiClient } from "../client"
 import type { PagedApiResponse } from "../../types"
 import type { ImportResult } from "../tabularImport"
+import { type BatchUpdateResponse, getApiData } from "../utils"
 
 export interface SoundClassificationRecord {
     sound_id: number
@@ -59,6 +60,17 @@ export const soundClassificationsApi = {
             `${BASE}/${soundId}`,
             body,
         )
+    },
+
+    async batchUpdate(payload: {
+        sound_ids: number[]
+        updates: Record<string, unknown>
+    }): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            BASE,
+            payload,
+        )
+        return getApiData(res)
     },
 
     delete(soundId: number) {

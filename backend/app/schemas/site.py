@@ -2,8 +2,8 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-from pydantic import ConfigDict, field_serializer, model_validator
-from sqlmodel import SQLModel, Field
+from pydantic import ConfigDict, PositiveInt, field_serializer, model_validator
+from sqlmodel import Field, SQLModel
 
 from app.schemas.coordinates import Latitude, Longitude
 from app.schemas.capability import SiteCapabilities
@@ -97,6 +97,37 @@ class SiteUpdate(SQLModel):
         if (self.gadm1_gid or self.gadm2_gid) and not has_gadm0:
             raise ValueError("gadm0_gid is required when gadm1_gid or gadm2_gid is provided")
         return self
+
+
+class SiteBatchUpdateFields(SQLModel):
+    """Fields eligible for batch updating sites."""
+
+    topography_m: float | None = None
+    freshwater_depth_m: float | None = None
+    realm_id: int | None = None
+    biome_id: int | None = None
+    functional_type_id: int | None = None
+    iho_id: int | None = None
+    gadm0_gid: str | None = None
+    gadm1_gid: str | None = None
+    gadm2_gid: str | None = None
+
+    @model_validator(mode="after")
+    def check_admin_selection_rules(self) -> "SiteBatchUpdateFields":
+        has_gadm0 = self.gadm0_gid is not None and self.gadm0_gid.strip() != ""
+        has_iho = self.iho_id is not None
+        if has_gadm0 and has_iho:
+            raise ValueError("Only one of GADM or IHO can be selected for administrative location")
+        if (self.gadm1_gid or self.gadm2_gid) and not has_gadm0:
+            raise ValueError("gadm0_gid is required when gadm1_gid or gadm2_gid is provided")
+        return self
+
+
+class SiteBatchUpdateRequest(SQLModel):
+    """Request body for batch updating site records."""
+
+    site_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    updates: SiteBatchUpdateFields
 
 
 class SitePublic(SQLModel):

@@ -319,6 +319,13 @@ class CollectionRepository(BaseRepository[Collection, CollectionCreate, Collecti
         
         return session.exec(statement).one()
 
+    def get_by_ids(self, session: Session, collection_ids: list[int]) -> list[Collection]:
+        """Return Collection records matching the given IDs."""
+        if not collection_ids:
+            return []
+        statement = select(Collection).where(Collection.collection_id.in_(collection_ids))
+        return list(session.exec(statement).all())
+
 
 # Singleton instance
 collection_repository = CollectionRepository()

@@ -26,6 +26,8 @@ import {
 import { ConfirmDialog } from "../../modals/ConfirmDialog"
 import { UploadAudioDrawer } from "../../modals/UploadAudioDrawer"
 import { EditMediaDrawer } from "../../modals/EditMediaDrawer"
+import { BatchEditMediaDrawer, type BatchEditMediaRecord } from "../../modals/BatchEditMediaDrawer"
+import { extractBatchTargets } from "../../modals/batchEditUtils"
 import { LinkItemToCollectionsDrawer } from "../../modals/LinkItemToCollectionsDrawer"
 import { SetLabelsDrawer } from "../../modals/SetLabelsDrawer"
 import { AssignTasksDrawer } from "../../modals/AssignTasksDrawer"
@@ -104,6 +106,8 @@ const FORM_FIELDS: FormFieldDef[] = [] // Read only for now
 export function AudiosPage() {
     const [editDrawerOpen, setEditDrawerOpen] = useState(false)
     const [editMediaId, setEditMediaId] = useState<number | null>(null)
+    const [batchEditMediaIds, setBatchEditMediaIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<BatchEditMediaRecord[]>([])
     const [linkDrawerOpen, setLinkDrawerOpen] = useState(false)
     const [linkMediaIds, setLinkMediaIds] = useState<number[]>([])
     const [labelDrawerOpen, setLabelDrawerOpen] = useState(false)
@@ -367,13 +371,16 @@ export function AudiosPage() {
                 onTableStateChange={handleTableChange}
                 defaultSortKey="media_id"
                 defaultSortDir="asc"
+                allowMultiEdit={true}
                 onEditCustom={(selectedRows) => {
                     if (selectedRows.length === 1) {
                         const mediaId = Number(selectedRows[0])
                         setEditMediaId(mediaId)
                         setEditDrawerOpen(true)
                     } else if (selectedRows.length > 1) {
-                        message.warning('Please select only one item to edit')
+                        const { ids, records } = extractBatchTargets(selectedRows, rows, "media_id")
+                        setBatchEditMediaIds(ids)
+                        setBatchEditRecords(records as unknown as BatchEditMediaRecord[])
                     } else {
                         message.warning('Please select an item to edit')
                     }
@@ -656,6 +663,23 @@ export function AudiosPage() {
                 sensorOptions={sensorOptions}
                 userOptions={creatorOptions}
                 onClose={() => { setEditDrawerOpen(false); setEditMediaId(null); }}
+                onSuccess={refresh}
+            />
+
+            <BatchEditMediaDrawer
+                open={batchEditMediaIds.length > 0}
+                mediaType="audio"
+                projectId={currentProjectId ? Number(currentProjectId) : null}
+                mediaIds={batchEditMediaIds}
+                records={batchEditRecords}
+                siteOptions={siteOptions}
+                licenseOptions={licenseOptions}
+                sensorOptions={sensorOptions}
+                userOptions={creatorOptions}
+                onClose={() => {
+                    setBatchEditMediaIds([])
+                    setBatchEditRecords([])
+                }}
                 onSuccess={refresh}
             />
 

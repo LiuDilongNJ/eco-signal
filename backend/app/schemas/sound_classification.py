@@ -1,6 +1,8 @@
 from pydantic import ConfigDict, field_validator
 from sqlmodel import Field, SQLModel
 
+from app.csv_import import ImportResult
+
 
 class SoundClassificationWrite(SQLModel):
     """Validated fields shared by sound classification create and update requests."""
@@ -33,6 +35,32 @@ class SoundClassificationUpdate(SoundClassificationWrite):
     """Schema for replacing a sound classification."""
 
 
+class SoundClassificationBatchUpdateFields(SQLModel):
+    """Fields allowed for batch sound classification updates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    soundscape_component: str | None = Field(default=None, max_length=200)
+
+    @field_validator("soundscape_component", mode="before")
+    @classmethod
+    def normalize_soundscape_component(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError("soundscape_component is required")
+        return value
+
+
+class SoundClassificationBatchUpdateRequest(SQLModel):
+    """Payload for batch updating sound classifications."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sound_ids: list[int] = Field(..., min_length=1)
+    updates: SoundClassificationBatchUpdateFields
+
+
 class SoundClassificationPublic(SQLModel):
     """Public sound classification representation."""
 
@@ -42,7 +70,5 @@ class SoundClassificationPublic(SQLModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-
-from app.csv_import import ImportResult
 
 SoundClassificationImportResponse = ImportResult

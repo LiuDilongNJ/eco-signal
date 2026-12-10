@@ -27,6 +27,14 @@ import { downloadFile } from "@/utils/download"
 import { buildMicrophoneWritePayload } from "../../utils/settingsPayload"
 import { useSettingsCsvImport } from "../../utils/useSettingsCsvImport"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
+import { extractBatchTargets } from "../../../project/components/modals/batchEditUtils"
+import { BatchEditSettingsDrawer, type SettingsBatchFieldSpec } from "../BatchEditSettingsDrawer"
+
+const MICROPHONE_BATCH_FIELDS: readonly SettingsBatchFieldSpec[] = [
+    { key: "microphone_element", label: "Element", kind: "text", maxLength: 100 },
+    { key: "sensitivity", label: "Sensitivity", kind: "integer" },
+    { key: "signal_to_noise_ratio", label: "Signal to Noise Ratio", kind: "integer" },
+]
 
 const COLUMNS: ColumnDef[] = [
     { key: "microphone_id", label: "ID", type: "number", width: "72px", sortable: true, filterable: true },
@@ -76,6 +84,8 @@ export function MicrophoneSettingsTab() {
     const [formMode, setFormMode] = useState<"create" | "edit">("create")
     const [editingId, setEditingId] = useState<number | null>(null)
     const [formSaving, setFormSaving] = useState(false)
+    const [batchEditIds, setBatchEditIds] = useState<number[]>([])
+    const [batchEditRecords, setBatchEditRecords] = useState<RowData[]>([])
     const [form] = Form.useForm<MicrophoneFormValues>()
 
     const [detailOpen, setDetailOpen] = useState(false)
@@ -151,8 +161,14 @@ export function MicrophoneSettingsTab() {
     }
 
     const handleEdit = async (selectedKeys: unknown[]) => {
-        if (selectedKeys.length !== 1) {
-            message.warning("Please select exactly one microphone to edit")
+        if (selectedKeys.length === 0) {
+            message.warning("Please select at least one microphone to edit")
+            return
+        }
+        if (selectedKeys.length > 1) {
+            const { ids, records } = extractBatchTargets(selectedKeys, rows, "id")
+            setBatchEditIds(ids)
+            setBatchEditRecords(records)
             return
         }
         const id = selectedKeys[0] as number
@@ -309,6 +325,7 @@ export function MicrophoneSettingsTab() {
                     { key: "import", label: "Import Data", icon: <FileUp size={14} />, onClick: () => csvImport.showInstructions() },
                 ]}
                 addDisabled={csvImport.importing}
+                allowMultiEdit={true}
                 onEditCustom={handleEdit}
                 onDeleteCustom={handleDelete}
                 onExportCustom={handleExport}
@@ -421,6 +438,26 @@ export function MicrophoneSettingsTab() {
                     </div>
                 </CustomScrollArea>
             </FormDrawer>
+
+            <BatchEditSettingsDrawer
+                open={batchEditIds.length > 0}
+                title={`Batch Edit Microphones (${batchEditIds.length})`}
+                banner="Only modified fields are sent. Untouched fields remain unchanged for every selected microphone."
+                fields={MICROPHONE_BATCH_FIELDS}
+                records={batchEditRecords}
+                successLabel="microphone(s)"
+                onSubmit={async (updates) => {
+                    const res = await microphonesApi.batchUpdate({ microphone_ids: batchEditIds, updates })
+                    return res.updated_count
+                }}
+                onClose={() => {
+                    setBatchEditIds([])
+                    setBatchEditRecords([])
+                }}
+                onSuccess={() => {
+                    if (tableState) handleTableChange(tableState)
+                }}
+            />
         </ConfigProvider>
     )
 }

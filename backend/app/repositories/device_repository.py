@@ -707,3 +707,33 @@ def is_sensor_in_use(session: Session, sensor_id: int) -> bool:
 def delete_sensor(session: Session, obj: Sensor) -> None:
     session.delete(obj)
     session.commit()
+
+
+def get_cameras_by_ids(session: Session, camera_ids: list[int]) -> list[Camera]:
+    if not camera_ids:
+        return []
+    return list(session.exec(select(Camera).where(Camera.camera_id.in_(camera_ids))).all())
+
+
+def get_lenses_by_ids(session: Session, lens_ids: list[int]) -> list[Lens]:
+    if not lens_ids:
+        return []
+    return list(session.exec(select(Lens).where(Lens.lens_id.in_(lens_ids))).all())
+
+
+def get_recorders_by_ids(session: Session, recorder_ids: list[int]) -> list[Recorder]:
+    if not recorder_ids:
+        return []
+    return list(session.exec(select(Recorder).where(Recorder.recorder_id.in_(recorder_ids))).all())
+
+
+def get_microphones_by_ids(session: Session, microphone_ids: list[int]) -> list[Microphone]:
+    if not microphone_ids:
+        return []
+    return list(session.exec(select(Microphone).where(Microphone.microphone_id.in_(microphone_ids))).all())
+
+
+def get_sensors_by_ids(session: Session, sensor_ids: list[int]) -> list[Sensor]:
+    if not sensor_ids:
+        return []
+    return list(session.exec(select(Sensor).where(Sensor.sensor_id.in_(sensor_ids))).all())

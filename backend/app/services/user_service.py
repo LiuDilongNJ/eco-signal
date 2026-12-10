@@ -25,10 +25,16 @@ from app.schemas.user import (
     CreatorOption,
     PROJECT_CONTRIBUTOR_ROLES,
     SetContributorRequest,
+    UserBatchUpdateFields,
     UserListPublic,
     UserPreferenceUpdate,
 )
 from app.services import authorization_service, permission_service
+from app.services.batch_helpers import (
+    ensure_batch_updates,
+    reject_null_fields,
+    resolve_batch_records,
+)
 
 _USER_EXPORT_COLUMNS = [
     CsvColumn("user_id"), CsvColumn("username"), CsvColumn("name"),
@@ -208,6 +214,12 @@ def _check_user_manage_permission(
         raise HTTPException(
             status_code=403,
             detail="Managers are not allowed to manage Administrator accounts",
+        )
+
+    if target_user.user_id == current_user.user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Managers are not allowed to manage their own account",
         )
 
     allowed_projects, allowed_collection_scopes = _resolve_user_list_data_scope(
@@ -677,6 +689,45 @@ def update_user(
             )
 
     user_repository.update(session=session, db_obj=db_user, obj_in=user_in)
+
+
+def batch_update_users(
+    session: Session,
+    user_ids: list[int],
+    updates: UserBatchUpdateFields,
+    current_user: User,
+) -> int:
+    """Atomically batch update user accounts within the caller's management scope."""
+    update_data = updates.model_dump(exclude_unset=True)
+    ensure_batch_updates(update_data)
+    reject_null_fields(update_data, ("active", "color"))
+    unique_ids, user_by_id = resolve_batch_records(
+        user_ids,
+        lambda ids: user_repository.get_by_ids(session, ids),
+        lambda u: u.user_id,
+        "User(s)",
+    )
+
+    for uid in unique_ids:
+        target = user_by_id[uid]
+        _check_user_manage_permission(session, current_user, target)
+        if update_data.get("active") is False and target.user_id == current_user.user_id:
+            raise HTTPException(
+                status_code=400,
+                detail="You cannot deactivate your own account in batch edit",
+            )
+
+    try:
+        for uid in unique_ids:
+            target = user_by_id[uid]
+            for field, value in update_data.items():
+                setattr(target, field, value)
+            session.add(target)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_ids)
 
 
 def delete_user(

@@ -1,5 +1,5 @@
 import { apiClient } from "../client"
-import type { FilterOptionReviewStatus, FilterOptionTaxon, FilterOptionUser } from "../utils"
+import { getApiData, type BatchUpdateResponse, type FilterOptionReviewStatus, type FilterOptionTaxon, type FilterOptionUser } from "../utils"
 import type { ReviewCapabilities } from "../capabilities"
 
 /** 与 GET 标注详情内嵌 reviews、POST/PUT 响应一致 */
@@ -175,6 +175,22 @@ export const reviewsApi = {
             throw new Error(res.message || `Request failed (code ${String(res.code)})`)
         }
         return res.data ?? null
+    },
+
+    /** 批量更新评审 */
+    async batchUpdate(
+        projectId: number,
+        payload: {
+            items: Array<{ annotation_id: number; reviewer_id: number }>
+            updates: Record<string, unknown>
+        },
+    ): Promise<BatchUpdateResponse> {
+        const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/reviews",
+            payload,
+            { params: { project_id: projectId } },
+        )
+        return getApiData(res)
     },
 
     /**
