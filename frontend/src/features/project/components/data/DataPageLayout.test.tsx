@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom"
 import { APP_OVERLAY_ROOT_ID } from "@/providers/StageOverlayContext"
 import { useProjectStore } from "../../stores/useProjectStore"
 import { DataPageLayout, type TableState } from "./DataPageLayout"
+import { TABLE_PAGE_SIZE_STORAGE_KEY } from "./tablePageSizePreference"
 
 function addOverlayRoot() {
     const overlay = document.createElement("div")
@@ -467,5 +468,49 @@ describe("DataPageLayout permission gating", () => {
 
         expect(await screen.findByText("Edit Review", { selector: "h3" })).toBeInTheDocument()
         overlay.remove()
+    })
+})
+
+describe("DataPageLayout page size", () => {
+    afterEach(() => {
+        window.sessionStorage.clear()
+    })
+
+    it("reuses the last rows-per-page choice when another table mounts", () => {
+        window.sessionStorage.setItem(TABLE_PAGE_SIZE_STORAGE_KEY, "50")
+        const onTableStateChange = vi.fn<(state: TableState) => void>()
+
+        const { unmount } = render(
+            <DataPageLayout
+                title="Projects"
+                columns={[{ key: "project_id", label: "ID", type: "number" }]}
+                rows={[]}
+                formFields={[]}
+                serverSide
+                onTableStateChange={onTableStateChange}
+            />,
+        )
+
+        expect(onTableStateChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ pageSize: 50 }),
+        )
+
+        unmount()
+        onTableStateChange.mockClear()
+
+        render(
+            <DataPageLayout
+                title="Sites"
+                columns={[{ key: "site_id", label: "ID", type: "number" }]}
+                rows={[]}
+                formFields={[]}
+                serverSide
+                onTableStateChange={onTableStateChange}
+            />,
+        )
+
+        expect(onTableStateChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ pageSize: 50 }),
+        )
     })
 })

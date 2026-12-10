@@ -41,6 +41,7 @@ import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
 import { useMultiRowSelection } from "./useMultiRowSelection"
 import { Checkbox, Combobox, ConfigProvider, DataTable, DatePicker, DropdownMenu, FormHelpIcon, getTooltipText, Input, message, RowActions, TableToolbar, Tooltip, theme as antdTheme } from "@/components/ui"
 import type { ThemeConfig } from "@/components/ui"
+import { readTablePageSize, writeTablePageSize } from "./tablePageSizePreference"
 import {
     UUID_COLUMN_WIDTH_COLLAPSED,
     UUID_COLUMN_WIDTH_EXPANDED,
@@ -751,7 +752,11 @@ export function DataPageLayout({
     const [sortKey, setSortKey] = useState<string | null>(defaultSortKey)
     const [sortDir, setSortDir] = useState<SortDir>(defaultSortDir)
     const [currentPage, setCurrentPage] = useState(1)
-    const [pageSize, setPageSize] = useState(pageSizeProp)
+    const [pageSize, setPageSize] = useState(() => readTablePageSize(pageSizeProp))
+    const commitPageSize = useCallback((nextPageSize: number) => {
+        setPageSize(nextPageSize)
+        writeTablePageSize(nextPageSize)
+    }, [])
     const [selectedRows, setSelectedRows] = useState<Set<Key>>(new Set())
     const [crudModal, setCrudModal] = useState<{ open: boolean; mode: "add" | "edit" }>({ open: false, mode: "add" })
     const tabularImport = useTabularImport({
@@ -801,7 +806,9 @@ export function DataPageLayout({
     }, [allRows])
 
     useEffect(() => {
-        // 外部 pageSize 变更时同步（例如不同页面复用组件传入不同默认值）
+        // A chosen rows-per-page value is shared across tables. Follow the prop only
+        // when the user has not picked one yet.
+        if (readTablePageSize(pageSizeProp) !== pageSizeProp) return
         setPageSize(pageSizeProp)
     }, [pageSizeProp])
 
@@ -1762,11 +1769,11 @@ export function DataPageLayout({
                                 showSizeChanger: true,
                                 showTotal: (total, range) => `${range?.[0] || 0}-${range?.[1] || 0} of ${total} records`,
                                 onChange: (page, nextPageSize) => {
-                                    if (nextPageSize !== pageSize) setPageSize(nextPageSize)
+                                    if (nextPageSize !== pageSize) commitPageSize(nextPageSize)
                                     setCurrentPage(page)
                                 },
                                 onShowSizeChange: (page, nextPageSize) => {
-                                    setPageSize(nextPageSize)
+                                    commitPageSize(nextPageSize)
                                     setCurrentPage(page)
                                 },
                             }}
