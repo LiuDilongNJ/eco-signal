@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import {
+    buildCollectionLinkTree,
+    buildLinkPatchDelta,
     cascadeCollectionChoices,
+    choicesFromBatchOptionIds,
     cycleLinkChoice,
-    groupSiteLinkUpdates,
     initialLinkChoice,
     projectChoiceFromCollections,
 } from "./linkSiteSelection"
@@ -29,37 +31,56 @@ describe("link site selection", () => {
         expect(cycleLinkChoice("all", "none")).toBe("none")
     })
 
-    it("leaves an untouched partial collection out of the shared update", () => {
-        const groups = groupSiteLinkUpdates(
-            [
-                { siteId: 1, collectionIds: [10, 11], projectIds: [7] },
-                { siteId: 2, collectionIds: [10], projectIds: [7] },
-            ],
-            { 10: "all", 11: "keep", 12: "none" },
-            { 7: "all" },
-            [10, 11, 12],
-            [7],
-        )
-
-        expect(groups).toEqual([
-            { siteIds: [1], collectionIds: [10, 11], projectIds: [7] },
-            { siteIds: [2], collectionIds: [10], projectIds: [7] },
-        ])
+    it("builds tri-state maps from batch selected and partial option IDs", () => {
+        expect(choicesFromBatchOptionIds([10, 11, 12], [10], [11])).toEqual({
+            10: "all",
+            11: "keep",
+            12: "none",
+        })
     })
 
-    it("assigns or removes a clicked partial collection for every selected site", () => {
-        const sites = [
-            { siteId: 1, collectionIds: [10, 11], projectIds: [7] },
-            { siteId: 2, collectionIds: [10], projectIds: [7] },
-        ]
+    it("computes incremental add/remove deltas and ignores untouched partial items", () => {
+        const initial = { 10: "all" as const, 11: "keep" as const, 12: "none" as const, 13: "all" as const }
+        expect(
+            buildLinkPatchDelta(initial, { 10: "all", 11: "keep", 12: "none", 13: "all" }, [10, 11, 12, 13]),
+        ).toEqual({ addIds: [], removeIds: [] })
 
         expect(
-            groupSiteLinkUpdates(sites, { 10: "all", 11: "all", 12: "none" }, { 7: "all" }, [10, 11, 12], [7]),
-        ).toEqual([{ siteIds: [1, 2], collectionIds: [10, 11], projectIds: [7] }])
+            buildLinkPatchDelta(initial, { 10: "all", 11: "all", 12: "all", 13: "none" }, [10, 11, 12, 13]),
+        ).toEqual({ addIds: [11, 12], removeIds: [13] })
 
         expect(
-            groupSiteLinkUpdates(sites, { 10: "all", 11: "none", 12: "none" }, { 7: "all" }, [10, 11, 12], [7]),
-        ).toEqual([{ siteIds: [1, 2], collectionIds: [10], projectIds: [7] }])
+            buildLinkPatchDelta(initial, { 10: "all", 11: "none", 12: "none", 13: "all" }, [10, 11, 12, 13]),
+        ).toEqual({ addIds: [], removeIds: [11] })
+    })
+
+    it("normalizes grouped project/collection tree and selected/partial IDs", () => {
+        const parsed = buildCollectionLinkTree({
+            current_project: {
+                project_id: 7,
+                project_name: "Wetlands",
+                collections: [
+                    { collection_id: 10, name: "Wetland", selected: true },
+                    { collection_id: 11, name: "Forest", partial: true },
+                ],
+            },
+            selected_project_ids: [7],
+            partial_project_ids: [9],
+        })
+        expect(parsed.treeData).toEqual([
+            {
+                id: 7,
+                name: "Current Project: Wetlands",
+                collections: [
+                    { id: 10, name: "Wetland" },
+                    { id: 11, name: "Forest" },
+                ],
+            },
+        ])
+        expect(parsed.selectedCollectionIds).toEqual([10])
+        expect(parsed.partialCollectionIds).toEqual([11])
+        expect(parsed.selectedProjectIds).toEqual([7])
+        expect(parsed.partialProjectIds).toEqual([9])
     })
 
     it("restores collection choices when a partial project returns to unchanged", () => {

@@ -229,23 +229,34 @@ export const sitesApi = {
         return apiClient.delete<any>(`/v1/sites/${id}`)
     },
 
-    /** 批量更新站点的集合 / 项目关联（集合与项目勾选相互独立） */
-    updateSiteCollections(
+    /** 批量增量增删站点的集合 / 项目关联（未提及链接保持不变） */
+    patchSiteCollections(
         siteIds: number[],
         projectId: number,
-        payload: { collection_ids: number[]; project_ids: number[] },
+        payload: {
+            add_collection_ids?: number[]
+            remove_collection_ids?: number[]
+            add_project_ids?: number[]
+            remove_project_ids?: number[]
+        },
     ) {
-        return apiClient.put<{ code: number; message: string; data: any }>(
+        return apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
             "/v1/sites/collections",
             { ...payload, site_ids: siteIds },
             { params: { project_id: projectId } },
         )
     },
 
-    /** 获取站点关联弹窗的选项及当前关联状态 */
-    getLinkOptions(siteId: number, params: { project_id: number; name?: string; other_project_name?: string }) {
-        return apiClient.get<{ code: number; message: string; data: any }>(`/v1/sites/${siteId}/collection-options`, {
-            params,
-        })
-    }
+    /** 批量获取多个站点的关联弹窗选项及全量/部分关联状态 */
+    getBatchLinkOptions(
+        siteIds: number[],
+        params: { project_id: number; name?: string; other_project_name?: string },
+    ) {
+        return apiClient.get<{ code: number; message: string; data: Record<string, unknown> }>(
+            "/v1/sites/collection-options",
+            {
+                params: { ...params, site_ids: siteIds.join(",") },
+            },
+        )
+    },
 }

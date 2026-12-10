@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import String, and_, cast, false, func, literal, or_
+from sqlalchemy import String, and_, cast, delete, false, func, literal, or_
 from sqlalchemy.orm import aliased, load_only, selectinload
 from sqlmodel import Session, select
 
@@ -1138,6 +1138,64 @@ class MediaRepository(BaseRepository[Media, dict, MediaUpdate]):
                 )
             )
         session.commit()
+
+    def get_collection_link_counts(
+        self,
+        session: Session,
+        media_ids: list[int],
+    ) -> dict[int, int]:
+        """Return distinct linked media counts per collection."""
+        if not media_ids:
+            return {}
+        rows = session.exec(
+            select(
+                MediaCollection.collection_id,
+                func.count(func.distinct(MediaCollection.media_id)),
+            )
+            .where(MediaCollection.media_id.in_(media_ids))
+            .group_by(MediaCollection.collection_id)
+        ).all()
+        return {int(cid): int(cnt) for cid, cnt in rows}
+
+    def patch_collection_links(
+        self,
+        session: Session,
+        *,
+        media_ids: list[int],
+        add_collection_ids: list[int],
+        remove_collection_ids: list[int],
+        added_by: int,
+    ) -> None:
+        """Incrementally add/remove media-collection links while keeping unmentioned links intact."""
+        if remove_collection_ids:
+            session.exec(
+                delete(MediaCollection).where(
+                    MediaCollection.media_id.in_(media_ids),
+                    MediaCollection.collection_id.in_(remove_collection_ids),
+                )
+            )
+
+        if add_collection_ids:
+            existing_pairs = set(
+                session.exec(
+                    select(MediaCollection.media_id, MediaCollection.collection_id).where(
+                        MediaCollection.media_id.in_(media_ids),
+                        MediaCollection.collection_id.in_(add_collection_ids),
+                    )
+                ).all()
+            )
+            for media_id in media_ids:
+                for collection_id in add_collection_ids:
+                    if (media_id, collection_id) not in existing_pairs:
+                        session.add(
+                            MediaCollection(
+                                media_id=media_id,
+                                collection_id=collection_id,
+                                added_by=added_by,
+                            )
+                        )
+
+        session.flush()
 
 
 # Singleton instance

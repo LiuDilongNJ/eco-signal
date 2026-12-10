@@ -31,6 +31,7 @@ from app.schemas.media import (
     MediaBrowseGalleryItem,
     MediaBrowseListItem,
     MediaCollectionLinkOptionsResponse,
+    MediaCollectionLinksPatchRequest,
     MediaCollectionLinksSyncRequest,
     MediaCreate,
     MediaCreateResponse,
@@ -51,6 +52,7 @@ from app.schemas.response import (
 )
 from app.services import authorization_service, detail_cache_service, media_service
 from app.services.authorization_policy import AuthorizationAction
+from app.services.batch_helpers import parse_positive_int_csv
 from app.services.detail_asset_response import DetailAssetFileResponse
 from app.spectrogram import WINDOW_FUNCTIONS
 
@@ -351,6 +353,35 @@ def get_media_timeline(
     return api_success(data=data)
 
 
+@router.get(
+    "/collection-options",
+    response_model=ApiResponse[MediaCollectionLinkOptionsResponse],
+    summary="批量获取媒体关联集合弹窗数据 / Get Batch Media Collection Link Options",
+)
+def get_batch_media_collection_link_options(
+    session: SessionDep,
+    current_user: CurrentUser,
+    project_id: int = Query(..., description="当前项目 ID（必填） / Current project ID (required)"),
+    media_ids: str = Query(..., description="媒体 ID 列表（逗号分隔） / Media IDs (comma-separated)"),
+    name: Optional[str] = Query(default=None, description="按集合名称搜索 / Search by collection name"),
+    other_project_name: Optional[str] = Query(default=None, description="按其他项目名称搜索 / Search by other project name"),
+) -> Any:
+    """
+    批量获取多个媒体的关联集合弹窗聚合选项及全量/部分关联状态。
+    Get grouped collection-link options with full and partial membership across multiple media records.
+    """
+    parsed_media_ids = parse_positive_int_csv(media_ids, "media_ids")
+    data = media_service.get_batch_media_collection_link_options(
+        session,
+        parsed_media_ids,
+        current_user,
+        project_id=project_id,
+        name=name,
+        other_project_name=other_project_name,
+    )
+    return api_success(data=data)
+
+
 @router.get("/{media_id}", response_model=ApiResponse[MediaPublic], summary="获取媒体 / Get Media")
 def get_media(
     session: SessionDep,
@@ -613,6 +644,35 @@ def sync_media_collection_links(
         project_id=project_id,
     )
     return api_success(data=data)
+
+
+@router_views.patch(
+    "/media-collection-links",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="增量更新媒体集合关联 / Incrementally Patch Media Collection Links",
+)
+def patch_media_collection_links(
+    session: SessionDep,
+    payload: MediaCollectionLinksPatchRequest,
+    current_user: CurrentUser,
+    project_id: int = Query(..., description="当前项目 ID（必填） / Current project ID (required)"),
+) -> Any:
+    """
+    非破坏性增量增删多个媒体的集合关联，未提及的已有链接保持不变。
+    Incrementally add or remove media-collection links without disturbing unmentioned links.
+    """
+    updated_count = media_service.patch_media_collection_links(
+        session,
+        current_user,
+        payload.media_ids,
+        project_id=project_id,
+        add_collection_ids=payload.add_collection_ids,
+        remove_collection_ids=payload.remove_collection_ids,
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated links for {updated_count} media record(s)",
+    )
 
 
 def _require_project_media_deletion(

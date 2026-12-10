@@ -49,3 +49,33 @@ def resolve_batch_records[T](
             detail=f"{entity_label} not found: {missing_ids}",
         )
     return unique_ids, by_id
+
+
+def parse_positive_int_csv(
+    raw: str,
+    param_name: str,
+    *,
+    max_items: int = 500,
+) -> list[int]:
+    """Parse comma-separated positive integers into deduplicated IDs."""
+    tokens = [token.strip() for token in raw.split(",") if token.strip()]
+    if not tokens:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{param_name} must include at least one positive integer",
+        )
+    parsed: list[int] = []
+    for token in tokens:
+        if not token.isdigit() or int(token) <= 0:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{param_name} must be a comma-separated list of positive integers",
+            )
+        parsed.append(int(token))
+    unique = list(dict.fromkeys(parsed))
+    if len(unique) > max_items:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{param_name} cannot exceed {max_items} items",
+        )
+    return unique

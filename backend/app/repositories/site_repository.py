@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
-from sqlalchemy import case, false, func, literal, or_, text
+from sqlalchemy import case, delete, false, func, literal, or_, text
 from sqlalchemy.orm import aliased, selectinload
 from sqlmodel import Session, select
 
@@ -508,6 +508,91 @@ class SiteRepository(BaseRepository[Site, SiteCreate, SiteUpdate]):
                 session.add(SiteCollection(site_id=site_id, collection_id=collection_id))
             for project_id in requested_project_ids:
                 session.add(SiteProject(site_id=site_id, project_id=project_id))
+
+        session.flush()
+
+    def get_collection_and_project_link_counts(
+        self,
+        session: Session,
+        site_ids: list[int],
+    ) -> tuple[dict[int, int], dict[int, int]]:
+        """Return distinct linked site counts per collection and per project."""
+        if not site_ids:
+            return {}, {}
+        collection_rows = session.exec(
+            select(
+                SiteCollection.collection_id,
+                func.count(func.distinct(SiteCollection.site_id)),
+            )
+            .where(SiteCollection.site_id.in_(site_ids))
+            .group_by(SiteCollection.collection_id)
+        ).all()
+        project_rows = session.exec(
+            select(
+                SiteProject.project_id,
+                func.count(func.distinct(SiteProject.site_id)),
+            )
+            .where(SiteProject.site_id.in_(site_ids))
+            .group_by(SiteProject.project_id)
+        ).all()
+        return (
+            {int(cid): int(cnt) for cid, cnt in collection_rows},
+            {int(pid): int(cnt) for pid, cnt in project_rows},
+        )
+
+    def patch_collection_and_project_links(
+        self,
+        session: Session,
+        *,
+        site_ids: list[int],
+        add_collection_ids: list[int],
+        remove_collection_ids: list[int],
+        add_project_ids: list[int],
+        remove_project_ids: list[int],
+    ) -> None:
+        """Incrementally add/remove collection and project links while keeping unmentioned links intact."""
+        if remove_collection_ids:
+            session.exec(
+                delete(SiteCollection).where(
+                    SiteCollection.site_id.in_(site_ids),
+                    SiteCollection.collection_id.in_(remove_collection_ids),
+                )
+            )
+        if remove_project_ids:
+            session.exec(
+                delete(SiteProject).where(
+                    SiteProject.site_id.in_(site_ids),
+                    SiteProject.project_id.in_(remove_project_ids),
+                )
+            )
+
+        if add_collection_ids:
+            existing_collection_pairs = set(
+                session.exec(
+                    select(SiteCollection.site_id, SiteCollection.collection_id).where(
+                        SiteCollection.site_id.in_(site_ids),
+                        SiteCollection.collection_id.in_(add_collection_ids),
+                    )
+                ).all()
+            )
+            for site_id in site_ids:
+                for collection_id in add_collection_ids:
+                    if (site_id, collection_id) not in existing_collection_pairs:
+                        session.add(SiteCollection(site_id=site_id, collection_id=collection_id))
+
+        if add_project_ids:
+            existing_project_pairs = set(
+                session.exec(
+                    select(SiteProject.site_id, SiteProject.project_id).where(
+                        SiteProject.site_id.in_(site_ids),
+                        SiteProject.project_id.in_(add_project_ids),
+                    )
+                ).all()
+            )
+            for site_id in site_ids:
+                for project_id in add_project_ids:
+                    if (site_id, project_id) not in existing_project_pairs:
+                        session.add(SiteProject(site_id=site_id, project_id=project_id))
 
         session.flush()
 

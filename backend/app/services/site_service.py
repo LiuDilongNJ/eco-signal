@@ -32,6 +32,7 @@ from app.schemas.site import (
 from app.services import access_scope_service, authorization_service, permission_service
 from app.services.authorization_policy import AuthorizationAction
 from app.services.batch_helpers import ensure_batch_updates, resolve_batch_records
+from app.services.link_option_helpers import build_collection_link_option_groups
 
 _SITE_EXPORT_COLUMNS = [
     CsvColumn("site_id"), CsvColumn("uuid"), CsvColumn("name"),
@@ -688,141 +689,82 @@ def get_site_link_options(
     name: str | None = None,
     other_project_name: str | None = None,
 ) -> SiteLinkOptionsResponse:
-    """Get grouped link options for the site link dialog."""
-    site = site_repository.get_site_with_relations(session, site_id)
-    if not site:
-        raise HTTPException(status_code=404, detail="Site not found")
+    """Get grouped link options for a single site."""
+    return get_sites_link_options(
+        session,
+        site_ids=[site_id],
+        current_user=current_user,
+        project_id=project_id,
+        name=name,
+        other_project_name=other_project_name,
+    )
+
+
+def get_sites_link_options(
+    session: Session,
+    site_ids: list[int],
+    current_user: User,
+    *,
+    project_id: int,
+    name: str | None = None,
+    other_project_name: str | None = None,
+) -> SiteLinkOptionsResponse:
+    """Get grouped link options with all/partial membership across one or more sites."""
+    unique_site_ids = list(dict.fromkeys(site_ids))
+    if not unique_site_ids:
+        raise HTTPException(status_code=422, detail="At least one site_id is required")
+    if len(unique_site_ids) > 500:
+        raise HTTPException(status_code=422, detail="At most 500 sites can be inspected at once")
+
+    existing_sites = site_repository.get_by_ids(session, unique_site_ids)
+    existing_site_map = {s.site_id: s for s in existing_sites if s.site_id is not None}
+    missing_site_ids = [sid for sid in unique_site_ids if sid not in existing_site_map]
+    if missing_site_ids:
+        detail = "Site not found" if len(unique_site_ids) == 1 else f"Site(s) not found: {missing_site_ids}"
+        raise HTTPException(status_code=404, detail=detail)
 
     project = project_repository.get(session, project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    selected_collection_ids = sorted({sc.collection_id for sc in (site.site_collections or [])})
-    selected_project_ids = sorted({sp.project_id for sp in (site.site_projects or [])})
-
     if not permission_service.is_admin(current_user):
-        has_site_read = any(
-            permission_service.has_resource_permission(
-                session,
-                current_user,
-                resource_type="site",
-                action="read",
-                collection_id=cid,
+        authz = authorization_service.evaluator(session, current_user, project_id)
+        detail = (
+            "No site:write permission on this site"
+            if len(unique_site_ids) == 1
+            else "No site:write permission on one or more sites"
+        )
+        for sid in unique_site_ids:
+            site_cols = frozenset(
+                sc.collection_id for sc in (existing_site_map[sid].site_collections or [])
             )
-            for cid in selected_collection_ids
-        )
+            authz.require(
+                AuthorizationAction.SITE_LINK,
+                authorization_service.AuthorizationSubject(site_cols),
+                detail=detail,
+            )
 
-        can_write_project = permission_service.has_resource_permission(
-            session,
-            current_user,
-            resource_type="project",
-            action="write",
-            project_id=project_id,
-        )
-        can_manage_project_collections = permission_service.has_resource_permission(
-            session,
-            current_user,
-            resource_type="collection",
-            action="write",
-            project_id=project_id,
-        )
-        if not can_write_project and not can_manage_project_collections:
-            raise HTTPException(status_code=403, detail="No write permission on target project")
-        if selected_collection_ids and not has_site_read:
-            raise HTTPException(status_code=403, detail="No permission to access this site")
-
-    current_collection_ids = set(project_repository.get_project_collection_ids(session, project_id))
-    manageable_user_id = None if permission_service.is_admin(current_user) else current_user.user_id
-
-    current_rows = project_repository.get_manageable_project_collection_rows(
+    collection_counts, project_counts = site_repository.get_collection_and_project_link_counts(
         session,
-        user_id=manageable_user_id,
-        exclude_project_id=None,
-        collection_name=name,
-        project_name=None,
+        unique_site_ids,
     )
-    current_collections: list[dict] = []
-    for pid, _pname, cid, cname in current_rows:
-        if pid != project_id:
-            continue
-        current_collections.append(
-            {
-                "collection_id": cid,
-                "name": cname,
-                "selected": cid in selected_collection_ids,
-            }
-        )
-
-    other_rows = project_repository.get_manageable_project_collection_rows(
+    total_count = len(unique_site_ids)
+    selected_project_ids = sorted(pid for pid, cnt in project_counts.items() if cnt >= total_count)
+    partial_project_ids = sorted(pid for pid, cnt in project_counts.items() if 0 < cnt < total_count)
+    payload = build_collection_link_option_groups(
         session,
-        user_id=manageable_user_id,
-        exclude_project_id=project_id,
-        collection_name=name,
-        project_name=other_project_name,
-    )
-
-    duplicates_map: dict[int, set[int]] = {}
-    for pid, _pname, cid, _cname in other_rows:
-        if cid in current_collection_ids:
-            continue
-        duplicates_map.setdefault(cid, set()).add(pid)
-
-    other_projects_map: dict[int, dict] = {}
-    for pid, pname, cid, cname in other_rows:
-        if cid in current_collection_ids:
-            continue
-        if pid not in other_projects_map:
-            other_projects_map[pid] = {
-                "project_id": pid,
-                "project_name": pname,
-                "collections": [],
-            }
-        other_projects_map[pid]["collections"].append(
-            {
-                "collection_id": cid,
-                "name": cname,
-                "selected": cid in selected_collection_ids,
-                "duplicate_project_ids": sorted(duplicates_map.get(cid, set())),
-            }
-        )
-    other_projects = list(other_projects_map.values())
-
-    manageable_collection_ids: list[int] | None = None
-    if not permission_service.is_admin(current_user):
-        manageable_collection_ids = permission_repository.get_accessible_collection_ids(
-            session,
-            current_user.user_id,
-            resource_type="collection",
-            action="write",
-        )
-    unassigned = project_repository.get_unassigned_collections(
-        session,
-        collection_ids=manageable_collection_ids,
+        user=current_user,
+        project=project,
+        project_id=project_id,
+        collection_counts=collection_counts,
+        total_count=total_count,
+        option_resource_type="site",
         name=name,
+        other_project_name=other_project_name,
     )
-    unassigned_collections = [
-        {
-            "collection_id": c.collection_id,
-            "name": c.name,
-            "selected": c.collection_id in selected_collection_ids,
-        }
-        for c in unassigned
-        if c.collection_id not in current_collection_ids
-    ]
-
-    return SiteLinkOptionsResponse.model_validate(
-        {
-            "current_project": {
-                "project_id": project.project_id,
-                "project_name": project.name,
-                "collections": current_collections,
-            },
-            "other_projects": other_projects,
-            "unassigned_collections": unassigned_collections,
-            "selected_collection_ids": selected_collection_ids,
-            "selected_project_ids": selected_project_ids,
-        }
-    )
+    payload["selected_project_ids"] = selected_project_ids
+    payload["partial_project_ids"] = partial_project_ids
+    return SiteLinkOptionsResponse.model_validate(payload)
 
 
 def update_site(session: Session, project_id: int | None, site_id: int, data: SiteUpdate, current_user: User) -> SitePublic:
@@ -917,18 +859,19 @@ def batch_update_sites(
     return len(unique_ids)
 
 
-def sync_site_collections(
+def _validate_site_link_mutation(
     session: Session,
     current_user: User,
+    *,
     project_id: int,
     site_ids: list[int],
-    collection_ids: list[int],
-    project_ids: list[int] | None = None,
-) -> None:
-    """Sync manageable collection and project bindings across multiple sites."""
+    target_collection_ids: list[int],
+    target_project_ids: list[int],
+) -> tuple[list[int], set[int], set[int]]:
+    """Validate target existence, current project membership, and site:write scopes."""
     normalized_site_ids = sorted(set(site_ids))
-    requested_collection_ids = sorted(set(collection_ids))
-    requested_project_ids = sorted(set(project_ids or []))
+    normalized_collection_ids = sorted(set(target_collection_ids))
+    normalized_project_ids = sorted(set(target_project_ids))
 
     if session.get(Project, project_id) is None:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -940,31 +883,33 @@ def sync_site_collections(
     if missing_site_ids:
         raise HTTPException(status_code=404, detail=f"Site(s) not found: {missing_site_ids}")
 
-    existing_collection_ids = set(
-        session.exec(
-            select(Collection.collection_id).where(
-                Collection.collection_id.in_(requested_collection_ids)
+    if normalized_collection_ids:
+        existing_collection_ids = set(
+            session.exec(
+                select(Collection.collection_id).where(
+                    Collection.collection_id.in_(normalized_collection_ids)
+                )
+            ).all()
+        )
+        missing_collection_ids = sorted(set(normalized_collection_ids) - existing_collection_ids)
+        if missing_collection_ids:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Collection(s) not found: {missing_collection_ids}",
             )
-        ).all()
-    )
-    missing_collection_ids = sorted(set(requested_collection_ids) - existing_collection_ids)
-    if missing_collection_ids:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Collection(s) not found: {missing_collection_ids}",
-        )
 
-    existing_project_ids = set(
-        session.exec(
-            select(Project.project_id).where(Project.project_id.in_(requested_project_ids))
-        ).all()
-    )
-    missing_project_ids = sorted(set(requested_project_ids) - existing_project_ids)
-    if missing_project_ids:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Project(s) not found: {missing_project_ids}",
+    if normalized_project_ids:
+        existing_project_ids = set(
+            session.exec(
+                select(Project.project_id).where(Project.project_id.in_(normalized_project_ids))
+            ).all()
         )
+        missing_project_ids = sorted(set(normalized_project_ids) - existing_project_ids)
+        if missing_project_ids:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Project(s) not found: {missing_project_ids}",
+            )
 
     project_site_collection_rows = session.exec(
         select(SiteCollection.site_id, SiteCollection.collection_id)
@@ -977,7 +922,7 @@ def sync_site_collections(
             SiteCollection.site_id.in_(normalized_site_ids),
         )
     ).all()
-    site_collection_ids_in_current_project = {
+    site_collection_ids_in_current_project: dict[int, set[int]] = {
         site_id: set() for site_id in normalized_site_ids
     }
     for site_id, collection_id in project_site_collection_rows:
@@ -1004,19 +949,17 @@ def sync_site_collections(
         collection_project_map.setdefault(linked_collection_id, set()).add(linked_project_id)
 
     if permission_service.is_admin(current_user):
-        manageable_collection_ids = set(
-            session.exec(select(Collection.collection_id)).all()
-        )
-        manageable_project_ids = set(
-            session.exec(select(Project.project_id)).all()
-        )
+        manageable_collection_ids = set(session.exec(select(Collection.collection_id)).all())
+        manageable_project_ids = set(session.exec(select(Project.project_id)).all())
     else:
-        site_write_scopes = set(permission_repository.get_effective_collection_scopes(
-            session,
-            current_user.user_id,
-            resource_type="site",
-            action="write",
-        ))
+        site_write_scopes = set(
+            permission_repository.get_effective_collection_scopes(
+                session,
+                current_user.user_id,
+                resource_type="site",
+                action="write",
+            )
+        )
         manageable_collection_ids = {collection_id for _, collection_id in site_write_scopes}
         manageable_project_ids = {
             candidate_project_id
@@ -1044,7 +987,7 @@ def sync_site_collections(
 
         disallowed_collection_ids = sorted(
             collection_id
-            for collection_id in requested_collection_ids
+            for collection_id in normalized_collection_ids
             if not any(
                 (candidate_project_id, collection_id) in site_write_scopes
                 for candidate_project_id in collection_project_map.get(collection_id, set())
@@ -1056,12 +999,37 @@ def sync_site_collections(
                 detail=f"No site:write permission on collection(s): {disallowed_collection_ids}",
             )
 
-        disallowed_project_ids = sorted(set(requested_project_ids) - manageable_project_ids)
+        disallowed_project_ids = sorted(set(normalized_project_ids) - manageable_project_ids)
         if disallowed_project_ids:
             raise HTTPException(
                 status_code=403,
                 detail=f"No site:write permission on project(s): {disallowed_project_ids}",
             )
+
+    return normalized_site_ids, manageable_collection_ids, manageable_project_ids
+
+
+def sync_site_collections(
+    session: Session,
+    current_user: User,
+    project_id: int,
+    site_ids: list[int],
+    collection_ids: list[int],
+    project_ids: list[int] | None = None,
+) -> None:
+    """Sync manageable collection and project bindings across multiple sites."""
+    requested_collection_ids = sorted(set(collection_ids))
+    requested_project_ids = sorted(set(project_ids or []))
+    normalized_site_ids, manageable_collection_ids, manageable_project_ids = (
+        _validate_site_link_mutation(
+            session,
+            current_user,
+            project_id=project_id,
+            site_ids=site_ids,
+            target_collection_ids=requested_collection_ids,
+            target_project_ids=requested_project_ids,
+        )
+    )
 
     site_repository.sync_collection_and_project_links(
         session,
@@ -1072,6 +1040,53 @@ def sync_site_collections(
         requested_project_ids=requested_project_ids,
     )
     session.commit()
+
+
+def patch_site_collections(
+    session: Session,
+    current_user: User,
+    project_id: int,
+    site_ids: list[int],
+    *,
+    add_collection_ids: list[int],
+    remove_collection_ids: list[int],
+    add_project_ids: list[int],
+    remove_project_ids: list[int],
+) -> int:
+    """Incrementally add/remove collection and project links for multiple sites."""
+    norm_add_collections = sorted(set(add_collection_ids))
+    norm_remove_collections = sorted(set(remove_collection_ids))
+    norm_add_projects = sorted(set(add_project_ids))
+    norm_remove_projects = sorted(set(remove_project_ids))
+    target_collection_ids = sorted(set(norm_add_collections) | set(norm_remove_collections))
+    target_project_ids = sorted(set(norm_add_projects) | set(norm_remove_projects))
+
+    if not (target_collection_ids or target_project_ids):
+        raise HTTPException(status_code=422, detail="At least one add or remove list must be non-empty")
+
+    normalized_site_ids, _manageable_cols, _manageable_projs = _validate_site_link_mutation(
+        session,
+        current_user,
+        project_id=project_id,
+        site_ids=site_ids,
+        target_collection_ids=target_collection_ids,
+        target_project_ids=target_project_ids,
+    )
+
+    try:
+        site_repository.patch_collection_and_project_links(
+            session,
+            site_ids=normalized_site_ids,
+            add_collection_ids=norm_add_collections,
+            remove_collection_ids=norm_remove_collections,
+            add_project_ids=norm_add_projects,
+            remove_project_ids=norm_remove_projects,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(normalized_site_ids)
 
 
 def delete_site(session: Session, site_id: int, current_user: User, project_id: int | None = None) -> None:

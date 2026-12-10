@@ -341,3 +341,168 @@ class TestSyncMediaCollections:
             select(MediaCollection.collection_id).where(MediaCollection.media_id == media.media_id)
         ).all()
         assert rows == []
+
+
+class TestPatchMediaCollectionLinks:
+    """Tests for PATCH /media-collection-links."""
+
+    def test_patch_media_collection_links_preserves_unmentioned_and_updates_delta(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        """Incremental PATCH adds/removes target collections without erasing existing distinct links."""
+        project = create_test_project(db)
+        other_project = create_test_project(db)
+        col1 = create_test_collection(db)
+        col2 = create_test_collection(db)
+        col3 = create_test_collection(db)
+        col_removable = create_test_collection(db)
+        col_other_proj = create_test_collection(db)
+        for col in (col1, col2, col3, col_removable):
+            link_collection_to_project(db, project.project_id, col.collection_id)
+        link_collection_to_project(db, other_project.project_id, col_other_proj.collection_id)
+
+        media_a = create_test_media(db, col1.collection_id)
+        media_b = create_test_media(db, col2.collection_id)
+        db.add(MediaCollection(media_id=media_a.media_id, collection_id=col_removable.collection_id, added_by=1))
+        db.add(MediaCollection(media_id=media_a.media_id, collection_id=col_other_proj.collection_id, added_by=1))
+        db.add(MediaCollection(media_id=media_b.media_id, collection_id=col_removable.collection_id, added_by=1))
+        db.commit()
+
+        r = client.patch(
+            f"{settings.API_V1_STR}/media-collection-links",
+            headers=superuser_token_headers,
+            params={"project_id": project.project_id},
+            json={
+                "media_ids": [media_a.media_id, media_b.media_id],
+                "add_collection_ids": [col1.collection_id, col3.collection_id],
+                "remove_collection_ids": [col_removable.collection_id],
+            },
+        )
+        assert r.status_code == 200, r.json()
+        assert r.json()["data"] == {"updated_count": 2}
+
+        media_a_cols = db.exec(
+            select(MediaCollection.collection_id).where(MediaCollection.media_id == media_a.media_id)
+        ).all()
+        assert sorted(media_a_cols) == sorted(
+            [col1.collection_id, col3.collection_id, col_other_proj.collection_id]
+        )
+
+        media_b_cols = db.exec(
+            select(MediaCollection.collection_id).where(MediaCollection.media_id == media_b.media_id)
+        ).all()
+        assert sorted(media_b_cols) == sorted([col1.collection_id, col2.collection_id, col3.collection_id])
+
+    def test_patch_media_collection_links_permission_and_validation(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        """Validates 422 empty/overlap, 400 missing collection, and 403 unauthorized scope."""
+        user, headers = create_user_with_headers(db, client)
+        project = create_test_project(db)
+        col_allowed = create_test_collection(db)
+        col_forbidden = create_test_collection(db)
+        link_collection_to_project(db, project.project_id, col_allowed.collection_id)
+        link_collection_to_project(db, project.project_id, col_forbidden.collection_id)
+        media = create_test_media(db, col_allowed.collection_id, creator_id=user.user_id)
+        grant_permission(
+            db,
+            user.user_id,
+            "media",
+            "write",
+            project_id=project.project_id,
+            collection_id=col_allowed.collection_id,
+        )
+
+        empty_resp = client.patch(
+            f"{settings.API_V1_STR}/media-collection-links",
+            headers=superuser_token_headers,
+            params={"project_id": project.project_id},
+            json={"media_ids": [media.media_id]},
+        )
+        assert empty_resp.status_code == 422
+
+        overlap_resp = client.patch(
+            f"{settings.API_V1_STR}/media-collection-links",
+            headers=superuser_token_headers,
+            params={"project_id": project.project_id},
+            json={
+                "media_ids": [media.media_id],
+                "add_collection_ids": [col_allowed.collection_id],
+                "remove_collection_ids": [col_allowed.collection_id],
+            },
+        )
+        assert overlap_resp.status_code == 422
+
+        forbidden_resp = client.patch(
+            f"{settings.API_V1_STR}/media-collection-links",
+            headers=headers,
+            params={"project_id": project.project_id},
+            json={
+                "media_ids": [media.media_id],
+                "add_collection_ids": [col_forbidden.collection_id],
+            },
+        )
+        assert forbidden_resp.status_code == 403
+
+        missing_col_resp = client.patch(
+            f"{settings.API_V1_STR}/media-collection-links",
+            headers=superuser_token_headers,
+            params={"project_id": project.project_id},
+            json={"media_ids": [media.media_id], "add_collection_ids": [999999]},
+        )
+        assert missing_col_resp.status_code == 400
+
+
+class TestBatchMediaCollectionOptions:
+    """Tests for GET /media/collection-options."""
+
+    def test_get_batch_media_collection_options_returns_selected_partial_and_media_write_scope(
+        self, client: TestClient, db: Session
+    ) -> None:
+        """Users with media:write see writable collections and accurate full/partial counts."""
+        user, headers = create_user_with_headers(db, client)
+        project = create_test_project(db, name="Batch Media Project")
+        other_project = create_test_project(db, name="Other Writable Project")
+        col_shared = create_test_collection(db, name="Shared Media Col")
+        col_partial = create_test_collection(db, name="Partial Media Col")
+        col_target = create_test_collection(db, name="Target Other Col")
+        link_collection_to_project(db, project.project_id, col_shared.collection_id)
+        link_collection_to_project(db, project.project_id, col_partial.collection_id)
+        link_collection_to_project(db, other_project.project_id, col_target.collection_id)
+
+        media_a = create_test_media(db, col_shared.collection_id, creator_id=user.user_id)
+        media_b = create_test_media(db, col_shared.collection_id, creator_id=user.user_id)
+        db.add(MediaCollection(media_id=media_a.media_id, collection_id=col_partial.collection_id, added_by=1))
+        db.commit()
+
+        grant_permission(
+            db,
+            user.user_id,
+            "media",
+            "write",
+            project_id=project.project_id,
+            collection_id=col_shared.collection_id,
+        )
+        grant_permission(
+            db,
+            user.user_id,
+            "media",
+            "write",
+            project_id=other_project.project_id,
+            collection_id=col_target.collection_id,
+        )
+
+        r = client.get(
+            f"{settings.API_V1_STR}/media/collection-options",
+            headers=headers,
+            params={
+                "project_id": project.project_id,
+                "media_ids": f"{media_a.media_id},{media_b.media_id}",
+            },
+        )
+        assert r.status_code == 200, r.json()
+        data = r.json()["data"]
+        assert data["total_count"] == 2
+        assert data["selected_collection_ids"] == [col_shared.collection_id]
+        assert data["partial_collection_ids"] == [col_partial.collection_id]
+        assert [c["collection_id"] for c in data["other_projects"][0]["collections"]] == [col_target.collection_id]

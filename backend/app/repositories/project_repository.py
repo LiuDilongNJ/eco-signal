@@ -173,13 +173,16 @@ class ProjectRepository(BaseRepository[Project, ProjectCreate, ProjectUpdate]):
 
         return union(project_write_query, collection_write_query)
 
-    def _build_manageable_project_collection_scopes_subquery(self, user_id: int):
+    def _build_manageable_project_collection_scopes_subquery(
+        self,
+        user_id: int,
+        resource_type: str = "collection",
+    ):
         """
         Build project-local collection scopes manageable by the user.
 
-        The effective permission view expands project:write to every collection in
-        that project, while keeping collection:write scoped to that single
-        project-collection path.
+        The effective permission view expands higher scopes (project:write /
+        collection:write) down to each resource write action.
         """
         return (
             select(
@@ -189,7 +192,7 @@ class ProjectRepository(BaseRepository[Project, ProjectCreate, ProjectUpdate]):
             .where(
                 UserEffectivePermission.user_id == user_id,
                 UserEffectivePermission.scope_type == "project_collection",
-                UserEffectivePermission.resource_type == "collection",
+                UserEffectivePermission.resource_type == resource_type,
                 UserEffectivePermission.action == "write",
             )
             .distinct()
@@ -309,6 +312,7 @@ class ProjectRepository(BaseRepository[Project, ProjectCreate, ProjectUpdate]):
         session: Session,
         *,
         user_id: int | None = None,
+        resource_type: str = "collection",
         exclude_project_id: int | None = None,
         collection_name: str | None = None,
         project_name: str | None = None,
@@ -332,7 +336,8 @@ class ProjectRepository(BaseRepository[Project, ProjectCreate, ProjectUpdate]):
 
         if user_id is not None:
             manageable_scopes = self._build_manageable_project_collection_scopes_subquery(
-                user_id
+                user_id,
+                resource_type=resource_type,
             ).subquery()
             statement = statement.join(
                 manageable_scopes,

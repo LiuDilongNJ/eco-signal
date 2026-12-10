@@ -8,8 +8,8 @@ import { LinkSiteToCollectionsDrawer } from "./LinkSiteToCollectionsDrawer"
 
 vi.mock("@/api/endpoints/sites", () => ({
     sitesApi: {
-        getLinkOptions: vi.fn(),
-        updateSiteCollections: vi.fn(),
+        getBatchLinkOptions: vi.fn(),
+        patchSiteCollections: vi.fn(),
     },
 }))
 
@@ -23,20 +23,23 @@ function addOverlayRoot() {
     return overlay
 }
 
-function linkOptions(siteId: number) {
+function batchLinkOptions() {
     return {
         code: 0,
         message: "ok",
         data: {
-            selected_collection_ids: siteId === 1 ? [10, 11] : [10],
+            total_count: 2,
+            selected_collection_ids: [10],
+            partial_collection_ids: [11],
             selected_project_ids: [7],
+            partial_project_ids: [],
             current_project: {
                 project_id: 7,
                 project_name: "Wetlands",
                 collections: [
-                    { collection_id: 10, name: "Wetland" },
-                    { collection_id: 11, name: "Forest" },
-                    { collection_id: 12, name: "Desert" },
+                    { collection_id: 10, name: "Wetland", selected: true, partial: false },
+                    { collection_id: 11, name: "Forest", selected: false, partial: true },
+                    { collection_id: 12, name: "Desert", selected: false, partial: false },
                 ],
             },
         },
@@ -47,18 +50,23 @@ describe("LinkSiteToCollectionsDrawer", () => {
     beforeEach(() => {
         vi.clearAllMocks()
         addOverlayRoot()
-        vi.mocked(sitesApi.getLinkOptions).mockImplementation(async (siteId: number) => linkOptions(siteId))
-        vi.mocked(sitesApi.updateSiteCollections).mockResolvedValue({ code: 0, message: "ok", data: null })
+        vi.mocked(sitesApi.getBatchLinkOptions).mockResolvedValue(batchLinkOptions())
+        vi.mocked(sitesApi.patchSiteCollections).mockResolvedValue({
+            code: 0,
+            message: "ok",
+            data: { updated_count: 2 },
+        })
     })
 
-    it("shows a bracketed check for a partially linked collection and ignores it on save", async () => {
+    it("shows a bracketed check for a partially linked collection and sends no PATCH when saved unchanged", async () => {
+        const onClose = vi.fn()
         render(
             <MemoryRouter>
                 <LinkSiteToCollectionsDrawer
                     open
                     siteIds={[1, 2]}
                     projectId={7}
-                    onClose={vi.fn()}
+                    onClose={onClose}
                     onSuccess={vi.fn()}
                 />
             </MemoryRouter>,
@@ -71,19 +79,12 @@ describe("LinkSiteToCollectionsDrawer", () => {
         fireEvent.click(screen.getByRole("button", { name: "Save" }))
 
         await waitFor(() => {
-            expect(sitesApi.updateSiteCollections).toHaveBeenCalledTimes(2)
+            expect(onClose).toHaveBeenCalledTimes(1)
         })
-        expect(sitesApi.updateSiteCollections).toHaveBeenCalledWith([1], 7, {
-            collection_ids: [10, 11],
-            project_ids: [7],
-        })
-        expect(sitesApi.updateSiteCollections).toHaveBeenCalledWith([2], 7, {
-            collection_ids: [10],
-            project_ids: [7],
-        })
+        expect(sitesApi.patchSiteCollections).not.toHaveBeenCalled()
     })
 
-    it("links every selected site after the partial mark is clicked", async () => {
+    it("sends only added/removed IDs when adding a new collection without touching partial links", async () => {
         render(
             <MemoryRouter>
                 <LinkSiteToCollectionsDrawer
@@ -96,13 +97,43 @@ describe("LinkSiteToCollectionsDrawer", () => {
             </MemoryRouter>,
         )
 
-        fireEvent.click(await screen.findByRole("checkbox", { name: "Forest. Some selected sites are linked" }))
+        const desert = await screen.findByRole("checkbox", { name: "Desert" })
+        fireEvent.click(desert)
         fireEvent.click(screen.getByRole("button", { name: "Save" }))
 
         await waitFor(() => {
-            expect(sitesApi.updateSiteCollections).toHaveBeenCalledWith([1, 2], 7, {
-                collection_ids: [10, 11],
-                project_ids: [7],
+            expect(sitesApi.patchSiteCollections).toHaveBeenCalledWith([1, 2], 7, {
+                add_collection_ids: [12],
+                remove_collection_ids: [],
+                add_project_ids: [],
+                remove_project_ids: [],
+            })
+        })
+    })
+
+    it("assigns or unassigns a partial collection across all selected sites on click", async () => {
+        render(
+            <MemoryRouter>
+                <LinkSiteToCollectionsDrawer
+                    open
+                    siteIds={[1, 2]}
+                    projectId={7}
+                    onClose={vi.fn()}
+                    onSuccess={vi.fn()}
+                />
+            </MemoryRouter>,
+        )
+
+        const partialControl = await screen.findByRole("checkbox", { name: "Forest. Some selected sites are linked" })
+        fireEvent.click(partialControl)
+        fireEvent.click(screen.getByRole("button", { name: "Save" }))
+
+        await waitFor(() => {
+            expect(sitesApi.patchSiteCollections).toHaveBeenCalledWith([1, 2], 7, {
+                add_collection_ids: [11],
+                remove_collection_ids: [],
+                add_project_ids: [],
+                remove_project_ids: [],
             })
         })
     })

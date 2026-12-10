@@ -229,11 +229,38 @@ class SiteCollectionSyncRequest(SQLModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class SiteCollectionPatchRequest(SQLModel):
+    """Schema for incrementally adding/removing site collection and project links."""
+    site_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    add_collection_ids: list[PositiveInt] = Field(default_factory=list)
+    remove_collection_ids: list[PositiveInt] = Field(default_factory=list)
+    add_project_ids: list[PositiveInt] = Field(default_factory=list)
+    remove_project_ids: list[PositiveInt] = Field(default_factory=list)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_patch_payload(self) -> "SiteCollectionPatchRequest":
+        if not (
+            self.add_collection_ids
+            or self.remove_collection_ids
+            or self.add_project_ids
+            or self.remove_project_ids
+        ):
+            raise ValueError("At least one add or remove list must be non-empty")
+        if set(self.add_collection_ids) & set(self.remove_collection_ids):
+            raise ValueError("add_collection_ids and remove_collection_ids cannot overlap")
+        if set(self.add_project_ids) & set(self.remove_project_ids):
+            raise ValueError("add_project_ids and remove_project_ids cannot overlap")
+        return self
+
+
 class SiteLinkCollectionItem(SQLModel):
     """Collection item used by site-link dialog."""
     collection_id: int
     name: str
     selected: bool = False
+    partial: bool = False
     duplicate_project_ids: list[int] = Field(default_factory=list)
 
 
@@ -253,11 +280,14 @@ class SiteLinkOtherProject(SQLModel):
 
 class SiteLinkOptionsResponse(SQLModel):
     """Response schema for site-link dialog options."""
+    total_count: int = 1
     current_project: SiteLinkCurrentProject
     other_projects: list[SiteLinkOtherProject] = Field(default_factory=list)
     unassigned_collections: list[SiteLinkCollectionItem] = Field(default_factory=list)
     selected_collection_ids: list[int] = Field(default_factory=list)
+    partial_collection_ids: list[int] = Field(default_factory=list)
     selected_project_ids: list[int] = Field(default_factory=list)
+    partial_project_ids: list[int] = Field(default_factory=list)
 
 
 class IucnGetOption(SQLModel):

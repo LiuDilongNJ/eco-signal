@@ -14,6 +14,7 @@ from app.schemas.response import ApiResponse, PagedApiResponse, api_success
 from app.schemas.site import (
     IucnGetOptionsResponse,
     SiteBatchUpdateRequest,
+    SiteCollectionPatchRequest,
     SiteCollectionSyncRequest,
     SiteCreate,
     SiteCreateResponse,
@@ -29,6 +30,7 @@ from app.services import (
     tabular_import_service,
 )
 from app.services.authorization_policy import AuthorizationAction
+from app.services.batch_helpers import parse_positive_int_csv
 from app.utils import parse_range, parse_uuid
 
 router = APIRouter(prefix="/sites", tags=["站点 / sites"])
@@ -380,6 +382,66 @@ def list_sites(
         **filters,
     )
     return result
+
+
+@router.get(
+    "/collection-options",
+    response_model=ApiResponse[SiteLinkOptionsResponse],
+    summary="批量获取站点关联弹窗数据 / Get Batch Site Link Options",
+)
+def get_batch_site_link_options(
+    session: SessionDep,
+    current_user: CurrentUser,
+    project_id: int = Query(..., description="当前项目 ID（必填） / Current project ID (required)"),
+    site_ids: str = Query(..., description="站点 ID 列表（逗号分隔） / Site IDs (comma-separated)"),
+    name: Optional[str] = Query(default=None, description="按集合名称搜索 / Search by collection name"),
+    other_project_name: Optional[str] = Query(default=None, description="按其他项目名称搜索 / Search by other project name"),
+) -> Any:
+    """
+    批量获取多个站点的关联弹窗聚合选项及全量/部分关联状态。
+    Get grouped link options with full and partial link membership across multiple sites.
+    """
+    parsed_site_ids = parse_positive_int_csv(site_ids, "site_ids")
+    data = site_service.get_sites_link_options(
+        session,
+        site_ids=parsed_site_ids,
+        current_user=current_user,
+        project_id=project_id,
+        name=name,
+        other_project_name=other_project_name,
+    )
+    return api_success(data=data)
+
+
+@router.patch(
+    "/collections",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="增量更新站点集合关联 / Incrementally Patch Site Collections",
+)
+def patch_site_collections(
+    session: SessionDep,
+    current_user: CurrentUser,
+    payload: SiteCollectionPatchRequest,
+    project_id: int = Query(..., description="当前项目 ID（必填） / Current project ID (required)"),
+) -> Any:
+    """
+    非破坏性增量增删多个站点的集合与项目关联，未提及的已有链接保持不变。
+    Incrementally add or remove collection and project links for multiple sites without disturbing unmentioned links.
+    """
+    updated_count = site_service.patch_site_collections(
+        session,
+        current_user=current_user,
+        project_id=project_id,
+        site_ids=payload.site_ids,
+        add_collection_ids=payload.add_collection_ids,
+        remove_collection_ids=payload.remove_collection_ids,
+        add_project_ids=payload.add_project_ids,
+        remove_project_ids=payload.remove_project_ids,
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated links for {updated_count} site(s)",
+    )
 
 
 @router.get(

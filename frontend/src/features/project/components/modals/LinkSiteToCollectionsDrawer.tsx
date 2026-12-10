@@ -3,39 +3,33 @@
  * - 勾选项目：同时勾选该项目下全部集合；项目级关联（site_project）覆盖未来新建集合。
  * - 勾选/取消集合：若某项目下全部集合已勾选则勾选项目；若取消任一集合则取消项目勾选。
  * - 取消项目：同时取消该项目下全部集合勾选。
- * - 多选时，只有部分站点已关联的项目/集合显示为圆括号中的勾。不点击则更新时忽略该项；
+ * - 多选时，只有部分站点已关联的项目/集合显示为括号内的勾。不点击则增量更新时忽略该项，原有关联保持不变；
  *   点击在“全部关联”和“全部取消”之间循环，若原本是部分关联，再点一次回到忽略。
  */
 
 import { useEffect, useState } from "react"
-import { Button, ConfigProvider, Space, Checkbox, Collapse, message, Tooltip } from "@/components/ui"
-import { LoadingState } from "@/components/ui"
-import { FormDrawer } from "@/components/ui"
-
-import { CustomScrollArea } from "@/components/ui"
+import { Button, Collapse, ConfigProvider, CustomScrollArea, FormDrawer, LoadingState, Space, message } from "@/components/ui"
 import { ChevronDown, Folder } from "lucide-react"
 
 import { useAppStore } from "@/store/useAppStore"
 import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
 import { sitesApi } from "../../../../api/endpoints/sites"
 import { isSuccessfulDrawerResponse } from "./utils/isSuccessfulDrawerResponse"
+import { LinkChoiceControl } from "./LinkChoiceControl"
 import {
+    buildCollectionLinkTree,
+    buildLinkPatchDelta,
     cascadeCollectionChoices,
-    choicesFromMembership,
+    choicesFromBatchOptionIds,
     cycleLinkChoice,
-    groupSiteLinkUpdates,
     projectChoiceFromCollections,
     type LinkChoice,
-    type SiteLinkSnapshot,
+    type ProjectTreeItem,
+    type RawLinkOptionsData,
 } from "./linkSiteSelection"
 import "./styles/LinkCollectionsDrawer.css"
 
 const { Panel } = Collapse
-interface ProjectTreeItem {
-    id: number
-    name: string
-    collections: { id: number; name: string }[]
-}
 
 function syncProjectCollectionSelection(
     tree: ProjectTreeItem[],
@@ -63,91 +57,6 @@ function syncProjectCollectionSelection(
     }
 }
 
-interface LinkOptionData {
-    selected_collection_ids?: number[]
-    selected_project_ids?: number[]
-    current_project?: LinkOptionProject
-    other_projects?: LinkOptionProject[]
-    unassigned_collections?: LinkOptionCollection[]
-    options?: {
-        current_project?: LinkOptionProject
-        other_projects?: LinkOptionProject[]
-        unassigned_collections?: LinkOptionCollection[]
-    }
-}
-
-interface LinkOptionProject {
-    project_id?: number
-    id?: number
-    project_name?: string
-    name?: string
-    collections?: LinkOptionCollection[]
-}
-
-interface LinkOptionCollection {
-    collection_id?: number
-    id?: number
-    name?: string
-    selected?: boolean
-}
-
-function collectionIdOf(collection: LinkOptionCollection): number {
-    return Number(collection.collection_id || collection.id)
-}
-
-function readSiteLinkSnapshot(siteId: number, data: LinkOptionData): SiteLinkSnapshot {
-    const options = data.options || data
-    const collectionIds = new Set<number>(data.selected_collection_ids || [])
-    const projectIds = new Set<number>(data.selected_project_ids || [])
-    const collect = (collections: LinkOptionCollection[] | undefined) => {
-        for (const collection of collections || []) {
-            if (collection.selected) collectionIds.add(collectionIdOf(collection))
-        }
-    }
-    collect(options.current_project?.collections)
-    for (const project of options.other_projects || []) collect(project.collections)
-    collect(options.unassigned_collections)
-    return {
-        siteId,
-        collectionIds: Array.from(collectionIds),
-        projectIds: Array.from(projectIds),
-    }
-}
-
-function LinkChoiceControl({
-    choice,
-    label,
-    onCycle,
-}: {
-    choice: LinkChoice
-    label: string
-    onCycle: () => void
-}) {
-    if (choice === "keep") {
-        return (
-            <Tooltip title="Some selected sites are linked. Leave this unchanged, or click to link all and click again to unlink all.">
-                <button
-                    type="button"
-                    className="link-partial-choice"
-                    role="checkbox"
-                    aria-checked="mixed"
-                    aria-label={`${label}. Some selected sites are linked`}
-                    onClick={onCycle}
-                >
-                    (<span aria-hidden="true">✓</span>)
-                </button>
-            </Tooltip>
-        )
-    }
-    return (
-        <Checkbox
-            checked={choice === "all"}
-            aria-label={label}
-            onChange={onCycle}
-        />
-    )
-}
-
 interface LinkSiteToCollectionsDrawerProps {
     open: boolean
     siteIds: number[]
@@ -168,7 +77,6 @@ export function LinkSiteToCollectionsDrawer({
     const [loading, setLoading] = useState(false)
     const [saving, setSaving] = useState(false)
     const [treeData, setTreeData] = useState<ProjectTreeItem[]>([])
-    const [siteSnapshots, setSiteSnapshots] = useState<SiteLinkSnapshot[]>([])
     const [collectionChoices, setCollectionChoices] = useState<Record<number, LinkChoice>>({})
     const [projectChoices, setProjectChoices] = useState<Record<number, LinkChoice>>({})
     const [initialCollectionChoices, setInitialCollectionChoices] = useState<Record<number, LinkChoice>>({})
@@ -181,99 +89,57 @@ export function LinkSiteToCollectionsDrawer({
     useEffect(() => {
         if (!open || !siteKey || !projectId) return
         let cancelled = false
+        const requestIds = siteKey.split(",").map(Number)
 
         const fetchData = async () => {
             setLoading(true)
             try {
-                const responses = await Promise.all(
-                    targetSiteIds.map(async (siteId) => {
-                        const res = await sitesApi.getLinkOptions(siteId, { project_id: Number(projectId) })
-                        return { siteId, res }
-                    }),
-                )
+                const res = await sitesApi.getBatchLinkOptions(requestIds, { project_id: Number(projectId) })
                 if (cancelled) return
 
-                const failed = responses.find((item) => item.res.code !== 0 && item.res.code !== 200)
-                if (failed) {
-                    message.error(failed.res.message || "Failed to load link data")
+                if (res.code !== 0 && res.code !== 200) {
+                    message.error(res.message || "Failed to load link data")
                     setTreeData([])
-                    setSiteSnapshots([])
                     return
                 }
 
-                const snapshots = responses.map((item) =>
-                    readSiteLinkSnapshot(item.siteId, (item.res.data || {}) as LinkOptionData),
+                const rawData = (res.data || {}) as RawLinkOptionsData
+                const parsed = buildCollectionLinkTree(rawData)
+                const allCollectionIds = parsed.treeData.flatMap((project) =>
+                    project.collections.map((collection) => collection.id),
                 )
-                const firstData = (responses[0]?.res.data || {}) as LinkOptionData
-                const options = firstData.options || firstData
-                const newTreeData: ProjectTreeItem[] = []
-                const processCollections = (cols: LinkOptionCollection[] | undefined) =>
-                    (cols || []).map((collection) => ({
-                        id: collectionIdOf(collection),
-                        name: String(collection.name ?? ""),
-                    }))
+                const allProjectIds = parsed.treeData
+                    .filter((project) => project.id > 0)
+                    .map((project) => project.id)
 
-                if (options.current_project) {
-                    const currentProject = options.current_project
-                    newTreeData.push({
-                        id: Number(currentProject.project_id || currentProject.id),
-                        name: `Current Project: ${currentProject.project_name || currentProject.name}`,
-                        collections: processCollections(currentProject.collections),
-                    })
-                }
-                for (const project of options.other_projects || []) {
-                    newTreeData.push({
-                        id: Number(project.project_id || project.id),
-                        name: String(project.project_name || project.name || ""),
-                        collections: processCollections(project.collections),
-                    })
-                }
-                if (options.unassigned_collections && options.unassigned_collections.length > 0) {
-                    newTreeData.push({
-                        id: -2,
-                        name: "Unassigned Collections",
-                        collections: processCollections(options.unassigned_collections),
-                    })
-                }
+                let nextCollectionChoices = choicesFromBatchOptionIds(
+                    allCollectionIds,
+                    parsed.selectedCollectionIds,
+                    parsed.partialCollectionIds,
+                )
+                let nextProjectChoices = choicesFromBatchOptionIds(
+                    allProjectIds,
+                    parsed.selectedProjectIds,
+                    parsed.partialProjectIds,
+                )
 
-                const collectionCounts = new Map<number, number>()
-                const projectCounts = new Map<number, number>()
-                for (const snapshot of snapshots) {
-                    for (const id of snapshot.collectionIds) {
-                        collectionCounts.set(id, (collectionCounts.get(id) ?? 0) + 1)
-                    }
-                    for (const id of snapshot.projectIds) {
-                        projectCounts.set(id, (projectCounts.get(id) ?? 0) + 1)
-                    }
-                }
-
-                const collectionIds = newTreeData.flatMap((project) => project.collections.map((collection) => collection.id))
-                const projectIds = newTreeData.filter((project) => project.id > 0).map((project) => project.id)
-                let nextCollectionChoices = choicesFromMembership(collectionIds, collectionCounts, snapshots.length)
-                let nextProjectChoices = choicesFromMembership(projectIds, projectCounts, snapshots.length)
-
-                if (snapshots.length === 1) {
+                if (requestIds.length === 1) {
                     const synced = syncProjectCollectionSelection(
-                        newTreeData,
-                        snapshots[0]?.collectionIds ?? [],
-                        snapshots[0]?.projectIds ?? [],
+                        parsed.treeData,
+                        parsed.selectedCollectionIds,
+                        parsed.selectedProjectIds,
                     )
-                    nextCollectionChoices = Object.fromEntries(
-                        collectionIds.map((id) => [id, synced.collectionIds.includes(id) ? "all" : "none"]),
-                    )
-                    nextProjectChoices = Object.fromEntries(
-                        projectIds.map((id) => [id, synced.projectIds.includes(id) ? "all" : "none"]),
-                    )
+                    nextCollectionChoices = choicesFromBatchOptionIds(allCollectionIds, synced.collectionIds, [])
+                    nextProjectChoices = choicesFromBatchOptionIds(allProjectIds, synced.projectIds, [])
                 }
 
-                setTreeData(newTreeData)
-                setSiteSnapshots(snapshots)
+                setTreeData(parsed.treeData)
                 setCollectionChoices(nextCollectionChoices)
                 setProjectChoices(nextProjectChoices)
                 setInitialCollectionChoices(nextCollectionChoices)
                 setInitialProjectChoices(nextProjectChoices)
                 setActiveKeys(
-                    newTreeData
+                    parsed.treeData
                         .filter((project) => {
                             const projectLinked = project.id > 0 && nextProjectChoices[project.id] !== "none"
                             const collectionLinked = project.collections.some(
@@ -341,25 +207,35 @@ export function LinkSiteToCollectionsDrawer({
     }
 
     const handleSave = async () => {
-        if (targetSiteIds.length === 0 || siteSnapshots.length === 0 || !projectId || loading) return
+        if (targetSiteIds.length === 0 || !projectId || loading) return
+        const allCollectionIds = treeData.flatMap((project) =>
+            project.collections.map((collection) => collection.id),
+        )
+        const allProjectIds = treeData.filter((project) => project.id > 0).map((project) => project.id)
+        const collectionDelta = buildLinkPatchDelta(initialCollectionChoices, collectionChoices, allCollectionIds)
+        const projectDelta = buildLinkPatchDelta(initialProjectChoices, projectChoices, allProjectIds)
+
+        if (
+            collectionDelta.addIds.length === 0 &&
+            collectionDelta.removeIds.length === 0 &&
+            projectDelta.addIds.length === 0 &&
+            projectDelta.removeIds.length === 0
+        ) {
+            onClose()
+            return
+        }
+
         setSaving(true)
         try {
-            const groups = groupSiteLinkUpdates(
-                siteSnapshots,
-                collectionChoices,
-                projectChoices,
-                treeData.flatMap((project) => project.collections.map((collection) => collection.id)),
-                treeData.filter((project) => project.id > 0).map((project) => project.id),
-            )
-            for (const group of groups) {
-                const res = await sitesApi.updateSiteCollections(group.siteIds, Number(projectId), {
-                    collection_ids: group.collectionIds,
-                    project_ids: group.projectIds,
-                })
-                if (!isSuccessfulDrawerResponse(res.code, res.message)) {
-                    message.error(res.message || "Update failed")
-                    return
-                }
+            const res = await sitesApi.patchSiteCollections(targetSiteIds, Number(projectId), {
+                add_collection_ids: collectionDelta.addIds,
+                remove_collection_ids: collectionDelta.removeIds,
+                add_project_ids: projectDelta.addIds,
+                remove_project_ids: projectDelta.removeIds,
+            })
+            if (!isSuccessfulDrawerResponse(res.code, res.message)) {
+                message.error(res.message || "Update failed")
+                return
             }
             message.success(isBatch ? `Links updated for ${targetSiteIds.length} sites` : "Links updated")
             onSuccess?.()
@@ -401,8 +277,8 @@ export function LinkSiteToCollectionsDrawer({
                         <Button
                             type="primary"
                             loading={saving}
+                            disabled={loading}
                             onClick={handleSave}
-                            style={{ background: "var(--brand)", borderColor: "var(--brand)" }}
                         >
                             Save
                         </Button>
@@ -448,6 +324,7 @@ export function LinkSiteToCollectionsDrawer({
                                                         <LinkChoiceControl
                                                             choice={projectChoices[project.id] ?? "none"}
                                                             label={project.name}
+                                                            entityLabel="sites"
                                                             onCycle={() => cycleProject(project.id)}
                                                         />
                                                     ) : (
@@ -466,6 +343,7 @@ export function LinkSiteToCollectionsDrawer({
                                                     <LinkChoiceControl
                                                         choice={collectionChoices[col.id] ?? "none"}
                                                         label={col.name}
+                                                        entityLabel="sites"
                                                         onCycle={() => cycleCollection(col.id)}
                                                     />
                                                     <span className="collection-name">{col.name}</span>

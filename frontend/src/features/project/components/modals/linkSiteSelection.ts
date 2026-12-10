@@ -7,16 +7,108 @@
 
 export type LinkChoice = "all" | "none" | "keep"
 
-export interface SiteLinkSnapshot {
-    siteId: number
-    collectionIds: number[]
-    projectIds: number[]
+export interface LinkPatchDelta {
+    addIds: number[]
+    removeIds: number[]
 }
 
-export interface SiteLinkUpdateGroup {
-    siteIds: number[]
-    collectionIds: number[]
-    projectIds: number[]
+export interface ProjectTreeItem {
+    id: number
+    name: string
+    collections: {
+        id: number
+        name: string
+    }[]
+}
+
+export interface RawLinkOptionCollection {
+    collection_id?: number
+    id?: number
+    name?: string
+    selected?: boolean
+    partial?: boolean
+}
+
+export interface RawLinkOptionProject {
+    project_id?: number
+    id?: number
+    project_name?: string
+    name?: string
+    collections?: RawLinkOptionCollection[]
+}
+
+export interface RawLinkOptionsData {
+    total_count?: number
+    selected_collection_ids?: number[]
+    partial_collection_ids?: number[]
+    selected_project_ids?: number[]
+    partial_project_ids?: number[]
+    current_project?: RawLinkOptionProject
+    other_projects?: RawLinkOptionProject[]
+    unassigned_collections?: RawLinkOptionCollection[]
+    options?: {
+        current_project?: RawLinkOptionProject
+        other_projects?: RawLinkOptionProject[]
+        unassigned_collections?: RawLinkOptionCollection[]
+    }
+}
+
+export function buildCollectionLinkTree(data: RawLinkOptionsData): {
+    treeData: ProjectTreeItem[]
+    selectedCollectionIds: number[]
+    partialCollectionIds: number[]
+    selectedProjectIds: number[]
+    partialProjectIds: number[]
+} {
+    const options = data.options || data
+    const treeData: ProjectTreeItem[] = []
+    const fallbackSelected = new Set<number>(data.selected_collection_ids ?? [])
+    const fallbackPartial = new Set<number>(data.partial_collection_ids ?? [])
+
+    const mapCollections = (cols: RawLinkOptionCollection[] | undefined) =>
+        (cols ?? []).map((collection) => {
+            const id = Number(collection.collection_id ?? collection.id)
+            if (collection.selected) fallbackSelected.add(id)
+            if (collection.partial) fallbackPartial.add(id)
+            return {
+                id,
+                name: String(collection.name ?? ""),
+            }
+        })
+
+    if (options.current_project) {
+        const currentProject = options.current_project
+        const projectName = String(currentProject.project_name ?? currentProject.name ?? "")
+        treeData.push({
+            id: Number(currentProject.project_id ?? currentProject.id ?? -1),
+            name: `Current Project: ${projectName}`,
+            collections: mapCollections(currentProject.collections),
+        })
+    }
+
+    for (const project of options.other_projects ?? []) {
+        treeData.push({
+            id: Number(project.project_id ?? project.id),
+            name: String(project.project_name ?? project.name ?? ""),
+            collections: mapCollections(project.collections),
+        })
+    }
+
+    if (options.unassigned_collections && options.unassigned_collections.length > 0) {
+        treeData.push({
+            id: -2,
+            name: "Unassigned Collections",
+            collections: mapCollections(options.unassigned_collections),
+        })
+    }
+
+    return {
+        treeData,
+        selectedCollectionIds: Array.from(fallbackSelected),
+        partialCollectionIds: Array.from(fallbackPartial),
+        selectedProjectIds: Array.from(new Set(data.selected_project_ids ?? [])),
+        partialProjectIds: Array.from(new Set(data.partial_project_ids ?? [])),
+    }
 }
 
 export function initialLinkChoice(linkedCount: number, selectedCount: number): LinkChoice {
@@ -25,23 +117,53 @@ export function initialLinkChoice(linkedCount: number, selectedCount: number): L
     return "keep"
 }
 
+export function choicesFromBatchOptionIds(
+    knownIds: readonly number[],
+    selectedIds: readonly number[],
+    partialIds: readonly number[],
+): Record<number, LinkChoice> {
+    const selectedSet = new Set(selectedIds)
+    const partialSet = new Set(partialIds)
+    const choices: Record<number, LinkChoice> = {}
+    for (const id of knownIds) {
+        if (selectedSet.has(id)) {
+            choices[id] = "all"
+        } else if (partialSet.has(id)) {
+            choices[id] = "keep"
+        } else {
+            choices[id] = "none"
+        }
+    }
+    return choices
+}
+
+export function buildLinkPatchDelta(
+    initialChoices: Record<number, LinkChoice>,
+    currentChoices: Record<number, LinkChoice>,
+    knownIds: readonly number[],
+): LinkPatchDelta {
+    const addIds: number[] = []
+    const removeIds: number[] = []
+    for (const id of Array.from(new Set(knownIds))) {
+        const initial = initialChoices[id] ?? "none"
+        const current = currentChoices[id] ?? initial
+        if (current === initial || current === "keep") continue
+        if (current === "all") {
+            addIds.push(id)
+        } else {
+            removeIds.push(id)
+        }
+    }
+    addIds.sort((a, b) => a - b)
+    removeIds.sort((a, b) => a - b)
+    return { addIds, removeIds }
+}
+
 /** 部分关联：keep → 全部关联 → 全部取消 → keep。全有或全无只在 all / none 之间切换。 */
 export function cycleLinkChoice(current: LinkChoice, initial: LinkChoice): LinkChoice {
     if (current === "keep") return "all"
     if (current === "all") return "none"
     return initial === "keep" ? "keep" : "all"
-}
-
-export function choicesFromMembership(
-    ids: number[],
-    linkedCounts: Map<number, number>,
-    selectedCount: number,
-): Record<number, LinkChoice> {
-    const choices: Record<number, LinkChoice> = {}
-    for (const id of ids) {
-        choices[id] = initialLinkChoice(linkedCounts.get(id) ?? 0, selectedCount)
-    }
-    return choices
 }
 
 export function cascadeCollectionChoices(
@@ -72,42 +194,4 @@ export function projectChoiceFromCollections(
     if (collectionChoices.every((choice) => choice === "none")) return "none"
     if (currentProjectChoice === "all" && changedTo === "none") return "none"
     return currentProjectChoice
-}
-
-export function resolveLinkIds(
-    originalIds: number[],
-    choices: Record<number, LinkChoice>,
-    knownIds: number[],
-): number[] {
-    const original = new Set(originalIds)
-    const included: number[] = []
-    for (const id of knownIds) {
-        const choice = choices[id] ?? "none"
-        if (choice === "all" || (choice === "keep" && original.has(id))) {
-            included.push(id)
-        }
-    }
-    return Array.from(new Set(included)).sort((a, b) => a - b)
-}
-
-export function groupSiteLinkUpdates(
-    sites: SiteLinkSnapshot[],
-    collectionChoices: Record<number, LinkChoice>,
-    projectChoices: Record<number, LinkChoice>,
-    knownCollectionIds: number[],
-    knownProjectIds: number[],
-): SiteLinkUpdateGroup[] {
-    const groups = new Map<string, SiteLinkUpdateGroup>()
-    for (const site of sites) {
-        const collectionIds = resolveLinkIds(site.collectionIds, collectionChoices, knownCollectionIds)
-        const projectIds = resolveLinkIds(site.projectIds, projectChoices, knownProjectIds)
-        const key = `${collectionIds.join(",")}#${projectIds.join(",")}`
-        const existing = groups.get(key)
-        if (existing) {
-            existing.siteIds.push(site.siteId)
-            continue
-        }
-        groups.set(key, { siteIds: [site.siteId], collectionIds, projectIds })
-    }
-    return Array.from(groups.values())
 }

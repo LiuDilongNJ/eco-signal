@@ -461,18 +461,28 @@ export const mediaApi = {
         if (response.code !== 0) throw new Error(response.message)
     },
 
-    /** 获取媒体关联集合弹窗数据 */
-    getCollectionLinkOptions(mediaId: number, params: { project_id: number; name?: string; other_project_name?: string }) {
-        return apiClient.get<{ code: number; message: string; data: any }>(`/v1/media/${mediaId}/collection-options`, {
-            params,
-        })
+    /** 批量获取多个媒体的集合关联弹窗聚合选项 */
+    getBatchCollectionLinkOptions(
+        mediaIds: number[],
+        params: { project_id: number; name?: string; other_project_name?: string },
+    ) {
+        return apiClient.get<{ code: number; message: string; data: Record<string, unknown> }>(
+            "/v1/media/collection-options",
+            {
+                params: { ...params, media_ids: mediaIds.join(",") },
+            },
+        )
     },
 
-    /** 批量更新媒体的集合关联关系 */
-    updateMediaCollectionLinks(mediaIds: number[], projectId: number, collectionIds: number[]) {
-        return apiClient.put<{ code: number; message: string; data: any }>(
+    /** 批量增量增删媒体的集合关联关系（未提及链接保持不变） */
+    patchMediaCollectionLinks(
+        mediaIds: number[],
+        projectId: number,
+        payload: { add_collection_ids?: number[]; remove_collection_ids?: number[] },
+    ) {
+        return apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
             "/v1/media-collection-links",
-            { media_ids: mediaIds, collection_ids: collectionIds },
+            { media_ids: mediaIds, ...payload },
             { params: { project_id: projectId } },
         )
     },

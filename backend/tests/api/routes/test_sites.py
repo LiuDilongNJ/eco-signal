@@ -3088,6 +3088,213 @@ class TestSyncSiteCollections:
         assert r.status_code == 401
 
 
+class TestPatchSiteCollections:
+    """Tests for PATCH /sites/collections."""
+
+    def test_patch_site_collections_adds_and_removes_preserving_unmentioned_links(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        """Incremental PATCH preserves distinct existing collections while adding/removing targets."""
+        project = create_test_project(db)
+        other_project = create_test_project(db)
+        col1 = create_test_collection(db)
+        col2 = create_test_collection(db)
+        col3 = create_test_collection(db)
+        col4 = create_test_collection(db)
+        for col in (col1, col2, col3, col4):
+            link_collection_to_project(db, project.project_id, col.collection_id)
+
+        site_a = create_test_site(db, col1.collection_id)
+        site_b = create_test_site(db, col2.collection_id)
+        db.add(SiteCollection(site_id=site_a.site_id, collection_id=col4.collection_id))
+        db.add(SiteCollection(site_id=site_b.site_id, collection_id=col4.collection_id))
+        db.add(SiteProject(site_id=site_a.site_id, project_id=other_project.project_id))
+        db.commit()
+
+        r = client.patch(
+            f"{settings.API_V1_STR}/sites/collections",
+            headers=superuser_token_headers,
+            params={"project_id": project.project_id},
+            json={
+                "site_ids": [site_a.site_id, site_b.site_id],
+                "add_collection_ids": [col1.collection_id, col3.collection_id],
+                "remove_collection_ids": [col4.collection_id],
+                "add_project_ids": [project.project_id],
+            },
+        )
+        assert r.status_code == 200, r.json()
+        assert r.json()["data"] == {"updated_count": 2}
+
+        site_a_cols = db.exec(
+            select(SiteCollection.collection_id).where(SiteCollection.site_id == site_a.site_id)
+        ).all()
+        assert sorted(site_a_cols) == sorted([col1.collection_id, col3.collection_id])
+
+        site_b_cols = db.exec(
+            select(SiteCollection.collection_id).where(SiteCollection.site_id == site_b.site_id)
+        ).all()
+        assert sorted(site_b_cols) == sorted([col1.collection_id, col2.collection_id, col3.collection_id])
+
+        site_a_projs = db.exec(
+            select(SiteProject.project_id).where(SiteProject.site_id == site_a.site_id)
+        ).all()
+        assert sorted(site_a_projs) == sorted([other_project.project_id, project.project_id])
+
+    def test_patch_site_collections_rejects_empty_and_overlapping_payloads(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        """Empty or overlapping add/remove lists return 422."""
+        project = create_test_project(db)
+        col = create_test_collection(db)
+        link_collection_to_project(db, project.project_id, col.collection_id)
+        site = create_test_site(db, col.collection_id)
+
+        empty_resp = client.patch(
+            f"{settings.API_V1_STR}/sites/collections",
+            headers=superuser_token_headers,
+            params={"project_id": project.project_id},
+            json={"site_ids": [site.site_id]},
+        )
+        assert empty_resp.status_code == 422
+
+        overlap_resp = client.patch(
+            f"{settings.API_V1_STR}/sites/collections",
+            headers=superuser_token_headers,
+            params={"project_id": project.project_id},
+            json={
+                "site_ids": [site.site_id],
+                "add_collection_ids": [col.collection_id],
+                "remove_collection_ids": [col.collection_id],
+            },
+        )
+        assert overlap_resp.status_code == 422
+
+    def test_patch_site_collections_permission_and_missing_target_errors(
+        self, client: TestClient, db: Session
+    ) -> None:
+        """Regular users cannot mutate collections outside their site:write scope (403)."""
+        user, headers = create_user_with_headers(db, client)
+        project = create_test_project(db)
+        col_allowed = create_test_collection(db)
+        col_forbidden = create_test_collection(db)
+        link_collection_to_project(db, project.project_id, col_allowed.collection_id)
+        link_collection_to_project(db, project.project_id, col_forbidden.collection_id)
+        site = create_test_site(db, col_allowed.collection_id)
+        grant_permission(
+            db,
+            user.user_id,
+            "site",
+            "write",
+            project_id=project.project_id,
+            collection_id=col_allowed.collection_id,
+        )
+
+        r = client.patch(
+            f"{settings.API_V1_STR}/sites/collections",
+            headers=headers,
+            params={"project_id": project.project_id},
+            json={
+                "site_ids": [site.site_id],
+                "add_collection_ids": [col_forbidden.collection_id],
+            },
+        )
+        assert r.status_code == 403
+
+
+class TestBatchSiteCollectionOptions:
+    """Tests for GET /sites/collection-options."""
+
+    def test_get_batch_site_link_options_returns_selected_and_partial_ids(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        """Batch link options distinguishes all-linked collections/projects from partial ones."""
+        project = create_test_project(db, name="Batch Site Project")
+        other_project = create_test_project(db, name="Other Site Project")
+        col_shared = create_test_collection(db, name="Shared Col")
+        col_partial = create_test_collection(db, name="Partial Col")
+        col_unlinked = create_test_collection(db, name="Unlinked Col")
+        for col in (col_shared, col_partial, col_unlinked):
+            link_collection_to_project(db, project.project_id, col.collection_id)
+
+        site_a = create_test_site(db, col_shared.collection_id)
+        site_b = create_test_site(db, col_shared.collection_id)
+        db.add(SiteCollection(site_id=site_a.site_id, collection_id=col_partial.collection_id))
+        db.add(SiteProject(site_id=site_a.site_id, project_id=project.project_id))
+        db.add(SiteProject(site_id=site_b.site_id, project_id=project.project_id))
+        db.add(SiteProject(site_id=site_a.site_id, project_id=other_project.project_id))
+        db.commit()
+
+        r = client.get(
+            f"{settings.API_V1_STR}/sites/collection-options",
+            headers=superuser_token_headers,
+            params={
+                "project_id": project.project_id,
+                "site_ids": f"{site_a.site_id},{site_b.site_id}",
+            },
+        )
+        assert r.status_code == 200, r.json()
+        data = r.json()["data"]
+        assert data["total_count"] == 2
+        assert data["selected_collection_ids"] == [col_shared.collection_id]
+        assert data["partial_collection_ids"] == [col_partial.collection_id]
+        assert data["selected_project_ids"] == [project.project_id]
+        assert data["partial_project_ids"] == [other_project.project_id]
+
+        items_by_id = {
+            item["collection_id"]: item for item in data["current_project"]["collections"]
+        }
+        assert items_by_id[col_shared.collection_id]["selected"] is True
+        assert items_by_id[col_shared.collection_id]["partial"] is False
+        assert items_by_id[col_partial.collection_id]["selected"] is False
+        assert items_by_id[col_partial.collection_id]["partial"] is True
+        assert items_by_id[col_unlinked.collection_id]["selected"] is False
+        assert items_by_id[col_unlinked.collection_id]["partial"] is False
+
+    def test_get_batch_site_link_options_allows_site_write_without_collection_write(
+        self, client: TestClient, db: Session
+    ) -> None:
+        """Users with site:write (without collection:write/project:write) can load link options."""
+        user, headers = create_user_with_headers(db, client)
+        project = create_test_project(db, name="Site Write Current Project")
+        other_project = create_test_project(db, name="Site Write Other Project")
+        col_shared = create_test_collection(db, name="Writable Shared Col")
+        col_other = create_test_collection(db, name="Writable Other Col")
+        link_collection_to_project(db, project.project_id, col_shared.collection_id)
+        link_collection_to_project(db, other_project.project_id, col_other.collection_id)
+
+        site_a = create_test_site(db, col_shared.collection_id)
+        site_b = create_test_site(db, col_shared.collection_id)
+        grant_permission(
+            db,
+            user.user_id,
+            "site",
+            "write",
+            project_id=project.project_id,
+            collection_id=col_shared.collection_id,
+        )
+        grant_permission(
+            db,
+            user.user_id,
+            "site",
+            "write",
+            project_id=other_project.project_id,
+            collection_id=col_other.collection_id,
+        )
+
+        r = client.get(
+            f"{settings.API_V1_STR}/sites/collection-options",
+            headers=headers,
+            params={
+                "project_id": project.project_id,
+                "site_ids": f"{site_a.site_id},{site_b.site_id}",
+            },
+        )
+        assert r.status_code == 200, r.json()
+        data = r.json()["data"]
+        assert data["selected_collection_ids"] == [col_shared.collection_id]
+        assert [c["collection_id"] for c in data["other_projects"][0]["collections"]] == [col_other.collection_id]
+
+
 
 class TestSiteGeoEdgeCases:
     """Tests for geo validation and IHO/GADM update paths."""

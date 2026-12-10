@@ -460,6 +460,24 @@ class MediaCollectionLinksSyncRequest(SQLModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class MediaCollectionLinksPatchRequest(SQLModel):
+    """Request schema for incrementally adding or removing media-collection links."""
+
+    media_ids: list[PositiveInt] = Field(..., min_length=1, max_length=500, description="Media IDs to update")
+    add_collection_ids: list[PositiveInt] = Field(default_factory=list, description="Collection IDs to add")
+    remove_collection_ids: list[PositiveInt] = Field(default_factory=list, description="Collection IDs to remove")
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_patch_payload(self) -> "MediaCollectionLinksPatchRequest":
+        if not self.add_collection_ids and not self.remove_collection_ids:
+            raise ValueError("At least one of add_collection_ids or remove_collection_ids must be non-empty")
+        if set(self.add_collection_ids) & set(self.remove_collection_ids):
+            raise ValueError("add_collection_ids and remove_collection_ids cannot overlap")
+        return self
+
+
 class MediaBatchFailedItem(SQLModel):
     """Failed item returned by batch media operations."""
 
@@ -480,6 +498,7 @@ class MediaLinkCollectionItem(SQLModel):
     collection_id: int
     name: str
     selected: bool = False
+    partial: bool = False
     duplicate_project_ids: list[int] = Field(default_factory=list)
 
 
@@ -499,10 +518,12 @@ class MediaLinkOtherProject(SQLModel):
 
 class MediaCollectionLinkOptionsResponse(SQLModel):
     """Response schema for media-collection link dialog options."""
+    total_count: int = 1
     current_project: MediaLinkCurrentProject
     other_projects: list[MediaLinkOtherProject] = Field(default_factory=list)
     unassigned_collections: list[MediaLinkCollectionItem] = Field(default_factory=list)
     selected_collection_ids: list[int] = Field(default_factory=list)
+    partial_collection_ids: list[int] = Field(default_factory=list)
 
 
 class MediaNavigationItem(SQLModel):

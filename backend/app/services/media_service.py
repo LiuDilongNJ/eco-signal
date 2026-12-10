@@ -104,6 +104,7 @@ from app.services.batch_helpers import (
     reject_null_fields,
     resolve_batch_records,
 )
+from app.services.link_option_helpers import build_collection_link_option_groups
 from app.spectrogram import (
     DETAIL_DEFAULT_FFT_SIZE,
     DETAIL_DEFAULT_MIN_FREQ,
@@ -2768,6 +2769,32 @@ def get_media_content_path(session: Session, media_id: int) -> Path:
     return path
 
 
+def _build_media_collection_link_options_response(
+    session: Session,
+    *,
+    user: User,
+    project: Project,
+    project_id: int,
+    collection_counts: dict[int, int],
+    total_count: int,
+    option_resource_type: str,
+    name: str | None = None,
+    other_project_name: str | None = None,
+) -> MediaCollectionLinkOptionsResponse:
+    payload = build_collection_link_option_groups(
+        session,
+        user=user,
+        project=project,
+        project_id=project_id,
+        collection_counts=collection_counts,
+        total_count=total_count,
+        option_resource_type=option_resource_type,
+        name=name,
+        other_project_name=other_project_name,
+    )
+    return MediaCollectionLinkOptionsResponse.model_validate(payload)
+
+
 def get_media_collection_link_options(
     session: Session,
     media_id: int,
@@ -2786,102 +2813,72 @@ def get_media_collection_link_options(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    selected_collection_ids = sorted(
-        {mc.collection_id for mc in (media.media_collections or [])}
-    )
-    current_collection_ids = set(
-        project_repository.get_project_collection_ids(session, project_id)
-    )
-
-    manageable_user_id = None if permission_service.is_admin(user) else user.user_id
-
-    current_rows = project_repository.get_manageable_project_collection_rows(
+    collection_counts = {
+        mc.collection_id: 1 for mc in (media.media_collections or [])
+    }
+    return _build_media_collection_link_options_response(
         session,
-        user_id=manageable_user_id,
-        exclude_project_id=None,
-        collection_name=name,
-        project_name=None,
-    )
-    current_collections: list[dict] = []
-    for pid, _project_name, cid, cname in current_rows:
-        if pid != project_id:
-            continue
-        current_collections.append(
-            {
-                "collection_id": cid,
-                "name": cname,
-                "selected": cid in selected_collection_ids,
-            }
-        )
-
-    other_rows = project_repository.get_manageable_project_collection_rows(
-        session,
-        user_id=manageable_user_id,
-        exclude_project_id=project_id,
-        collection_name=name,
-        project_name=other_project_name,
-    )
-
-    duplicates_map: dict[int, set[int]] = {}
-    for pid, _project_name, cid, _collection_name in other_rows:
-        if cid in current_collection_ids:
-            continue
-        duplicates_map.setdefault(cid, set()).add(pid)
-
-    other_projects_map: dict[int, dict] = {}
-    for pid, pname, cid, cname in other_rows:
-        if cid in current_collection_ids:
-            continue
-        if pid not in other_projects_map:
-            other_projects_map[pid] = {
-                "project_id": pid,
-                "project_name": pname,
-                "collections": [],
-            }
-        other_projects_map[pid]["collections"].append(
-            {
-                "collection_id": cid,
-                "name": cname,
-                "selected": cid in selected_collection_ids,
-                "duplicate_project_ids": sorted(duplicates_map.get(cid, set())),
-            }
-        )
-    other_projects = list(other_projects_map.values())
-
-    manageable_collection_ids: list[int] | None = None
-    if not permission_service.is_admin(user):
-        manageable_collection_ids = permission_repository.get_accessible_collection_ids(
-            session,
-            user.user_id,
-            resource_type="collection",
-            action="write",
-        )
-    unassigned = project_repository.get_unassigned_collections(
-        session,
-        collection_ids=manageable_collection_ids,
+        user=user,
+        project=project,
+        project_id=project_id,
+        collection_counts=collection_counts,
+        total_count=1,
+        option_resource_type="collection",
         name=name,
+        other_project_name=other_project_name,
     )
-    unassigned_collections = [
-        {
-            "collection_id": collection.collection_id,
-            "name": collection.name,
-            "selected": collection.collection_id in selected_collection_ids,
-        }
-        for collection in unassigned
-        if collection.collection_id not in current_collection_ids
-    ]
 
-    return MediaCollectionLinkOptionsResponse.model_validate(
-        {
-            "current_project": {
-                "project_id": project.project_id,
-                "project_name": project.name,
-                "collections": current_collections,
-            },
-            "other_projects": other_projects,
-            "unassigned_collections": unassigned_collections,
-            "selected_collection_ids": selected_collection_ids,
-        }
+
+def get_batch_media_collection_link_options(
+    session: Session,
+    media_ids: list[int],
+    user: User,
+    *,
+    project_id: int,
+    name: str | None = None,
+    other_project_name: str | None = None,
+) -> MediaCollectionLinkOptionsResponse:
+    """Get grouped collection-link options with all/partial membership across one or more media."""
+    unique_media_ids, _ = resolve_batch_records(
+        media_ids,
+        lambda ids: media_repository.get_by_ids(session, ids),
+        lambda m: m.media_id,
+        "Media",
+    )
+
+    project = project_repository.get(session, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    collection_map = authorization_service.media_collection_map(
+        session,
+        set(unique_media_ids),
+        project_id,
+    )
+    authz = authorization_service.evaluator(session, user, project_id)
+    for media_id in unique_media_ids:
+        authz.require(
+            AuthorizationAction.MEDIA_LINK,
+            authorization_service.AuthorizationSubject(
+                frozenset(collection_map.get(media_id, set()))
+            ),
+            detail="No write permission on one or more selected media records",
+        )
+
+    collection_counts = media_repository.get_collection_link_counts(
+        session,
+        unique_media_ids,
+    )
+    return _build_media_collection_link_options_response(
+        session,
+        user=user,
+        project=project,
+        project_id=project_id,
+        collection_counts=collection_counts,
+        total_count=len(unique_media_ids),
+        option_resource_type="media",
+        name=name,
+        other_project_name=other_project_name,
     )
 
 
@@ -2987,6 +2984,98 @@ def sync_media_collection_links(
             )
 
     return MediaBatchOperationResponse(succeeded=succeeded, failed=failed)
+
+
+def patch_media_collection_links(
+    session: Session,
+    user: User,
+    media_ids: list[int],
+    *,
+    project_id: int,
+    add_collection_ids: list[int],
+    remove_collection_ids: list[int],
+) -> int:
+    """Incrementally add/remove media-collection links across multiple media records."""
+    norm_add = sorted(set(add_collection_ids))
+    norm_remove = sorted(set(remove_collection_ids))
+    target_collection_ids = sorted(set(norm_add) | set(norm_remove))
+    if not target_collection_ids:
+        raise HTTPException(
+            status_code=422,
+            detail="At least one of add_collection_ids or remove_collection_ids must be non-empty",
+        )
+
+    if project_repository.get(session, project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    unique_media_ids, _ = resolve_batch_records(
+        media_ids,
+        lambda ids: media_repository.get_by_ids(session, ids),
+        lambda m: m.media_id,
+        "Media",
+    )
+
+    existing_collection_ids = set(
+        session.exec(
+            select(Collection.collection_id).where(
+                Collection.collection_id.in_(target_collection_ids)
+            )
+        ).all()
+    )
+    missing_collection_ids = sorted(set(target_collection_ids) - existing_collection_ids)
+    if missing_collection_ids:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Collection(s) not found: {missing_collection_ids}",
+        )
+
+    if not permission_service.is_admin(user):
+        collection_map = authorization_service.media_collection_map(
+            session,
+            set(unique_media_ids),
+            project_id,
+        )
+        authz = authorization_service.evaluator(session, user, project_id)
+        for media_id in unique_media_ids:
+            authz.require(
+                AuthorizationAction.MEDIA_LINK,
+                authorization_service.AuthorizationSubject(
+                    frozenset(collection_map.get(media_id, set()))
+                ),
+                detail="No write permission on one or more selected media records",
+            )
+
+        media_write_scopes = set(
+            permission_repository.get_effective_collection_scopes(
+                session,
+                user.user_id,
+                resource_type="media",
+                action="write",
+            )
+        )
+        writable_collection_ids = {cid for _pid, cid in media_write_scopes}
+        disallowed_collection_ids = [
+            cid for cid in target_collection_ids if cid not in writable_collection_ids
+        ]
+        if disallowed_collection_ids:
+            raise HTTPException(
+                status_code=403,
+                detail=f"No write permission on collection(s): {disallowed_collection_ids}",
+            )
+
+    try:
+        media_repository.patch_collection_links(
+            session,
+            media_ids=unique_media_ids,
+            add_collection_ids=norm_add,
+            remove_collection_ids=norm_remove,
+            added_by=user.user_id,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return len(unique_media_ids)
 
 
 def _build_media_public(
