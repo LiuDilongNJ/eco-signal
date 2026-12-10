@@ -338,11 +338,13 @@ def read_user_me_permissions(
     / Get the current user's effective permissions for a scope, so the client can
     disable or hide actions the user is not allowed to perform.
 
-    传 project_id + collection_id 返回该路径的精确权限；仅传 project_id 时只返回
-    覆盖整个项目的权限，记录间差异由列表行级 capabilities 表达。
-    / Passing both ids resolves the exact path. With only project_id the result
-    contains grants that apply across the whole project; list row capabilities
-    express record-specific differences.
+    传 project_id + collection_id 返回该路径的精确权限；仅传 project_id 时写权限
+    仅包含覆盖整个项目的直授权限（记录级写权限差异由列表行级 capabilities 表达），
+    读权限会汇总该项目下可访问集合与公开集合的只读范围。
+    / Passing both ids resolves the exact path. With only project_id, write grants
+    come strictly from project-direct assignments (list row capabilities express
+    per-record write differences), while read grants aggregate accessible and
+    public collections under the project.
     """
     # A collection is only meaningful inside a project path.
     effective_collection_id = collection_id if project_id is not None else None

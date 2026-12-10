@@ -112,4 +112,45 @@ describe("TabSwitcher", () => {
         expect(screen.getByText("Timeline")).toBeInTheDocument()
         expect(screen.getByText("Map")).toBeInTheDocument()
     })
+
+    it("renders Map, Media, and Timeline tabs for anonymous user in all-collections view on public project with public collections", () => {
+        useProjectStore.setState({ currentProjectId: 106, currentCollectionId: "" })
+        mocks.getToken.mockReturnValue(null)
+        mocks.usePermissions.mockReturnValue({
+            can: (perm: string) =>
+                ["project:read", "collection:read", "media:read", "site:read"].includes(perm),
+            isAdmin: false,
+            isLoading: false,
+            permissions: ["project:read", "collection:read", "media:read", "site:read"],
+        })
+
+        render(<TabSwitcher />)
+
+        expect(mocks.usePermissions).toHaveBeenCalledWith(106, "")
+        expect(screen.getByText("Description")).toBeInTheDocument()
+        expect(screen.getByText("Media")).toBeInTheDocument()
+        expect(screen.getByText("Map")).toBeInTheDocument()
+        expect(screen.getByText("Timeline")).toBeInTheDocument()
+        expect(screen.getByText("Data")).toBeInTheDocument()
+    })
+
+    it("hides Map, Media, and Timeline tabs for anonymous user in all-collections view when public project has no public collections", () => {
+        useProjectStore.setState({ currentProjectId: 106, currentCollectionId: "" })
+        mocks.getToken.mockReturnValue(null)
+        mocks.usePermissions.mockReturnValue({
+            can: (perm: string) => perm === "project:read",
+            isAdmin: false,
+            isLoading: false,
+            permissions: ["project:read"],
+        })
+
+        render(<TabSwitcher />)
+
+        expect(mocks.usePermissions).toHaveBeenCalledWith(106, "")
+        expect(screen.getByText("Description")).toBeInTheDocument()
+        expect(screen.queryByText("Media")).not.toBeInTheDocument()
+        expect(screen.queryByText("Map")).not.toBeInTheDocument()
+        expect(screen.queryByText("Timeline")).not.toBeInTheDocument()
+        expect(screen.getByText("Data")).toBeInTheDocument()
+    })
 })

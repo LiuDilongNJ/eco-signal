@@ -31,7 +31,7 @@ def get_current_user_menu_items(
         )
     )
     if not is_admin:
-        public_names = permission_service._public_read_permission_names(
+        public_names = permission_service.get_public_read_permission_names(
             session, project_id, collection_id
         )
         for pub_name in public_names:
@@ -74,7 +74,7 @@ def get_current_user_menu_items(
                 .limit(1)
             ).first()
             is not None
-            or bool(permission_repo.get_public_collection_scopes(session, project_id=project_id))
+            or permission_repo.get_public_collection_flags(session, project_id=project_id)[0]
         )
 
     can_show_collection_scoped_items = has_any_accessible_collection

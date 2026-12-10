@@ -3455,3 +3455,158 @@ def test_current_user_permissions_echoes_requested_scope(
     data = response.json()["data"]
     assert data["project_id"] == project.project_id
     assert data["collection_id"] == collection.collection_id
+
+
+def test_current_user_permissions_project_scope_anonymous_with_public_collections(
+    client: TestClient, db: Session
+) -> None:
+    owner = create_test_user(db)
+    project, collection = _create_project_with_collection(
+        db,
+        owner,
+        project_name="Perm Project Scope Public",
+        collection_name="Perm Project Scope Public Collection",
+    )
+    project.public = True
+    collection.public_access = True
+    collection.public_tags = True
+    db.add(project)
+    db.add(collection)
+    db.commit()
+
+    permissions = _get_permissions(client, _permissions_url(project.project_id))
+
+    assert permissions == {
+        "project:read",
+        "collection:read",
+        "media:read",
+        "site:read",
+        "annotation:read",
+    }
+    assert not any(name.endswith(":write") for name in permissions)
+
+
+def test_current_user_permissions_project_scope_anonymous_public_access_without_tags(
+    client: TestClient, db: Session
+) -> None:
+    owner = create_test_user(db)
+    project, collection = _create_project_with_collection(
+        db,
+        owner,
+        project_name="Perm Project Scope Tagless",
+        collection_name="Perm Project Scope Tagless Collection",
+    )
+    project.public = True
+    collection.public_access = True
+    collection.public_tags = False
+    db.add(project)
+    db.add(collection)
+    db.commit()
+
+    permissions = _get_permissions(client, _permissions_url(project.project_id))
+
+    assert permissions == {
+        "project:read",
+        "collection:read",
+        "media:read",
+        "site:read",
+    }
+    assert "annotation:read" not in permissions
+
+
+def test_current_user_permissions_project_scope_anonymous_without_public_collections(
+    client: TestClient, db: Session
+) -> None:
+    owner = create_test_user(db)
+    project, collection = _create_project_with_collection(
+        db,
+        owner,
+        project_name="Perm Project Scope Private Cols",
+        collection_name="Perm Project Scope Private Col",
+    )
+    project.public = True
+    collection.public_access = False
+    db.add(project)
+    db.add(collection)
+    db.commit()
+
+    permissions = _get_permissions(client, _permissions_url(project.project_id))
+
+    assert permissions == {"project:read"}
+
+
+def test_current_user_permissions_project_scope_includes_collection_reads_not_writes(
+    client: TestClient, normal_user_token_headers: dict[str, str], db: Session
+) -> None:
+    user = db.get(User, _normal_test_user_id(db))
+    owner = create_test_user(db)
+    project, collection = _create_project_with_collection(
+        db,
+        owner,
+        project_name="Perm Project Scope Col Grants",
+        collection_name="Perm Project Scope Col Grants Collection",
+    )
+    project.public = False
+    collection.public_access = False
+    db.add(project)
+    db.add(collection)
+    db.commit()
+
+    _grant_permission(
+        db, user, "site", "read", project_id=project.project_id, collection_id=collection.collection_id
+    )
+    _grant_permission(
+        db, user, "media", "read", project_id=project.project_id, collection_id=collection.collection_id
+    )
+    _grant_permission(
+        db, user, "review", "write", project_id=project.project_id, collection_id=collection.collection_id
+    )
+
+    permissions = _get_permissions(
+        client, _permissions_url(project.project_id), normal_user_token_headers
+    )
+
+    assert {
+        "project:read",
+        "site:read",
+        "media:read",
+        "review:read",
+        "review:read_own",
+    } <= permissions
+    assert "review:write" not in permissions
+    assert "review:write_own" not in permissions
+
+
+def test_current_user_permissions_project_scope_annotation_only_omits_media_and_site(
+    client: TestClient, normal_user_token_headers: dict[str, str], db: Session
+) -> None:
+    user = db.get(User, _normal_test_user_id(db))
+    owner = create_test_user(db)
+    project, collection = _create_project_with_collection(
+        db,
+        owner,
+        project_name="Perm Project Scope Annotation Only",
+        collection_name="Perm Project Scope Annotation Only Col",
+    )
+    project.public = False
+    collection.public_access = False
+    db.add(project)
+    db.add(collection)
+    db.commit()
+
+    _grant_permission(
+        db,
+        user,
+        "annotation",
+        "read",
+        project_id=project.project_id,
+        collection_id=collection.collection_id,
+    )
+
+    permissions = _get_permissions(
+        client, _permissions_url(project.project_id), normal_user_token_headers
+    )
+
+    assert {"project:read", "annotation:read", "annotation:read_own"} <= permissions
+    assert "media:read" not in permissions
+    assert "site:read" not in permissions

@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_
 from sqlmodel import Session, delete, select
 
 from app.models.collection import Collection
@@ -203,6 +203,32 @@ class PermissionRepository(BaseRepository[UserPermission, Any, Any]):
         if collection_id is not None:
             stmt = stmt.where(ProjectCollection.collection_id == collection_id)
         return [(row[0], row[1]) for row in session.exec(stmt).all()]
+
+    def get_public_collection_flags(
+        self,
+        session: Session,
+        *,
+        project_id: int,
+        collection_id: int | None = None,
+    ) -> tuple[bool, bool]:
+        """Return (has_public_access, has_public_tags) under a public project."""
+        stmt = (
+            select(
+                func.coalesce(func.bool_or(Collection.public_access), False),
+                func.coalesce(func.bool_or(Collection.public_tags), False),
+            )
+            .select_from(ProjectCollection)
+            .join(Collection, Collection.collection_id == ProjectCollection.collection_id)
+            .join(Project, Project.project_id == ProjectCollection.project_id)
+            .where(
+                Project.project_id == project_id,
+                Project.public.is_(True),
+            )
+        )
+        if collection_id is not None:
+            stmt = stmt.where(ProjectCollection.collection_id == collection_id)
+        row = session.exec(stmt).one()
+        return bool(row[0]), bool(row[1])
 
     def has_all_effective_collection_scopes(
         self,

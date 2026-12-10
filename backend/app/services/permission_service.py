@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from sqlalchemy import or_
 from sqlmodel import Session, select
 
@@ -126,6 +128,7 @@ def get_effective_permission_pairs(
     *,
     project_id: int | None = None,
     collection_id: int | None = None,
+    actions: Iterable[str] | None = None,
 ) -> set[tuple[str, str]]:
     """
     Distinct (resource_type, action) pairs from the canonical effective view.
@@ -150,6 +153,11 @@ def get_effective_permission_pairs(
                 UserEffectivePermission.collection_id.is_(None),
             )
         )
+    if actions is not None:
+        action_values = tuple(actions)
+        if not action_values:
+            return set()
+        stmt = stmt.where(UserEffectivePermission.action.in_(action_values))
 
     return {
         (resource_type, action)
@@ -157,7 +165,7 @@ def get_effective_permission_pairs(
     }
 
 
-def _public_read_permission_names(
+def get_public_read_permission_names(
     session: Session,
     project_id: int | None,
     collection_id: int | None,
@@ -171,18 +179,14 @@ def _public_read_permission_names(
         return set()
 
     names = {"project:read"}
-    if permission_repository.get_public_collection_scopes(
+    has_public_access, has_public_tags = permission_repository.get_public_collection_flags(
         session,
         project_id=project_id,
         collection_id=collection_id,
-    ):
+    )
+    if has_public_access:
         names.update({"collection:read", "media:read", "site:read"})
-    if permission_repository.get_public_collection_scopes(
-        session,
-        project_id=project_id,
-        collection_id=collection_id,
-        require_public_tags=True,
-    ):
+    if has_public_tags:
         names.add("annotation:read")
     return names
 
@@ -197,9 +201,10 @@ def get_current_user_effective_permissions(
     """
     Effective `resource:action` names for a scope, used to gate UI actions.
 
-    A project-only scope returns grants that apply across the whole project. It
-    deliberately excludes collection-local grants; list row capabilities expose
-    operations that vary between records.
+    A project-only scope keeps write grants restricted to project-direct
+    assignments (list row capabilities express record-level write differences),
+    while aggregating read grants from accessible and public collections so
+    project-level read views stay aligned with backend aggregate endpoints.
     """
     if user is not None and is_admin(user):
         return sorted(session.exec(select(Permission.name)).all())
@@ -229,6 +234,17 @@ def get_current_user_effective_permissions(
                 names.update({f"{resource_type}:read", f"{resource_type}:write"})
                 if resource_type in OWNABLE_RESOURCE_TYPES:
                     names.update({f"{resource_type}:read_own", f"{resource_type}:write_own"})
+            return sorted(names)
+        # Include collection-scoped read grants so project-level aggregate views
+        # reflect accessible collections without leaking collection-local writes.
+        for resource_type, action in get_effective_permission_pairs(
+            session,
+            user.user_id,
+            project_id=project_id,
+            collection_id=None,
+            actions=("read", "read_own"),
+        ):
+            names.add(f"{resource_type}:{action}")
     elif project_id is not None and collection_id is not None:
         names.update({
             f"{resource_type}:{action}"
@@ -240,10 +256,7 @@ def get_current_user_effective_permissions(
             )
         })
 
-    public_collection_id = collection_id if collection_id is not None else None
-    public_names = _public_read_permission_names(session, project_id, public_collection_id)
-    if collection_id is None:
-        public_names.intersection_update({"project:read"})
+    public_names = get_public_read_permission_names(session, project_id, collection_id)
     names.update(public_names)
     return sorted(names)
 
