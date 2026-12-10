@@ -188,10 +188,26 @@ export function projectChoiceFromCollections(
     collectionChoices: LinkChoice[],
     currentProjectChoice: LinkChoice,
     changedTo: LinkChoice,
+    initialProjectChoice: LinkChoice = currentProjectChoice,
+    initialCollectionChoices?: LinkChoice[],
 ): LinkChoice {
     if (collectionChoices.length === 0) return currentProjectChoice
     if (collectionChoices.every((choice) => choice === "all")) return "all"
     if (collectionChoices.every((choice) => choice === "none")) return "none"
+    if (
+        initialCollectionChoices &&
+        initialCollectionChoices.length === collectionChoices.length &&
+        collectionChoices.every((choice, idx) => choice === initialCollectionChoices[idx])
+    ) {
+        return initialProjectChoice
+    }
+    if (
+        initialProjectChoice === "keep" &&
+        changedTo === "keep" &&
+        collectionChoices.every((choice) => choice === "keep")
+    ) {
+        return "keep"
+    }
     if (currentProjectChoice === "all" && changedTo === "none") return "none"
     return currentProjectChoice
 }

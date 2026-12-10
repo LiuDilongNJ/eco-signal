@@ -137,4 +137,58 @@ describe("LinkSiteToCollectionsDrawer", () => {
             })
         })
     })
+
+    it("restores both child and partial parent project when cycling a single partial collection 3 times", async () => {
+        vi.mocked(sitesApi.getBatchLinkOptions).mockResolvedValueOnce({
+            code: 0,
+            message: "ok",
+            data: {
+                total_count: 2,
+                selected_collection_ids: [],
+                partial_collection_ids: [21],
+                selected_project_ids: [],
+                partial_project_ids: [8],
+                current_project: {
+                    project_id: 8,
+                    project_name: "Bio-O-Ton",
+                    collections: [{ collection_id: 21, name: "Dawn Chorus Wiesen", selected: false, partial: true }],
+                },
+            },
+        })
+        const onClose = vi.fn()
+        render(
+            <MemoryRouter>
+                <LinkSiteToCollectionsDrawer
+                    open
+                    siteIds={[47, 48]}
+                    projectId={8}
+                    onClose={onClose}
+                    onSuccess={vi.fn()}
+                />
+            </MemoryRouter>,
+        )
+
+        const childPartial = await screen.findByRole("checkbox", {
+            name: "Dawn Chorus Wiesen. Some selected sites are linked",
+        })
+        fireEvent.click(childPartial)
+        expect(screen.getByRole("checkbox", { name: "Current Project: Bio-O-Ton" })).toBeChecked()
+
+        fireEvent.click(screen.getByRole("checkbox", { name: "Dawn Chorus Wiesen" }))
+        expect(screen.getByRole("checkbox", { name: "Current Project: Bio-O-Ton" })).not.toBeChecked()
+
+        fireEvent.click(screen.getByRole("checkbox", { name: "Dawn Chorus Wiesen" }))
+        expect(
+            screen.getByRole("checkbox", { name: "Dawn Chorus Wiesen. Some selected sites are linked" }),
+        ).toHaveTextContent("(✓)")
+        expect(
+            screen.getByRole("checkbox", { name: "Current Project: Bio-O-Ton. Some selected sites are linked" }),
+        ).toHaveTextContent("(✓)")
+
+        fireEvent.click(screen.getByRole("button", { name: "Save" }))
+        await waitFor(() => {
+            expect(onClose).toHaveBeenCalledTimes(1)
+        })
+        expect(sitesApi.patchSiteCollections).not.toHaveBeenCalled()
+    })
 })

@@ -177,10 +177,20 @@ export function LinkSiteToCollectionsDrawer({
         const childChoices = parentProject.collections.map(
             (collection) => nextCollections[collection.id] ?? initialCollectionChoices[collection.id] ?? "none",
         )
+        const initialChildChoices = parentProject.collections.map(
+            (collection) => initialCollectionChoices[collection.id] ?? "none",
+        )
         const currentProject = projectChoices[parentProject.id] ?? initialProjectChoices[parentProject.id] ?? "none"
+        const initialProject = initialProjectChoices[parentProject.id] ?? "none"
         setProjectChoices({
             ...projectChoices,
-            [parentProject.id]: projectChoiceFromCollections(childChoices, currentProject, nextChoice),
+            [parentProject.id]: projectChoiceFromCollections(
+                childChoices,
+                currentProject,
+                nextChoice,
+                initialProject,
+                initialChildChoices,
+            ),
         })
     }
 
@@ -314,7 +324,7 @@ export function LinkSiteToCollectionsDrawer({
                                                 <div
                                                     style={{
                                                         display: "flex",
-                                                        alignItems: "flex-start",
+                                                        alignItems: "center",
                                                         gap: 12,
                                                         flexWrap: "wrap",
                                                     }}

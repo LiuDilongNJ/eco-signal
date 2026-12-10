@@ -104,4 +104,13 @@ describe("link site selection", () => {
         expect(projectChoiceFromCollections(["all", "all", "none"], "all", "all")).toBe("all")
         expect(projectChoiceFromCollections(["none", "keep"], "all", "none")).toBe("none")
     })
+
+    it("restores a partial parent project when children return to their initial choices", () => {
+        expect(
+            projectChoiceFromCollections(["keep"], "none", "keep", "keep", ["keep"]),
+        ).toBe("keep")
+        expect(
+            projectChoiceFromCollections(["all", "keep"], "none", "keep", "keep", ["all", "keep"]),
+        ).toBe("keep")
+    })
 })
