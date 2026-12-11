@@ -203,18 +203,14 @@ try {
     Write-Host "[1/5] Building application images for $domain"
     Invoke-Compose ($buildArgs + @('backend', 'frontend'))
 
-    $images = (& docker @script:composeArgs config --images)
-    $geoInitImage = $images | Where-Object { $_ -match 'geo_init' } | Select-Object -First 1
-    $geoInitExists = $false
-    if ($geoInitImage) {
-        & docker image inspect $geoInitImage *> $null
-        $geoInitExists = $LASTEXITCODE -eq 0
-    }
-    if ($GeoDb -or -not $geoInitImage -or -not $geoInitExists) {
+    if ($GeoDb) {
+        Write-Host '[2/5] Rebuilding geo_init image without cache'
+        $geoBuildArgs = @('build', '--no-cache')
+        if ($Pull) { $geoBuildArgs += '--pull' }
+        Invoke-Compose ($geoBuildArgs + @('geo_init'))
+    } else {
         Write-Host '[2/5] Building geo_init image'
         Invoke-Compose ($buildArgs + @('geo_init'))
-    } else {
-        Write-Host '[2/5] Reusing existing geo_init image'
     }
 
     Initialize-Entrypoint

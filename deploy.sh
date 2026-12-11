@@ -21,7 +21,7 @@ Usage: ./deploy.sh [--pull] [--geo-db] [--dry-run] [--force-unlock] [--maintenan
   --check-certs           Check installed static certificates without changing deployment state.
   --reload-certs          Validate and hot-reload a running static HTTPS frontend.
   --pull                  Pull newer base images before building.
-  --geo-db                Rebuild the geo_init image explicitly.
+  --geo-db                Rebuild the geo_init image without cache.
   --dry-run               Validate configuration without changing running services or installed certificates.
   --force-unlock          Remove a verified stale deployment lock before continuing.
   --maintenance <action>  Control maintenance mode manually: on, off, status.
@@ -291,12 +291,16 @@ build_services() {
 echo "[1/5] Building application images for ${domain}"
 build_services backend frontend
 
-geo_init_image="$(run_compose config --images | awk '/geo_init/ { print; exit }')"
-if [[ -z "$geo_init_image" ]] || [[ "$build_geo_db" == true ]] || ! docker image inspect "$geo_init_image" >/dev/null 2>&1; then
+if [[ "$build_geo_db" == true ]]; then
+    echo "[2/5] Rebuilding geo_init image without cache"
+    geo_build_args=(build --no-cache)
+    if [[ "$pull" == true ]]; then
+        geo_build_args+=(--pull)
+    fi
+    run_compose "${geo_build_args[@]}" geo_init
+else
     echo "[2/5] Building geo_init image"
     build_services geo_init
-else
-    echo "[2/5] Reusing existing geo_init image"
 fi
 
 prepare_entrypoint

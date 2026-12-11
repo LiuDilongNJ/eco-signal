@@ -321,3 +321,19 @@ def test_deployment_fails_when_geo_init_exits_nonzero(entrypoint):
     assert 'Geo initialization completed successfully.' not in result.stdout
     assert 'Deployment succeeded' not in result.stdout
     assert not any('prestart.sh' in part for command in commands for part in command)
+
+
+def test_deployment_builds_geo_init_image_using_cache_by_default(entrypoint):
+    _, run = entrypoint
+    result, commands = run('deploy')
+    assert result.returncode == 0, result.stdout + result.stderr
+    geo_init_build = next(command for command in commands if 'build' in command and 'geo_init' in command)
+    assert '--no-cache' not in geo_init_build
+
+
+def test_deployment_geo_db_flag_rebuilds_geo_init_without_cache(entrypoint):
+    _, run = entrypoint
+    result, commands = run('deploy', flags=('geo',))
+    assert result.returncode == 0, result.stdout + result.stderr
+    geo_init_build = next(command for command in commands if 'build' in command and 'geo_init' in command)
+    assert '--no-cache' in geo_init_build
