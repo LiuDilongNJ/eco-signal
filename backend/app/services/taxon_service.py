@@ -78,7 +78,7 @@ def import_taxons_csv(
         "source": "taxonomy_source",
     }
     fields = list(field_headers.keys())
-    required_fields = ("binomial", "common_name")
+    required_fields = ("binomial",)
     template_headers = {header for header in field_headers.values()}
     ignored_headers = [
         column.header

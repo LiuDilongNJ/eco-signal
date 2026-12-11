@@ -23,7 +23,7 @@ def test_import_invalid_file_does_not_query_dictionary(monkeypatch, content, rea
     repository.create_imported_taxons.assert_not_called()
 
 
-@pytest.mark.parametrize("row", ["Species,Common,,,,,Dictionary,extra\n", "Species,,,,,,Dictionary\n"])
+@pytest.mark.parametrize("row", ["Species,Common,,,,,Dictionary,extra\n", ",Common,,,,,Dictionary\n"])
 def test_import_invalid_row_rejects_entire_file(monkeypatch, row):
     repository = MagicMock()
     monkeypatch.setattr(taxon_service, "taxon_repository", repository)

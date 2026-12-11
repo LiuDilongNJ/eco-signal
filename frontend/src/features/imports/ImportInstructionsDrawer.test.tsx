@@ -103,5 +103,6 @@ describe("ImportInstructionsDrawer", () => {
         expect(checkbox).toBeInTheDocument()
         fireEvent.click(checkbox)
         expect(onToggle).toHaveBeenCalledWith(true)
+        expect(screen.getByText(/optional, max 200 characters/i)).toBeInTheDocument()
     })
 })

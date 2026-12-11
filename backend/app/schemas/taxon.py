@@ -126,7 +126,7 @@ class TaxonImportRow(SQLModel):
     """Validated CSV row used to resolve a COL or custom taxon."""
 
     binomial: str = Field(min_length=1, max_length=200)
-    common_name: str = Field(min_length=1, max_length=200)
+    common_name: Optional[str] = Field(default=None, max_length=200)
     genus: Optional[str] = Field(default=None, max_length=100)
     family: Optional[str] = Field(default=None, max_length=100)
     taxon_order: Optional[str] = Field(default=None, max_length=100)
@@ -140,7 +140,7 @@ class TaxonImportRow(SQLModel):
             return data
         return {key: (value.strip() if isinstance(value, str) else value) for key, value in data.items()}
 
-    @field_validator("genus", "family", "taxon_order", "taxon_class", "source", mode="after")
+    @field_validator("common_name", "genus", "family", "taxon_order", "taxon_class", "source", mode="after")
     @classmethod
     def empty_optional_text_to_none(cls, value: str | None) -> str | None:
         return value or None

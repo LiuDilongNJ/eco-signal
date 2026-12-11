@@ -1185,6 +1185,50 @@ class TestTaxonAdminAPI:
             select(Taxon).where(Taxon.cached_scientific_name == "Custom sound unit 1")
         ).one().taxonomy_source == "custom"
 
+    def test_import_taxons_allows_blank_or_omitted_common_name(
+        self, taxon_dictionary: Session, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        seed_taxon_dictionary(taxon_dictionary)
+        blank_content = (
+            "cached_scientific_name,cached_common_name,col_genus_name,col_family_name,col_order_name,col_class_name,taxonomy_source\n"
+            "Potamocypris granulosa,,Potamocypris,Cyprididae,Podocopida,Ostracoda,CatalogueOfLife-XR\n"
+            "Blank common custom sp,,,,,,custom\n"
+        )
+        blank_resp = client.post(
+            f"{self.ADMIN_BASE}/imports",
+            headers=superuser_token_headers,
+            data={"dry_run": "false"},
+            files=taxon_csv_upload(blank_content),
+        )
+        assert blank_resp.status_code == 200
+        assert blank_resp.json()["data"]["committed"] is True
+        assert blank_resp.json()["data"]["succeeded"] == 2
+        col_taxon = db.exec(select(Taxon).where(Taxon.col_species_id == "SP1")).one()
+        assert col_taxon.cached_common_name is None
+        custom_taxon = db.exec(
+            select(Taxon).where(Taxon.cached_scientific_name == "Blank common custom sp")
+        ).one()
+        assert custom_taxon.cached_common_name is None
+        assert custom_taxon.taxonomy_source == "custom"
+
+        omitted_content = (
+            "cached_scientific_name,taxonomy_source\n"
+            "Omitted common custom sp,custom\n"
+        )
+        omitted_resp = client.post(
+            f"{self.ADMIN_BASE}/imports",
+            headers=superuser_token_headers,
+            data={"dry_run": "false"},
+            files=taxon_csv_upload(omitted_content),
+        )
+        assert omitted_resp.status_code == 200
+        assert omitted_resp.json()["data"]["committed"] is True
+        assert omitted_resp.json()["data"]["succeeded"] == 1
+        omitted_taxon = db.exec(
+            select(Taxon).where(Taxon.cached_scientific_name == "Omitted common custom sp")
+        ).one()
+        assert omitted_taxon.cached_common_name is None
+
     def test_export_taxons_ignores_filter_parameters(
         self, taxon_dictionary: Session, client: TestClient, superuser_token_headers: dict, db: Session
     ) -> None:
