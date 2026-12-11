@@ -19,6 +19,19 @@
     line-height: 1.6;
 }
 
+.sound-settings-instructions__rule-item + .sound-settings-instructions__rule-item {
+    margin-top: 6px;
+}
+
+.sound-settings-instructions__reference {
+    margin-top: 2px;
+    padding-left: 10px;
+    border-left: 2px solid var(--border-color);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+
 .sound-settings-instructions__downloads {
     display: flex;
     flex-wrap: wrap;

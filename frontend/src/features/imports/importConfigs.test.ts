@@ -91,4 +91,33 @@ describe("import resource templates", () => {
         expect(IMPORT_RESOURCE_CONFIGS.annotations.example.object_type).toBeNull()
         expect(IMPORT_RESOURCE_CONFIGS.annotations.example.taxon_id).toBeNull()
     })
+
+    it("documents where to find every foreign-key identifier", () => {
+        Object.values(IMPORT_RESOURCE_CONFIGS).forEach((config) => {
+            config.fields
+                .filter((item) => /_(id|gid)$/.test(item.name))
+                .forEach((item) => {
+                    expect(item.reference).toMatch(/^Find in: .*table/)
+                    expect(item.reference).not.toContain("Settings →")
+                    expect(item.reference).not.toContain("Tables →")
+                    expect(item.reference).not.toContain("/api/")
+                })
+        })
+
+        const byName = (fields: ReadonlyArray<{ name: string; reference?: string }>, name: string) =>
+            fields.find((item) => item.name === name)?.reference
+
+        expect(byName(IMPORT_RESOURCE_CONFIGS.audioAnnotations.fields, "media_id")).toBe("Find in: Audios table (ID column)")
+        expect(byName(IMPORT_RESOURCE_CONFIGS.audioAnnotations.fields, "sound_id")).toBe("Find in: Sounds table (ID column)")
+        expect(byName(IMPORT_RESOURCE_CONFIGS.audioAnnotations.fields, "taxon_id")).toBe("Find in: Taxa table (ID column)")
+        expect(byName(IMPORT_RESOURCE_CONFIGS.photoAnnotations.fields, "media_id")).toBe("Find in: Photos table (ID column)")
+        expect(byName(IMPORT_RESOURCE_CONFIGS.reviews.fields, "annotation_id")).toBe("Find in: Annotations table (ID column)")
+        expect(byName(IMPORT_RESOURCE_CONFIGS.reviews.fields, "annotation_review_status_id")).toBe(
+            "Find in: Review Statuses table (1 = Accepted, 2 = Corrected, 3 = Rejected, 4 = Uncertain)",
+        )
+        expect(byName(IMPORT_RESOURCE_CONFIGS.tasks.fields, "assignee_id")).toBe("Find in: Users table (ID column)")
+        expect(byName(IMPORT_RESOURCE_CONFIGS.indexLogs.fields, "index_id")).toBe("Find in: Index Types table (index_id column)")
+        expect(byName(IMPORT_RESOURCE_CONFIGS.sites.fields, "iho_id")).toBe("Find in: IHO Sea Areas table (id column)")
+        expect(byName(IMPORT_RESOURCE_CONFIGS.sites.fields, "gadm0_gid")).toBe("Find in: GADM Level 0 table (GID_0 column)")
+    })
 })

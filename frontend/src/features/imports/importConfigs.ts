@@ -2,6 +2,7 @@ export interface ImportFieldInstruction {
     name: string
     rules: string
     description: string
+    reference?: string
 }
 
 export interface ImportResourceConfig {
@@ -19,7 +20,14 @@ export interface ImportResourceConfig {
 
 export type ImportResourceKey = keyof typeof IMPORT_RESOURCE_CONFIGS
 
-const field = (name: string, rules: string, description: string): ImportFieldInstruction => ({ name, rules, description })
+const field = (
+    name: string,
+    rules: string,
+    description: string,
+    reference?: string,
+): ImportFieldInstruction => (
+    reference ? { name, rules, description, reference } : { name, rules, description }
+)
 
 export const IMPORT_RESOURCE_CONFIGS = {
     projects: {
@@ -67,13 +75,13 @@ export const IMPORT_RESOURCE_CONFIGS = {
             field("latitude", "required with longitude, -90 to 90", "WGS84 latitude"),
             field("topography_m", "optional number", "Elevation or underwater depth in metres"),
             field("freshwater_depth_m", "optional number", "Freshwater depth in metres"),
-            field("realm_id", "optional integer", "IUCN realm identifier"),
-            field("biome_id", "optional integer", "IUCN biome identifier"),
-            field("functional_type_id", "optional integer", "IUCN functional type identifier"),
-            field("iho_id", "optional integer", "IHO sea area identifier; may replace coordinates"),
-            field("gadm0_gid", "optional string", "GADM country identifier; may replace coordinates"),
-            field("gadm1_gid", "optional string; requires gadm0_gid", "GADM level 1 identifier"),
-            field("gadm2_gid", "optional string; requires gadm0_gid", "GADM level 2 identifier"),
+            field("realm_id", "optional integer", "IUCN realm identifier", "Find in: IUCN Realms table (id column)"),
+            field("biome_id", "optional integer", "IUCN biome identifier", "Find in: IUCN Biomes table (id column)"),
+            field("functional_type_id", "optional integer", "IUCN functional type identifier", "Find in: IUCN Functional Types table (id column)"),
+            field("iho_id", "optional integer", "IHO sea area identifier; may replace coordinates", "Find in: IHO Sea Areas table (id column)"),
+            field("gadm0_gid", "optional string", "GADM country identifier; may replace coordinates", "Find in: GADM Level 0 table (GID_0 column)"),
+            field("gadm1_gid", "optional string; requires gadm0_gid", "GADM level 1 identifier", "Find in: GADM Level 1 table (GID_1 column)"),
+            field("gadm2_gid", "optional string; requires gadm0_gid", "GADM level 2 identifier", "Find in: GADM Level 2 table (GID_2 column)"),
         ],
     },
     audioMetadata: {
@@ -120,12 +128,12 @@ export const IMPORT_RESOURCE_CONFIGS = {
         example: { media_id: 101, min_x: 1.5, max_x: 3.2, min_y: 1000, max_y: 5000, sound_id: 1, object_type: null, reference: false, comments: "Bird call", taxon_id: null, uncertain: false, sound_distance_m: 20, distance_not_estimable: false, individual_num: 1, creator_type: "user", confidence: null, animal_sound_type: "song" },
         additionalExample: { media_id: 102, min_x: 4, max_x: 6, min_y: 800, max_y: 3000, sound_id: 1, object_type: null, reference: false, comments: "Second bird call", taxon_id: null, uncertain: false, sound_distance_m: 15, distance_not_estimable: false, individual_num: 1, creator_type: "user", confidence: null, animal_sound_type: "call" },
         fields: [
-            field("media_id", "required positive integer", "Media in the selected collection"),
+            field("media_id", "required positive integer", "Media in the selected collection", "Find in: Audios or Photos table (ID column)"),
             field("min_x", "required number", "Start time in seconds"), field("max_x", "required number", "End time in seconds"),
             field("min_y", "required number", "Minimum frequency in Hz"), field("max_y", "required number", "Maximum frequency in Hz"),
-            field("sound_id", "optional positive integer", "Sound classification identifier"), field("object_type", "optional: organism or other", "Annotated object type"),
+            field("sound_id", "optional positive integer", "Sound classification identifier", "Find in: Sounds table (ID column)"), field("object_type", "optional: organism or other", "Annotated object type"),
             field("reference", "optional boolean, default false", "Reference annotation"), field("comments", "optional", "Annotation comments"),
-            field("taxon_id", "optional integer", "Taxon identifier"), field("uncertain", "optional boolean", "Uncertainty flag"),
+            field("taxon_id", "optional integer", "Taxon identifier", "Find in: Taxa table (ID column)"), field("uncertain", "optional boolean", "Uncertainty flag"),
             field("sound_distance_m", "optional integer", "Estimated distance in metres"), field("distance_not_estimable", "optional boolean", "Distance cannot be estimated"),
             field("individual_num", "optional integer, minimum 1", "Number of individuals"), field("creator_type", "optional, default user", "Creator category"),
             field("confidence", "optional number; ignored for user creator", "Model confidence"), field("animal_sound_type", "optional, max 128 characters", "Animal sound type"),
@@ -138,12 +146,12 @@ export const IMPORT_RESOURCE_CONFIGS = {
         example: { media_id: 101, min_x: 1.5, max_x: 3.2, min_y: 1000, max_y: 5000, sound_id: 1, reference: false, comments: "Bird call", taxon_id: null, uncertain: false, sound_distance_m: 20, distance_not_estimable: false, individual_num: 1, creator_type: "user", confidence: null, animal_sound_type: "song" },
         additionalExample: { media_id: 102, min_x: 4, max_x: 6, min_y: 800, max_y: 3000, sound_id: 1, reference: false, comments: "Second bird call", taxon_id: null, uncertain: false, sound_distance_m: 15, distance_not_estimable: false, individual_num: 1, creator_type: "user", confidence: null, animal_sound_type: "call" },
         fields: [
-            field("media_id", "required positive integer", "Audio media in the selected collection"),
+            field("media_id", "required positive integer", "Audio media in the selected collection", "Find in: Audios table (ID column)"),
             field("min_x", "required number", "Start time in seconds"), field("max_x", "required number", "End time in seconds"),
             field("min_y", "required number", "Minimum frequency in Hz"), field("max_y", "required number", "Maximum frequency in Hz"),
-            field("sound_id", "required positive integer", "Sound classification identifier"),
+            field("sound_id", "required positive integer", "Sound classification identifier", "Find in: Sounds table (ID column)"),
             field("reference", "optional boolean, default false", "Reference annotation"), field("comments", "optional", "Annotation comments"),
-            field("taxon_id", "optional integer", "Taxon identifier"), field("uncertain", "optional boolean", "Uncertainty flag"),
+            field("taxon_id", "optional integer", "Taxon identifier", "Find in: Taxa table (ID column)"), field("uncertain", "optional boolean", "Uncertainty flag"),
             field("sound_distance_m", "optional integer", "Estimated distance in metres"), field("distance_not_estimable", "optional boolean", "Distance cannot be estimated"),
             field("individual_num", "optional integer, minimum 1", "Number of individuals"), field("creator_type", "optional, default user", "Creator category"),
             field("confidence", "optional number; ignored for user creator", "Model confidence"), field("animal_sound_type", "optional, max 128 characters", "Animal sound type"),
@@ -156,11 +164,11 @@ export const IMPORT_RESOURCE_CONFIGS = {
         example: { media_id: 201, min_x: 120, max_x: 460, min_y: 80, max_y: 390, object_type: "organism", taxon_id: null, uncertain: false, individual_num: 1, reference: false, comments: "Heron on shore", creator_type: "user" },
         additionalExample: { media_id: 202, min_x: 24, max_x: 180, min_y: 35, max_y: 210, object_type: "other", taxon_id: null, uncertain: null, individual_num: null, reference: false, comments: "Camera housing", creator_type: "user" },
         fields: [
-            field("media_id", "required positive integer", "Photo media in the selected collection"),
+            field("media_id", "required positive integer", "Photo media in the selected collection", "Find in: Photos table (ID column)"),
             field("min_x", "required number", "Left boundary in original-image pixels"), field("max_x", "required number", "Right boundary in original-image pixels"),
             field("min_y", "required number", "Top boundary in original-image pixels"), field("max_y", "required number", "Bottom boundary in original-image pixels"),
             field("object_type", "required: organism or other", "Annotated object type"),
-            field("taxon_id", "optional; organism only", "Taxon identifier"), field("uncertain", "optional; organism only", "Uncertainty flag"),
+            field("taxon_id", "optional; organism only", "Taxon identifier", "Find in: Taxa table (ID column)"), field("uncertain", "optional; organism only", "Uncertainty flag"),
             field("individual_num", "optional integer, minimum 1; organism only", "Number of individuals"),
             field("reference", "optional boolean, default false", "Reference annotation"), field("comments", "optional", "Annotation comments"),
             field("creator_type", "optional, default user", "Creator category"),
@@ -172,7 +180,12 @@ export const IMPORT_RESOURCE_CONFIGS = {
         template: "annotation_id,annotation_review_status_id,taxon_id,note\n501,1,,Accepted after review\n502,2,,Corrected after review\n",
         example: { annotation_id: 501, annotation_review_status_id: 1, taxon_id: null, note: "Accepted after review" },
         additionalExample: { annotation_id: 502, annotation_review_status_id: 2, taxon_id: null, note: "Corrected after review" },
-        fields: [field("annotation_id", "required positive integer", "Annotation in the selected collection"), field("annotation_review_status_id", "required positive integer", "Review status identifier"), field("taxon_id", "optional positive integer", "Corrected taxon identifier"), field("note", "optional, max 200 characters", "Review note")],
+        fields: [
+            field("annotation_id", "required positive integer", "Annotation in the selected collection", "Find in: Annotations table (ID column)"),
+            field("annotation_review_status_id", "required positive integer", "Review status identifier", "Find in: Review Statuses table (1 = Accepted, 2 = Corrected, 3 = Rejected, 4 = Uncertain)"),
+            field("taxon_id", "optional positive integer", "Corrected taxon identifier", "Find in: Taxa table (ID column)"),
+            field("note", "optional, max 200 characters", "Review note"),
+        ],
     },
     indexLogs: {
         subject: "Index log",
@@ -180,7 +193,11 @@ export const IMPORT_RESOURCE_CONFIGS = {
         template: 'media_id,index_id,version,min_time,max_time,min_frequency,max_frequency,params,results\n101,1,1.0,0,60,0,24000,"{""channel"":""left""}","{""value"":0.42}"\n102,2,1.0,0,60,0,24000,"{""channel"":""right""}","{""value"":0.58}"\n',
         example: { media_id: 101, index_id: 1, version: "1.0", min_time: "0", max_time: "60", min_frequency: "0", max_frequency: "24000", params: { channel: "left" }, results: { value: 0.42 } },
         additionalExample: { media_id: 102, index_id: 2, version: "1.0", min_time: "0", max_time: "60", min_frequency: "0", max_frequency: "24000", params: { channel: "right" }, results: { value: 0.58 } },
-        fields: [field("media_id", "required positive integer", "Media in the selected collection"), field("index_id", "required positive integer", "Acoustic index identifier"), field("version", "required string", "Index implementation version"), field("min_time", "optional string", "Analysis start time"), field("max_time", "optional string", "Analysis end time"), field("min_frequency", "optional string", "Minimum frequency"), field("max_frequency", "optional string", "Maximum frequency"), field("params", "optional JSON object", "Analysis parameters"), field("results", "optional JSON object", "Calculated index values")],
+        fields: [
+            field("media_id", "required positive integer", "Media in the selected collection", "Find in: Audios table (ID column)"),
+            field("index_id", "required positive integer", "Acoustic index identifier", "Find in: Index Types table (index_id column)"),
+            field("version", "required string", "Index implementation version"), field("min_time", "optional string", "Analysis start time"), field("max_time", "optional string", "Analysis end time"), field("min_frequency", "optional string", "Minimum frequency"), field("max_frequency", "optional string", "Maximum frequency"), field("params", "optional JSON object", "Analysis parameters"), field("results", "optional JSON object", "Calculated index values"),
+        ],
     },
     tasks: {
         subject: "Task",
@@ -188,7 +205,13 @@ export const IMPORT_RESOURCE_CONFIGS = {
         template: "media_id,type,annotation_id,assignee_id,comment\n101,media,,7,Review this media\n102,media,,8,Review this media too\n",
         example: { media_id: 101, type: "media", annotation_id: null, assignee_id: 7, comment: "Review this media" },
         additionalExample: { media_id: 102, type: "media", annotation_id: null, assignee_id: 8, comment: "Review this media too" },
-        fields: [field("media_id", "required positive integer", "Media in the selected collection"), field("type", "required: media or annotation", "Task type"), field("annotation_id", "required for annotation tasks", "Annotation identifier"), field("assignee_id", "required positive integer", "Assigned user identifier"), field("comment", "optional, max 1000 characters", "Assignment comment")],
+        fields: [
+            field("media_id", "required positive integer", "Media in the selected collection", "Find in: Audios or Photos table (ID column)"),
+            field("type", "required: media or annotation", "Task type"),
+            field("annotation_id", "required for annotation tasks", "Annotation identifier", "Find in: Annotations table (ID column)"),
+            field("assignee_id", "required positive integer", "Assigned user identifier", "Find in: Users table (ID column)"),
+            field("comment", "optional, max 1000 characters", "Assignment comment"),
+        ],
     },
     users: {
         subject: "User",

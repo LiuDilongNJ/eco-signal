@@ -82,8 +82,15 @@ export function ImportInstructionsDrawer({ config, open, onClose, onBrowse, brow
                     <p>{config.subject} data can be uploaded as CSV, delimited TXT, or a JSON object array.</p>
                     <div className="sound-settings-instructions__rules">
                         {config.fields.map((item) => (
-                            <div key={item.name}>
-                                <strong>{item.name}</strong> ({item.rules}) - {item.description}
+                            <div key={item.name} className="sound-settings-instructions__rule-item">
+                                <div>
+                                    <strong>{item.name}</strong> ({item.rules}) - {item.description}
+                                </div>
+                                {item.reference ? (
+                                    <div className="sound-settings-instructions__reference">
+                                        {item.reference}
+                                    </div>
+                                ) : null}
                             </div>
                         ))}
                     </div>
