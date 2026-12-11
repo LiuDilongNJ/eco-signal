@@ -12,6 +12,7 @@
 - [Manage users and permissions](#manage-users-and-permissions)
 - [Configure public access](#configure-public-access)
 - [Maintain settings and data](#maintain-settings-and-data)
+- [Configure federation](#configure-federation)
 - [Use batch data import](#use-batch-data-import)
 - [Operate Queue and monitoring](#operate-queue-and-monitoring)
 
@@ -77,6 +78,55 @@ Review these settings before sharing a public project link, especially where ann
 The Settings area contains profile and preference controls, sensor records, recorders, microphones, cameras, lenses, taxa, sounds, server settings, and system logs. System-only tabs are visible only to system administrators.
 
 Maintain shared reference data before it is needed in project work. Prefer updating an existing record over creating near-duplicates, and use filters and exports to review the data set. Network settings are operational controls and should be changed only by authorised administrators.
+
+## Configure federation
+
+Federation links multiple ecoSignal instances to a central **hub** (`HOST`) so their locations and aggregate counts appear on the network map. Configure it under **Settings > Server** (system administrators only).
+
+### Federation settings (`App URL`, `Host URL`, `Public`)
+
+| Setting | Purpose |
+| --- | --- |
+| `App URL` | Public base URL of **this** instance without a trailing path or `/api` (for example `https://node-a.example.org`). It uniquely identifies the node in the federation and is the link opened from the network map. |
+| `Host URL` | Public base URL of the **hub** instance without `/api` (for example `https://hub.example.org`). Leave it empty (or equal to `App URL`) if this instance **is** the hub; set it to another server's URL to configure this instance as a **child node**. |
+| `Public` (`shared`) | Controls whether this instance appears on the network map and in `GET /api/v1/network-nodes`. When on, `Latitude` and `Longitude` are required. Only the server name, `App URL`, coordinates, and aggregate counts (users, projects, collections, audios, photos, videos, annotations, sites) are shared — never media files, annotations, or user accounts. When off, this node is hidden locally and marked hidden (`shared = false`) on the hub; a child instance still displays other public federated nodes on its own map. |
+
+### Traffic direction, ports, and firewall rules
+
+- Traffic is strictly **one-way from child to hub**: child instances connect outbound to `<Host URL>/api/v1/network-nodes` (`POST` to register or update visibility, `GET` to sync the public node list).
+- **The hub never initiates connections to child nodes.** Child servers do not need inbound network access from the hub (end users' browsers still open a node's `App URL` when clicking its marker on the map).
+- Required ports: allow outbound TCP **443** (HTTPS) or **80** (HTTP) from the child `backend` and `worker` containers to the hub's public web address (or the custom port in `Host URL`). Backend port `28000` does not need to be exposed; Nginx or Traefik proxies `/api/`.
+
+### Registration, removal propagation, and sync timing
+
+- **Saving on a child node**: saves settings locally first, then immediately sends `POST <Host URL>/api/v1/network-nodes`. On success, the hub updates its registry and returns the current public node list, refreshing the child's map immediately. If registration fails (for example, blocked port, timeout, TLS error, or HTTP 401 signature rejection), local settings remain saved and **Settings > Server** displays an error banner and alert.
+- **Turning `Public` off**: hides the node locally right away and notifies the hub (`shared = false`), which removes the node from the hub's map immediately while retaining the inactive record in the hub database.
+- **When other child nodes see changes**: the hub does **not** push changes to children. Other child instances learn about additions, edits, and removals when they next pull `GET <Host URL>/api/v1/network-nodes`:
+  - **Daily scheduled sync at 02:00 UTC** (run by the interactive worker),
+  - **Worker startup**,
+  - **Manual sync** from **Settings > Server** via **Sync now** (calls `POST /api/v1/network-node-sync-jobs`, admin only), or
+  - **Saving Settings > Server** on that child instance.
+
+  As a result, removing or updating a child node can take up to **24 hours** to propagate to all other child instances unless a manual sync or worker restart is run. Administrators can also delete a stale remote node record locally via `DELETE /api/v1/network-nodes/{node_id}` (the local node itself cannot be deleted).
+
+### Federation secret and rotation
+
+- `Federation secret` is a shared 256-bit secret configured identically on the hub and every child instance.
+- Child registration requests (`POST /api/v1/network-nodes`) are signed with `HMAC-SHA256(secret, "{timestamp}:{app_url}")` using the `X-Federation-Timestamp` and `X-Federation-Signature` headers; the secret itself is never sent over the network. Timestamps must be within **±5 minutes (300 seconds)** of the hub's clock, so keep server clocks synchronized (NTP).
+- If no secret is configured on the hub, unsigned registration requests are accepted with a server warning (always set a secret in production). Public `GET /api/v1/network-nodes` syncs do not use the secret.
+- The same federation secret is also used to sign and verify exported offline collection bundles.
+- **Effect of rotating the secret**: clicking **Generate new secret** (`POST /api/v1/network-secret-rotations`) on the hub invalidates the old secret immediately. Existing child entries stay in the hub's node list and daily `GET` syncs continue to work, but any child `POST` registration, metadata update, or `Public` toggle change using the old secret fails with **HTTP 401** until the new secret is copied into that child's **Settings > Server** and saved. Offline collection bundles signed with the old secret also fail verification against the new secret unless verified with the previous secret or re-exported.
+
+### Changing the `App URL`
+
+- Both the local database and the hub key remote nodes by `app_url`.
+- On the child instance itself, changing `App URL` updates the local node record in place.
+- On the hub, because registration upserts by `app_url`, changing a child's `App URL` creates a **second (new) entry** while leaving the old `App URL` entry behind as a duplicate until removed.
+- To rename a child's `App URL` cleanly:
+  1. With the old `App URL` still set, toggle **Public** off and save so the old entry is hidden on the hub (or have a hub administrator delete the old entry via `DELETE /api/v1/network-nodes/{node_id}`).
+  2. Enter the new `App URL`, turn **Public** back on if desired, and save.
+  3. Other child nodes drop the old entry on their next 02:00 UTC (or manual) sync.
+- Changing the hub's own `App URL` requires updating `Host URL` on every child instance.
 
 ## Use batch data import
 

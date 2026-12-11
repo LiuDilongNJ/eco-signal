@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, delete, select
@@ -547,3 +548,110 @@ def test_register_with_shared_false_requires_signature_when_secret_configured(
     )
 
     assert r.status_code == 401
+
+
+def test_update_network_settings_reports_registration_status_variants(
+    client: TestClient,
+    db: Session,
+    superuser_token_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub_res = client.put(
+        f"{settings.API_V1_STR}/network-settings",
+        headers=superuser_token_headers,
+        json={
+            "server_name": "Hub Route Node",
+            "app_url": "https://hub-route.example",
+            "host_url": "",
+            "shared": False,
+        },
+    )
+    assert hub_res.status_code == 200
+    assert hub_res.json()["data"]["registration"] == {"status": "skipped", "error": None}
+
+    class _OkResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            return {"data": []}
+
+    monkeypatch.setattr(network_service.httpx, "post", lambda *_args, **_kwargs: _OkResp())
+    child_ok = client.put(
+        f"{settings.API_V1_STR}/network-settings",
+        headers=superuser_token_headers,
+        json={
+            "server_name": "Child Route Ok",
+            "app_url": "https://child-route.example",
+            "host_url": "https://hub-route.example",
+            "latitude": 12.0,
+            "longitude": 34.0,
+            "shared": True,
+        },
+    )
+    assert child_ok.status_code == 200
+    assert child_ok.json()["data"]["registration"] == {"status": "succeeded", "error": None}
+
+    request = httpx.Request("POST", "https://hub-route.example/api/v1/network-nodes")
+    response_401 = httpx.Response(
+        401,
+        json={"detail": "Invalid or missing federation signature"},
+        request=request,
+    )
+    monkeypatch.setattr(
+        network_service.httpx,
+        "post",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            httpx.HTTPStatusError("Unauthorized", request=request, response=response_401)
+        ),
+    )
+
+    child_fail = client.put(
+        f"{settings.API_V1_STR}/network-settings",
+        headers=superuser_token_headers,
+        json={"shared": False},
+    )
+    assert child_fail.status_code == 200
+    payload = child_fail.json()
+    assert payload["message"] == "Settings saved locally, but hub registration failed"
+    assert payload["data"]["shared"] is False
+    assert payload["data"]["registration"]["status"] == "failed"
+    assert "HTTP 401" in payload["data"]["registration"]["error"]
+    assert network_service.get_network_settings(db).shared is False
+
+
+def test_manual_sync_reports_hub_failure_details(
+    client: TestClient,
+    db: Session,
+    superuser_token_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    network_service.update_network_settings(
+        db,
+        network_service.NetworkSettingsUpdate(
+            server_name="Child Sync Route",
+            app_url="https://child-sync-route.example",
+            host_url="https://hub-sync-route.example",
+        ),
+    )
+
+    request = httpx.Request("GET", "https://hub-sync-route.example/api/v1/network-nodes")
+    monkeypatch.setattr(
+        network_service.httpx,
+        "get",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            httpx.ConnectError("connection refused", request=request)
+        ),
+    )
+
+    sync_res = client.post(
+        f"{settings.API_V1_STR}/network-node-sync-jobs",
+        headers=superuser_token_headers,
+    )
+
+    assert sync_res.status_code == 200
+    body = sync_res.json()
+    assert body["message"] == "Failed to sync nodes from hub"
+    assert body["data"]["ok"] is False
+    assert body["data"]["synced"] == 0
+    assert "unreachable" in body["data"]["message"]

@@ -40,6 +40,8 @@
 docker compose -f docker-compose.yml config --environment | grep '^ENVIRONMENT='
 ```
 
+多实例联邦部署时，子节点的 `backend` 与 `worker` 容器仅需允许出站访问 HUB 公网 Web 地址的 TCP `443`（或 `80`）端口，HUB 不会向子节点发起入站连接。配置项、同步周期、密钥轮换及变更 `App URL` 的操作说明见[配置联邦网络](admin-guide.zh.md#配置联邦网络)。
+
 ## 自定义域名与 HTTPS 配置
 
 三种模式均使用一个 `DOMAIN`：首页 `/`、API `/api/`、媒体 `/sounds/`。DNS 的 A/AAAA 记录指向服务器地址；CNAME 指向另一个域名。无需 `api.`、`dashboard.` 子域名，默认不公开 Traefik 管理面板。

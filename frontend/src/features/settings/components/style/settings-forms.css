@@ -446,6 +446,41 @@
     color: var(--danger);
 }
 
+.settings-form__alert {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface-secondary);
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.settings-form__alert--error {
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--border-color));
+    background: color-mix(in srgb, var(--danger) 8%, var(--bg-surface));
+    color: var(--danger);
+}
+
+.settings-form__alert-icon {
+    flex: 0 0 auto;
+    margin-top: 2px;
+}
+
+.settings-form__alert-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.settings-form__alert-body strong {
+    font-weight: 600;
+}
+
 .settings-drawer-loading-frame {
     position: relative;
     min-height: 220px;

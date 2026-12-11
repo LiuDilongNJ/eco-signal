@@ -130,7 +130,7 @@ docker compose exec -T frontend npm run build
 | 文档 | 面向对象 | 内容 |
 | --- | --- | --- |
 | [用户指南](docs/user-guide.zh.md) | 研究人员、上传人员、标注人员、审核人员 | 项目、媒体、标注、审核、导入、离线包和 Queue |
-| [管理员指南](docs/admin-guide.zh.md) | 系统、项目和集合管理者 | 权限、公开访问、设置、数据管理和应用运维 |
+| [管理员指南](docs/admin-guide.zh.md) | 系统、项目和集合管理者 | 权限、公开访问、设置、联邦网络、数据管理和应用运维 |
 | [运维指南](docs/operations-guide.zh.md) | 部署与数据迁移人员 | 生产配置、发布、迁移、备份和恢复 |
 | [可观测性操作文档](docs/observability.zh.md) | 运维团队 | Sentry、Prometheus 与 Grafana |
 | [地理数据文档](geo_db/GEO_IMPORT_zh.md) | 地理数据维护人员 | 地理参考数据的导入与导出 |

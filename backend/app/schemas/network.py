@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import field_serializer, field_validator
 from sqlmodel import SQLModel
@@ -47,6 +48,15 @@ class NetworkSettings(SQLModel):
     federation_secret: str = ""
 
 
+class FederationRegistrationStatus(SQLModel):
+    status: Literal["skipped", "succeeded", "failed"]
+    error: str | None = None
+
+
+class NetworkSettingsSaveResponse(NetworkSettings):
+    registration: FederationRegistrationStatus
+
+
 class NetworkSettingsUpdate(SQLModel):
     server_name: str | None = None
     app_url: str | None = None
@@ -79,3 +89,4 @@ class NodeRegistration(SQLModel):
 class SyncResult(SQLModel):
     synced: int
     message: str = "ok"
+    ok: bool = True

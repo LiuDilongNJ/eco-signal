@@ -40,6 +40,8 @@ Set `ENVIRONMENT=staging` or `ENVIRONMENT=production` explicitly. `AUTH_SESSION_
 docker compose -f docker-compose.yml config --environment | grep '^ENVIRONMENT='
 ```
 
+For multi-instance federation deployments, child `backend` and `worker` containers only need outbound TCP `443` (or `80`) access to the hub's public web URL; the hub never connects inbound to child instances. See [Configure federation](admin-guide.md#configure-federation) for settings, sync timing, secret rotation, and URL change steps.
+
 ## Configure custom domains and HTTPS
 
 All modes use one `DOMAIN` for the homepage `/`, API `/api/`, and media `/sounds/`. Point DNS A/AAAA records to the server address; a CNAME points to another hostname. No `api.` or `dashboard.` subdomains are needed. The Traefik dashboard is not publicly exposed.

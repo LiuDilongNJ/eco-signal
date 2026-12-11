@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 
+import httpx
 import pytest
 from sqlmodel import Session, select
 
@@ -407,3 +408,210 @@ def test_update_network_settings_syncs_hidden_registration_when_shared_switched_
 
     assert result.shared is False
     assert calls == [False]
+    assert result.registration.status == "succeeded"
+    assert result.registration.error is None
+
+
+def test_register_to_host_reports_http_401_error_detail(
+    monkeypatch: pytest.MonkeyPatch, db: Session
+) -> None:
+    cfg = network_service.NetworkSettings(
+        app_url="https://child-401.example",
+        host_url="https://host-401.example",
+        shared=True,
+    )
+    request = httpx.Request("POST", "https://host-401.example/api/v1/network-nodes")
+    response = httpx.Response(
+        401,
+        json={"detail": "Invalid or missing federation signature"},
+        request=request,
+    )
+
+    def _post(*_args, **_kwargs):
+        raise httpx.HTTPStatusError("Unauthorized", request=request, response=response)
+
+    monkeypatch.setattr(network_service.httpx, "post", _post)
+
+    result = network_service.register_to_host(db, cfg)
+
+    assert result.ok is False
+    assert result.synced == 0
+    assert "HTTP 401" in result.message
+    assert "Invalid or missing federation signature" in result.message
+    assert "federation secret" in result.message
+
+
+def test_register_to_host_reports_http_500_and_timeout_and_invalid_json(
+    monkeypatch: pytest.MonkeyPatch, db: Session
+) -> None:
+    cfg = network_service.NetworkSettings(
+        app_url="https://child-errors.example",
+        host_url="https://host-errors.example",
+        shared=True,
+    )
+    request = httpx.Request("POST", "https://host-errors.example/api/v1/network-nodes")
+    response_500 = httpx.Response(500, json={"message": "Internal error"}, request=request)
+
+    monkeypatch.setattr(
+        network_service.httpx,
+        "post",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            httpx.HTTPStatusError("Server Error", request=request, response=response_500)
+        ),
+    )
+    res_500 = network_service.register_to_host(db, cfg)
+    assert res_500.ok is False
+    assert "HTTP 500" in res_500.message
+    assert "Internal error" in res_500.message
+
+    monkeypatch.setattr(
+        network_service.httpx,
+        "post",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            httpx.ReadTimeout("timed out", request=request)
+        ),
+    )
+    res_timeout = network_service.register_to_host(db, cfg)
+    assert res_timeout.ok is False
+    assert "unreachable" in res_timeout.message
+    assert "timed out" in res_timeout.message
+
+    class _BadPayloadResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            return {"data": "not-a-list"}
+
+    monkeypatch.setattr(network_service.httpx, "post", lambda *_args, **_kwargs: _BadPayloadResp())
+    res_invalid = network_service.register_to_host(db, cfg)
+    assert res_invalid.ok is False
+    assert "Invalid response" in res_invalid.message
+
+    class _NonJsonResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            raise ValueError("bad json")
+
+    monkeypatch.setattr(network_service.httpx, "post", lambda *_args, **_kwargs: _NonJsonResp())
+    res_non_json = network_service.register_to_host(db, cfg)
+    assert res_non_json.ok is False
+    assert "Invalid response" in res_non_json.message
+
+    response_422 = httpx.Response(
+        422,
+        json={"detail": [{"msg": "app_url invalid"}]},
+        request=request,
+    )
+    monkeypatch.setattr(
+        network_service.httpx,
+        "post",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            httpx.HTTPStatusError("Unprocessable", request=request, response=response_422)
+        ),
+    )
+    res_422 = network_service.register_to_host(db, cfg)
+    assert res_422.ok is False
+    assert "app_url invalid" in res_422.message
+
+    response_502 = httpx.Response(502, text="Bad Gateway", request=request)
+    monkeypatch.setattr(
+        network_service.httpx,
+        "post",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            httpx.HTTPStatusError("Bad Gateway", request=request, response=response_502)
+        ),
+    )
+    res_502 = network_service.register_to_host(db, cfg)
+    assert res_502.ok is False
+    assert "Bad Gateway" in res_502.message
+
+
+def test_update_network_settings_returns_skipped_for_hub_with_trailing_slash(
+    db: Session,
+) -> None:
+    result = network_service.update_network_settings(
+        db,
+        network_service.NetworkSettingsUpdate(
+            server_name="Hub Node",
+            app_url="https://hub-slash.example",
+            host_url="https://hub-slash.example/",
+        ),
+    )
+
+    assert result.registration.status == "skipped"
+    assert result.registration.error is None
+
+
+def test_update_network_settings_persists_locally_when_registration_fails(
+    monkeypatch: pytest.MonkeyPatch, db: Session
+) -> None:
+    monkeypatch.setattr(
+        network_service,
+        "register_to_host",
+        lambda _session, _cfg=None: network_service.SyncResult(
+            synced=0,
+            message="Hub unreachable at https://down-hub.example/api/v1/network-nodes: refused",
+            ok=False,
+        ),
+    )
+
+    result = network_service.update_network_settings(
+        db,
+        network_service.NetworkSettingsUpdate(
+            server_name="Child Local Saved",
+            app_url="https://child-local-saved.example",
+            host_url="https://down-hub.example",
+            latitude=31.2,
+            longitude=121.4,
+            shared=True,
+        ),
+    )
+
+    assert result.server_name == "Child Local Saved"
+    assert result.registration.status == "failed"
+    assert result.registration.error is not None
+    assert "unreachable" in result.registration.error
+
+    persisted = network_service.get_network_settings(db)
+    assert persisted.server_name == "Child Local Saved"
+    assert persisted.shared is True
+
+
+def test_sync_from_host_skips_local_node_with_trailing_slash(
+    monkeypatch: pytest.MonkeyPatch, db: Session
+) -> None:
+    network_service.update_network_settings(
+        db,
+        network_service.NetworkSettingsUpdate(
+            server_name="Slash Child",
+            app_url="https://child-sync-slash.example",
+            host_url="https://host-sync-slash.example",
+        ),
+    )
+
+    class _Resp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            return {
+                "data": [
+                    {"app_url": "https://child-sync-slash.example/", "name": "Self With Slash"},
+                    {"app_url": "https://peer-sync-slash.example", "name": "Peer Node"},
+                ]
+            }
+
+    monkeypatch.setattr(network_service.httpx, "get", lambda *_args, **_kwargs: _Resp())
+    result = network_service.sync_from_host(db)
+
+    assert result.ok is True
+    assert result.synced == 1
+    assert db.exec(
+        select(NetworkNode).where(NetworkNode.app_url == "https://child-sync-slash.example/")
+    ).first() is None
+    assert db.exec(
+        select(NetworkNode).where(NetworkNode.app_url == "https://peer-sync-slash.example")
+    ).first() is not None

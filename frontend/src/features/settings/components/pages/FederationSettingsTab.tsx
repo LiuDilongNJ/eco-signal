@@ -2,7 +2,7 @@ import { Input as ESInput, Button as ESButton, FormHelpIcon, Label, Tooltip } fr
 import { LoadingState } from "@/components/ui"
 import { useCallback, useEffect, useState } from "react"
 import { message, Modal, Switch } from "@/components/ui"
-import { HardDrive, RefreshCw } from "lucide-react"
+import { AlertCircle, HardDrive, RefreshCw } from "lucide-react"
 import { ApiError } from "../../../../api/client"
 import { networkApi, type NetworkSettings } from "../../../../api/endpoints/network"
 import { useStorageMonitor } from "@/components/storage/StorageMonitor"
@@ -22,7 +22,7 @@ const FEDERATION_HELP = {
     server_name:
         "Display name of this instance, shown on the network map and in the node lists of other instances.",
     app_url:
-        "Public address of this instance, without a trailing path (for example https://my-server.example.org). It identifies this node on the network, so it must match the URL users actually open.",
+        "Public address of this instance, without a trailing path (for example https://my-server.example.org). It identifies this node on the network, so it must match the URL users actually open. Changing it on a child node creates a new entry on the hub; turn Public off and save first to avoid leaving a duplicate.",
     host_url:
         "Address of the main (hub) server this instance reports to, for example https://hub.example.org. Leave empty if this instance is the hub. Do not include /index or /api.",
     latitude:
@@ -32,8 +32,14 @@ const FEDERATION_HELP = {
     public:
         "When on, this instance is listed for everyone on the hub's map and node list. When off, the hub still keeps a record but does not display it. Only name, location and aggregate counts are shared, never data, media or users.",
     secret:
-        "Shared password between the hub and its child instances. It is used to sign registration requests and is never sent over the network. Use the same value on every instance. Generating a new secret on the hub immediately blocks children until they receive the new value.",
+        "Shared password between the hub and its child instances. It signs registration requests (and offline collection bundles) and is never sent over the network. Use the same value on every instance. Generating a new secret on the hub immediately blocks child registration and update requests until they receive the new value.",
 } as const
+
+function isChildNodeConfig(appUrl: string, hostUrl: string): boolean {
+    const normalizedApp = appUrl.trim().replace(/\/+$/, "")
+    const normalizedHost = hostUrl.trim().replace(/\/+$/, "")
+    return Boolean(normalizedApp && normalizedHost && normalizedHost !== normalizedApp)
+}
 
 function FieldHelp({ text }: { text: string }) {
     return (
@@ -55,7 +61,10 @@ function parseOptionalCoord(s: string): number | null {
 export function FederationSettingsTab() {
     const [loading, setLoading] = useState(true)
     const [saving, setSaving] = useState(false)
+    const [syncing, setSyncing] = useState(false)
     const [forbidden, setForbidden] = useState(false)
+    const [savedIsChildNode, setSavedIsChildNode] = useState(false)
+    const [hubError, setHubError] = useState<{ title: string; detail: string } | null>(null)
     const { storage, loading: storageLoading, error: storageError, refresh: loadStorage } = useStorageMonitor()
     const [form, setForm] = useState({
         server_name: "",
@@ -78,12 +87,14 @@ export function FederationSettingsTab() {
             shared: Boolean(d.shared),
             federation_secret: d.federation_secret ?? "",
         })
+        setSavedIsChildNode(isChildNodeConfig(d.app_url ?? "", d.host_url ?? ""))
     }, [])
 
     const load = useCallback(async () => {
         try {
             setLoading(true)
             setForbidden(false)
+            setHubError(null)
             const res = await networkApi.getSettings()
             if (res.code !== 0 && res.code !== 200) {
                 message.error(res.message || "Failed to load federation settings")
@@ -155,8 +166,23 @@ export function FederationSettingsTab() {
                 message.error(res.message || "Update failed")
                 return
             }
-            message.success("Federation settings saved")
             if (res.data) applySettings(res.data)
+            const registration = res.data?.registration
+            if (registration?.status === "failed") {
+                const reason = registration.error?.trim() || "Could not reach the hub."
+                setHubError({
+                    title: "Settings saved locally, but registration with the hub failed",
+                    detail: reason,
+                })
+                message.error("Settings saved locally, but hub registration failed")
+                return
+            }
+            setHubError(null)
+            message.success(
+                registration?.status === "succeeded"
+                    ? "Federation settings saved and synced with hub"
+                    : "Federation settings saved",
+            )
         } catch (e: unknown) {
             if (e instanceof ApiError && e.status === 403) {
                 message.error("Administrator access required")
@@ -165,6 +191,37 @@ export function FederationSettingsTab() {
             message.error(e instanceof Error ? e.message : "Failed to save settings")
         } finally {
             setSaving(false)
+        }
+    }
+
+    const handleSync = async () => {
+        try {
+            setSyncing(true)
+            const res = await networkApi.syncNodes()
+            if (res.code !== 0 && res.code !== 200) {
+                message.error(res.message || "Failed to sync nodes from the hub")
+                return
+            }
+            if (res.data?.ok === false) {
+                const reason = res.data.message?.trim() || "Could not reach the hub."
+                setHubError({
+                    title: "Failed to sync nodes from the hub",
+                    detail: reason,
+                })
+                message.error("Failed to sync nodes from the hub")
+                return
+            }
+            setHubError(null)
+            const count = res.data?.synced ?? 0
+            message.success(`Synced ${count} remote ${count === 1 ? "node" : "nodes"} from hub`)
+        } catch (e: unknown) {
+            if (e instanceof ApiError && e.status === 403) {
+                message.error("Administrator access required")
+                return
+            }
+            message.error(e instanceof Error ? e.message : "Failed to sync nodes from the hub")
+        } finally {
+            setSyncing(false)
         }
     }
 
@@ -389,16 +446,43 @@ export function FederationSettingsTab() {
                 />
             </div>
 
+            {hubError ? (
+                <div className="settings-form__alert settings-form__alert--error" role="alert">
+                    <AlertCircle size={16} aria-hidden className="settings-form__alert-icon" />
+                    <div className="settings-form__alert-body">
+                        <strong>{hubError.title}</strong>
+                        <span>{hubError.detail}</span>
+                    </div>
+                </div>
+            ) : null}
+
             <div className="settings-form__actions">
                 <ESButton appearance="unstyled"
                     type="button"
                     className="settings-form__btn-primary"
                     onClick={() => void handleSave()}
-                    disabled={saving}
+                    disabled={saving || syncing}
                 >
-                    Save
+                    {saving ? "Saving..." : "Save"}
                 </ESButton>
-                <ESButton appearance="unstyled" type="button" className="settings-form__btn-secondary" onClick={handleGenerateSecret}>
+                {savedIsChildNode ? (
+                    <ESButton
+                        appearance="unstyled"
+                        type="button"
+                        className="settings-form__btn-secondary"
+                        onClick={() => void handleSync()}
+                        disabled={saving || syncing}
+                    >
+                        {syncing ? "Syncing..." : "Sync now"}
+                    </ESButton>
+                ) : null}
+                <ESButton
+                    appearance="unstyled"
+                    type="button"
+                    className="settings-form__btn-secondary"
+                    onClick={handleGenerateSecret}
+                    disabled={saving || syncing}
+                >
                     Generate new secret
                 </ESButton>
             </div>

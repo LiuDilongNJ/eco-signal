@@ -22,8 +22,10 @@ from app.models.network import NetworkNode
 from app.models.system import Setting
 from app.repositories.network_repository import network_repository
 from app.schemas.network import (
+    FederationRegistrationStatus,
     NetworkNodePublic,
     NetworkSettings,
+    NetworkSettingsSaveResponse,
     NetworkSettingsUpdate,
     NodeRegistration,
     NodeStats,
@@ -163,7 +165,7 @@ def get_network_settings(session: Session) -> NetworkSettings:
 
 def update_network_settings(
     session: Session, data: NetworkSettingsUpdate
-) -> NetworkSettings:
+) -> NetworkSettingsSaveResponse:
     """
     Persist updated federation settings, then:
     1. Refresh the local node row with latest config + real-time stats.
@@ -232,13 +234,29 @@ def update_network_settings(
     current = get_network_settings(session)
 
     # Keep the HOST registry in sync whenever this child node saves federation settings.
-    if current.host_url and current.host_url != current.app_url:
+    registration = FederationRegistrationStatus(status="skipped")
+    if _is_child_node(current):
         try:
-            register_to_host(session, current)
+            sync_result = register_to_host(session, current)
+            if sync_result.ok:
+                registration = FederationRegistrationStatus(status="succeeded")
+            else:
+                registration = FederationRegistrationStatus(
+                    status="failed",
+                    error=sync_result.message,
+                )
         except Exception as exc:  # noqa: BLE001
+            error_msg = str(exc) or "Unexpected registration error"
             logger.warning("Could not sync HOST registration on settings save: %s", exc)
+            registration = FederationRegistrationStatus(
+                status="failed",
+                error=error_msg,
+            )
 
-    return current
+    return NetworkSettingsSaveResponse(
+        **current.model_dump(),
+        registration=registration,
+    )
 
 
 # Local statistics
@@ -343,39 +361,94 @@ def handle_registration(
     return get_public_nodes(session)
 
 
-# Child role: sync from HOST
+def _is_child_node(cfg: NetworkSettings) -> bool:
+    """Return True when this instance is configured to report to a separate hub."""
+    return bool(
+        cfg.host_url
+        and cfg.app_url
+        and cfg.host_url.rstrip("/") != cfg.app_url.rstrip("/")
+    )
 
-def sync_from_host(session: Session) -> SyncResult:
-    """
-    Fetch the full node list from the configured HOST and update local cache.
-    If no host_url is configured (this instance IS the HOST), skip silently.
-    """
-    cfg = get_network_settings(session)
-    if not cfg.host_url or cfg.host_url == cfg.app_url:
-        return SyncResult(synced=0, message="host node – sync not needed")
 
-    url = cfg.host_url.rstrip("/") + "/api/v1/network-nodes"
+def _extract_http_error_detail(response: httpx.Response) -> str:
+    """Extract a readable error detail from an unsuccessful HTTP response."""
     try:
-        response = httpx.get(url, timeout=_HTTP_TIMEOUT)
-        response.raise_for_status()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Failed to reach HOST at %s: %s", url, exc)
-        return SyncResult(synced=0, message=f"unreachable: {exc}")
+        payload = response.json()
+    except ValueError:
+        payload = None
 
-    payload = response.json()
+    if isinstance(payload, dict):
+        detail = payload.get("detail")
+        if isinstance(detail, str) and detail.strip():
+            return detail.strip()
+        if isinstance(detail, list) and detail:
+            parts = [
+                str(item.get("msg")) if isinstance(item, dict) and item.get("msg") else str(item)
+                for item in detail
+            ]
+            joined = "; ".join(parts).strip()
+            if joined:
+                return joined
+        elif detail is not None:
+            text = str(detail).strip()
+            if text:
+                return text
+
+        msg = payload.get("message")
+        if isinstance(msg, str) and msg.strip():
+            return msg.strip()
+
+    reason = (response.reason_phrase or "").strip()
+    return reason or f"HTTP {response.status_code}"
+
+
+def _format_hub_request_error(action: str, url: str, exc: Exception) -> str:
+    """Format a user-visible diagnostic message for hub HTTP failures."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        detail = _extract_http_error_detail(exc.response)
+        if status == 401:
+            return (
+                f"Hub rejected {action} (HTTP 401): {detail}. "
+                "Verify that both instances use the same federation secret and synchronized clocks."
+            )
+        return f"Hub rejected {action} (HTTP {status}): {detail}"
+    if isinstance(exc, httpx.TimeoutException):
+        return f"Hub unreachable at {url}: request timed out after {int(_HTTP_TIMEOUT)}s"
+    return f"Hub unreachable at {url}: {exc}"
+
+
+def _apply_synced_nodes(
+    session: Session,
+    cfg: NetworkSettings,
+    url: str,
+    response: httpx.Response,
+) -> SyncResult:
+    """Parse a hub node list response and refresh local remote node cache."""
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        error_msg = f"Invalid response from hub at {url}: {exc}"
+        logger.warning("%s", error_msg)
+        return SyncResult(synced=0, message=error_msg, ok=False)
+
     # Expect {"code": 0, "data": [...]} or a plain list
     node_list = payload.get("data", payload) if isinstance(payload, dict) else payload
+    if not isinstance(node_list, list):
+        error_msg = f"Invalid response from hub at {url}: expected a node list"
+        logger.warning("%s", error_msg)
+        return SyncResult(synced=0, message=error_msg, ok=False)
 
     # Remove all remote nodes, then re-insert from HOST response
     network_repository.delete_remote_nodes(session)
 
+    local_url = cfg.app_url.rstrip("/")
     count = 0
     for item in node_list:
-        app_url = item.get("app_url", "")
-        if not app_url:
+        if not isinstance(item, dict):
             continue
-        # Skip the row for this instance itself (it already exists as is_local)
-        if app_url == cfg.app_url:
+        app_url = item.get("app_url", "")
+        if not app_url or app_url.rstrip("/") == local_url:
             continue
         raw_stats = item.get("stats") or {}
         stats = NodeStats(**raw_stats) if raw_stats else NodeStats()
@@ -391,7 +464,30 @@ def sync_from_host(session: Session) -> SyncResult:
         )
         count += 1
 
-    return SyncResult(synced=count, message="ok")
+    return SyncResult(synced=count, message="ok", ok=True)
+
+
+# Child role: sync from HOST
+
+def sync_from_host(session: Session) -> SyncResult:
+    """
+    Fetch the full node list from the configured HOST and update local cache.
+    If no host_url is configured (this instance IS the HOST), skip silently.
+    """
+    cfg = get_network_settings(session)
+    if not cfg.host_url or cfg.host_url.rstrip("/") == cfg.app_url.rstrip("/"):
+        return SyncResult(synced=0, message="host node – sync not needed", ok=True)
+
+    url = cfg.host_url.rstrip("/") + "/api/v1/network-nodes"
+    try:
+        response = httpx.get(url, timeout=_HTTP_TIMEOUT)
+        response.raise_for_status()
+    except Exception as exc:  # noqa: BLE001
+        error_msg = _format_hub_request_error("sync", url, exc)
+        logger.warning("Failed to reach HOST at %s: %s", url, error_msg)
+        return SyncResult(synced=0, message=error_msg, ok=False)
+
+    return _apply_synced_nodes(session, cfg, url, response)
 
 
 # Child role: register with HOST
@@ -405,8 +501,8 @@ def register_to_host(session: Session, cfg: NetworkSettings | None = None) -> Sy
     if cfg is None:
         cfg = get_network_settings(session)
 
-    if not cfg.host_url or not cfg.app_url or cfg.host_url == cfg.app_url:
-        return SyncResult(synced=0, message="not a child node")
+    if not _is_child_node(cfg):
+        return SyncResult(synced=0, message="not a child node", ok=True)
 
     stats = get_local_stats(session)
     payload = NodeRegistration(
@@ -431,34 +527,11 @@ def register_to_host(session: Session, cfg: NetworkSettings | None = None) -> Sy
         response = httpx.post(url, json=payload, headers=headers, timeout=_HTTP_TIMEOUT)
         response.raise_for_status()
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Failed to register with HOST at %s: %s", url, exc)
-        return SyncResult(synced=0, message=f"unreachable: {exc}")
+        error_msg = _format_hub_request_error("registration", url, exc)
+        logger.warning("Failed to register with HOST at %s: %s", url, error_msg)
+        return SyncResult(synced=0, message=error_msg, ok=False)
 
-    body = response.json()
-    node_list = body.get("data", body) if isinstance(body, dict) else body
-
-    # Apply the returned list as a sync
-    network_repository.delete_remote_nodes(session)
-    count = 0
-    for item in node_list:
-        app_url = item.get("app_url", "")
-        if not app_url or app_url == cfg.app_url:
-            continue
-        raw_stats = item.get("stats") or {}
-        stats_obj = NodeStats(**raw_stats) if raw_stats else NodeStats()
-        network_repository.upsert(
-            session,
-            app_url=app_url,
-            name=item.get("name", app_url),
-            latitude=item.get("latitude"),
-            longitude=item.get("longitude"),
-            is_local=False,
-            shared=bool(item.get("shared", True)),
-            stats=stats_obj,
-        )
-        count += 1
-
-    return SyncResult(synced=count, message="ok")
+    return _apply_synced_nodes(session, cfg, url, response)
 
 
 # Internal helpers

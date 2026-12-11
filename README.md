@@ -130,7 +130,7 @@ Certificate deployment uses one domain: own certificates terminate at Nginx with
 | Guide | For | Covers |
 | --- | --- | --- |
 | [User Guide](docs/user-guide.md) | Researchers, uploaders, annotators, reviewers | Working with projects, media, annotations, reviews, imports, offline bundles, and Queue |
-| [Administrator Guide](docs/admin-guide.md) | System, project, and collection managers | Access control, public access, settings, data administration, and application operations |
+| [Administrator Guide](docs/admin-guide.md) | System, project, and collection managers | Access control, public access, settings, federation, data administration, and application operations |
 | [Operations Guide](docs/operations-guide.md) | Deployment and migration operators | Production configuration, releases, migration, backup, and recovery |
 | [Observability Guide](docs/observability.md) | Operations teams | Sentry, Prometheus, and Grafana |
 | [Geographical Data Guides](geo_db/GEO_IMPORT_en.md) | Geodata maintainers | Importing and exporting geographical reference data |

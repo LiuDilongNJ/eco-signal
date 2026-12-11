@@ -7,6 +7,7 @@ from app.api.deps import ActiveAdmin, SessionDep
 from app.schemas.network import (
     NetworkNodePublic,
     NetworkSettings,
+    NetworkSettingsSaveResponse,
     NetworkSettingsUpdate,
     NodeRegistration,
     NodeStats,
@@ -121,7 +122,7 @@ def get_settings(session: SessionDep, _admin: ActiveAdmin) -> Any:
 
 @router.put(
     "/network-settings",
-    response_model=ApiResponse[NetworkSettings],
+    response_model=ApiResponse[NetworkSettingsSaveResponse],
     summary="更新网络配置 / Update federation settings",
 )
 def update_settings(
@@ -130,13 +131,22 @@ def update_settings(
     """
     更新网络配置。首次初始化本实例节点时，server_name 和 app_url 必填；
     节点创建后支持部分更新，并（若已配置 host_url）向 HOST 同步注册/隐藏状态。
+    本地配置会立即保存，响应中的 registration 字段会返回向 HOST 注册的结果
+    （skipped / succeeded / failed）。
+
     Update federation settings. server_name and app_url are required when the
-    local node is initialized; partial updates are supported afterward. The
-    node is synced with HOST when host_url is configured.
+    local node is initialized; partial updates are supported afterward. Local
+    settings are persisted immediately, and the response registration field
+    reports whether syncing with HOST was skipped, succeeded, or failed.
 
     仅管理员可访问。 / Admin only.
     """
     cfg = network_service.update_network_settings(session, data)
+    if cfg.registration.status == "failed":
+        return api_success(
+            data=cfg,
+            message="Settings saved locally, but hub registration failed",
+        )
     return api_success(data=cfg)
 
 
@@ -148,13 +158,20 @@ def update_settings(
 def sync_nodes(session: SessionDep, _admin: ActiveAdmin) -> Any:
     """
     手动触发从 HOST 同步节点列表（子节点使用）。
-    若本实例是 HOST（未配置 host_url），直接返回成功（无操作）。
+    若本实例是 HOST（未配置 host_url），直接返回成功（无操作）；
+    若向 HOST 拉取失败，返回 ok=false 与错误详情。
     Manually trigger a sync of the node list from HOST (child node use).
-    If this instance is the HOST (no host_url), returns api_success immediately.
+    If this instance is the HOST (no host_url), returns api_success immediately;
+    when reaching HOST fails, returns ok=false with diagnostic details.
 
     仅管理员可访问。 / Admin only.
     """
     result = network_service.sync_from_host(session)
+    if not result.ok:
+        return api_success(
+            data=result,
+            message="Failed to sync nodes from hub",
+        )
     return api_success(data=result)
 
 

@@ -39,6 +39,21 @@ export interface NetworkSettings {
     federation_secret: string
 }
 
+export interface FederationRegistrationStatus {
+    status: "skipped" | "succeeded" | "failed"
+    error: string | null
+}
+
+export interface NetworkSettingsSaveResponse extends NetworkSettings {
+    registration?: FederationRegistrationStatus
+}
+
+export interface SyncResult {
+    synced: number
+    message: string
+    ok?: boolean
+}
+
 /** PUT /v1/network-settings — 首次初始化时 server_name/app_url 必填，之后支持部分更新 */
 export interface NetworkSettingsUpdate {
     server_name?: string
@@ -63,7 +78,14 @@ export const networkApi = {
 
     /** 更新联邦配置；需管理员 */
     updateSettings(body: NetworkSettingsUpdate) {
-        return apiClient.put<{ code: number; message: string; data: NetworkSettings }>("/v1/network-settings", body)
+        return apiClient.put<{ code: number; message: string; data: NetworkSettingsSaveResponse }>("/v1/network-settings", body)
+    },
+
+    /** 手动从 HUB 同步节点列表（子节点使用）；需管理员 */
+    syncNodes() {
+        return apiClient.post<{ code: number; message: string; data: SyncResult }>(
+            "/v1/network-node-sync-jobs",
+        )
     },
 
     /** 生成新的联邦密钥并保存；需管理员 */
