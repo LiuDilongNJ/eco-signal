@@ -2,7 +2,7 @@ import { Input as ESInput, message } from "@/components/ui"
 import { ApiError } from "@/api/client"
 import { emptyImportResult, type ImportResponse, type ImportResult } from "@/api/tabularImport"
 import { CsvImportResultModal } from "@/features/settings/components/CsvImportResultModal"
-import { useRef, useState, type ChangeEvent } from "react"
+import { useRef, useState, type ChangeEvent, type ReactNode } from "react"
 
 import { ImportInstructionsDrawer } from "./ImportInstructionsDrawer"
 import { IMPORT_RESOURCE_CONFIGS, type ImportResourceConfig, type ImportResourceKey } from "./importConfigs"
@@ -16,9 +16,10 @@ interface UseTabularImportOptions {
     onCommitted: () => void
     canBrowse?: boolean
     variants?: Array<{ key: string; label: string; resourceKey: ImportResourceKey }>
+    instructionsOptions?: ReactNode
 }
 
-export function useTabularImport({ label, config, submit, onCommitted, variants, canBrowse = true }: UseTabularImportOptions) {
+export function useTabularImport({ label, config, submit, onCommitted, variants, canBrowse = true, instructionsOptions }: UseTabularImportOptions) {
     const inputRef = useRef<HTMLInputElement | null>(null)
     const [importing, setImporting] = useState(false)
     const [instructionsOpen, setInstructionsOpen] = useState(false)
@@ -146,6 +147,7 @@ export function useTabularImport({ label, config, submit, onCommitted, variants,
                         inputRef.current?.click()
                     }}
                     browseDisabled={!canBrowse}
+                    extraOptions={instructionsOptions}
                 />
             </>
         ),

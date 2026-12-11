@@ -72,13 +72,31 @@ export function CsvImportResultModal({
                     {hasErrors ? <AlertTriangle size={18} /> : <CheckCircle2 size={18} />}
                     <div>
                         <strong>
-                            {result.dry_run
-                                ? `${committedRows} row(s) passed validation.`
-                                : committedRows > 0
-                                    ? `${committedRows} row(s) written successfully.`
-                                    : "0 rows were written."}
+                            {hasErrors
+                                ? result.dry_run
+                                    ? result.failed > 0
+                                        ? `Import aborted: validation failed (${result.failed} row(s) failed).`
+                                        : "Import aborted: validation failed."
+                                    : "Import aborted: 0 rows were written."
+                                : result.dry_run
+                                    ? `${committedRows} row(s) passed validation.`
+                                    : committedRows > 0
+                                        ? `${committedRows} row(s) written successfully.`
+                                        : "0 rows were written."}
                         </strong>
-                        {!result.committed && committedRows === 0 ? (
+                        {hasErrors ? (
+                            <span>
+                                {result.dry_run
+                                    ? "No data was written. Fix the reported errors and upload the file again."
+                                    : "No data was written because validation failed."}
+                            </span>
+                        ) : result.dry_run ? (
+                            <span>
+                                {committedRows > 0
+                                    ? "Review the details below and click Confirm Import to save."
+                                    : "No data will be written (all rows were skipped)."}
+                            </span>
+                        ) : !result.committed && committedRows === 0 ? (
                             <span>No data was written.</span>
                         ) : null}
                     </div>

@@ -1050,6 +1050,141 @@ class TestTaxonAdminAPI:
         assert user_response.status_code == 403
         assert anonymous_response.status_code == 401
 
+    def test_import_taxons_explicit_custom_rows_without_skip_flag(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        content = (
+            "cached_scientific_name,cached_common_name,col_genus_name,col_family_name,col_order_name,col_class_name,taxonomy_source\n"
+            "Bat call type A,Bat call A,,,,,custom\n"
+            "bat call type a,Bat call A dup,,,,,CUSTOM\n"
+        )
+
+        response = client.post(
+            f"{self.ADMIN_BASE}/imports",
+            headers=superuser_token_headers,
+            data={"dry_run": "false", "skip_col_validation": "false"},
+            files=taxon_csv_upload(content),
+        )
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["committed"] is True
+        assert data["succeeded"] == 1
+        assert data["skipped"] == 1
+        created = db.exec(
+            select(Taxon).where(
+                Taxon.taxonomy_source == "custom",
+                Taxon.cached_scientific_name == "Bat call type A",
+            )
+        ).one()
+        assert created.cached_common_name == "Bat call A"
+        assert created.col_species_id is None
+
+        dup_response = client.post(
+            f"{self.ADMIN_BASE}/imports",
+            headers=superuser_token_headers,
+            data={"dry_run": "false", "skip_col_validation": "false"},
+            files=taxon_csv_upload(content),
+        )
+        assert dup_response.status_code == 200
+        assert dup_response.json()["data"]["committed"] is True
+        assert dup_response.json()["data"]["succeeded"] == 0
+        assert dup_response.json()["data"]["skipped"] == 2
+
+    def test_import_taxons_skip_col_validation_mixed_col_and_custom(
+        self, taxon_dictionary: Session, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        seed_taxon_dictionary(taxon_dictionary)
+        taxon_dictionary.exec(
+            text(
+                """
+                INSERT INTO col_xr_taxon_species
+                    (col_species_id, cached_scientific_name, col_genus_id,
+                     col_genus_name, col_family_id, col_family_name,
+                     col_order_id, col_order_name, col_class_id, col_class_name)
+                VALUES
+                    ('SP_AMB', 'Ambiguous taxon', 'GEN1', 'Potamocypris',
+                     'FAM1', 'Cyprididae', 'ORD1', 'Podocopida', 'CLS1', 'Ostracoda'),
+                    ('SP_AMB2', 'Ambiguous taxon', 'GEN1', 'Potamocypris',
+                     'FAM1', 'Cyprididae', 'ORD1', 'Podocopida', 'CLS1', 'Ostracoda')
+                """
+            )
+        )
+        taxon_dictionary.commit()
+        content = (
+            "cached_scientific_name,cached_common_name,col_genus_name,col_family_name,col_order_name,col_class_name,taxonomy_source\n"
+            "Potamocypris granulosa,Valid COL,Potamocypris,Cyprididae,Podocopida,Ostracoda,\n"
+            "Unknown morphospecies,Unknown common,,,,,\n"
+            "Potamocypris granulosa,Wrong hierarchy,Wrong genus,Cyprididae,Podocopida,Ostracoda,CatalogueOfLife-XR\n"
+            "Ambiguous taxon,Ambiguous common,,,,,\n"
+        )
+
+        dry_resp = client.post(
+            f"{self.ADMIN_BASE}/imports",
+            headers=superuser_token_headers,
+            data={"dry_run": "true", "skip_col_validation": "true"},
+            files=taxon_csv_upload(content),
+        )
+        assert dry_resp.status_code == 200
+        dry_data = dry_resp.json()["data"]
+        assert dry_data["failed"] == 0
+        assert dry_data["succeeded"] == 4
+        assert dry_data["rows"][1]["reason"] == "Will be imported as custom taxon (not matched in COL)"
+        assert dry_data["rows"][2]["reason"] == "Will be imported as custom taxon (not matched in COL)"
+        assert dry_data["rows"][3]["reason"] == "Will be imported as custom taxon (not matched in COL)"
+
+        commit_resp = client.post(
+            f"{self.ADMIN_BASE}/imports",
+            headers=superuser_token_headers,
+            data={"dry_run": "false", "skip_col_validation": "true"},
+            files=taxon_csv_upload(content),
+        )
+        assert commit_resp.status_code == 200
+        commit_data = commit_resp.json()["data"]
+        assert commit_data["committed"] is True
+        assert commit_data["succeeded"] == 4
+
+        col_row = db.exec(
+            select(Taxon).where(Taxon.col_species_id == "SP1")
+        ).one()
+        assert col_row.taxonomy_source == "CatalogueOfLife-XR"
+        assert col_row.cached_common_name == "Valid COL"
+
+        custom_names = {
+            item.cached_scientific_name: item
+            for item in db.exec(select(Taxon).where(Taxon.taxonomy_source == "custom")).all()
+        }
+        assert "Unknown morphospecies" in custom_names
+        assert "Potamocypris granulosa" in custom_names
+        assert "Ambiguous taxon" in custom_names
+        assert custom_names["Potamocypris granulosa"].col_species_id is None
+
+    def test_import_taxons_skip_col_validation_minimal_columns(
+        self, taxon_dictionary: Session, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        seed_taxon_dictionary(taxon_dictionary)
+        content = (
+            "cached_scientific_name,cached_common_name\n"
+            "Potamocypris granulosa,Valid COL\n"
+            "Custom sound unit 1,Custom unit\n"
+        )
+
+        response = client.post(
+            f"{self.ADMIN_BASE}/imports",
+            headers=superuser_token_headers,
+            data={"dry_run": "false", "skip_col_validation": "true"},
+            files=taxon_csv_upload(content),
+        )
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["committed"] is True
+        assert data["succeeded"] == 2
+        assert db.exec(select(Taxon).where(Taxon.col_species_id == "SP1")).one().taxonomy_source == "CatalogueOfLife-XR"
+        assert db.exec(
+            select(Taxon).where(Taxon.cached_scientific_name == "Custom sound unit 1")
+        ).one().taxonomy_source == "custom"
+
     def test_export_taxons_ignores_filter_parameters(
         self, taxon_dictionary: Session, client: TestClient, superuser_token_headers: dict, db: Session
     ) -> None:

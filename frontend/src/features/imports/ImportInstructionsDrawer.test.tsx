@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { beforeAll, describe, expect, it, vi } from "vitest"
+import { Checkbox } from "@/components/ui"
 
 vi.mock("@/store/useAppStore", () => ({
     useAppStore: (selector: (state: { effectiveTheme: string }) => unknown) => selector({ effectiveTheme: "light" }),
@@ -81,5 +82,26 @@ describe("ImportInstructionsDrawer", () => {
         )
 
         expect(container.querySelectorAll(".sound-settings-instructions__reference")).toHaveLength(0)
+    })
+
+    it("renders optional import options when provided", () => {
+        const onToggle = vi.fn()
+        render(
+            <ImportInstructionsDrawer
+                config={IMPORT_RESOURCE_CONFIGS.taxons}
+                open
+                onClose={vi.fn()}
+                extraOptions={
+                    <Checkbox onChange={(event) => onToggle(event.target.checked)}>
+                        Skip COL validation
+                    </Checkbox>
+                }
+            />,
+        )
+
+        const checkbox = screen.getByRole("checkbox", { name: "Skip COL validation" })
+        expect(checkbox).toBeInTheDocument()
+        fireEvent.click(checkbox)
+        expect(onToggle).toHaveBeenCalledWith(true)
     })
 })

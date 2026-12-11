@@ -118,10 +118,13 @@ function taxonSearchParams(
 }
 
 export const taxonsApi = {
-    importCsv(file: File, dryRun = true) {
+    importCsv(file: File, dryRun = true, options?: { skipColValidation?: boolean }) {
         const formData = new FormData()
         formData.append("file", file)
         formData.append("dry_run", String(dryRun))
+        if (options?.skipColValidation) {
+            formData.append("skip_col_validation", "true")
+        }
         return apiClient.post<ApiResponse<TaxonImportResult>>("/v1/taxons/imports", formData)
     },
     /** 返回原始封装，便于调用方判断 code */

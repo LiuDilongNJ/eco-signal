@@ -211,10 +211,26 @@ def export_taxons(
 
 
 @router.post("/imports", response_model=ApiResponse[TaxonImportResponse], dependencies=[Depends(get_current_active_superuser)], summary="导入分类群 / Import Taxons")
-async def import_taxons(session: SessionDep, file: UploadFile = File(...), dry_run: bool = Form(True)) -> Any:
-    """使用固定字段模板导入分类群。 / Import taxons using the fixed field template."""
+async def import_taxons(
+    session: SessionDep,
+    file: UploadFile = File(...),
+    dry_run: bool = Form(True),
+    skip_col_validation: bool = Form(
+        False,
+        description="是否跳过 COL 强校验并将未匹配行作为自定义分类群导入 / Skip strict COL validation and import unmatched rows as custom taxa",
+    ),
+) -> Any:
+    """
+    使用固定字段模板导入分类群；开启 `skip_col_validation` 时未命中 COL 的行会回退为 `custom`。
+    Import taxons using the fixed field template; when `skip_col_validation` is true, unmatched rows fall back to `custom`.
+    """
     parsed = parse_import_upload(file.filename or "", await file.read())
-    report = taxon_service.import_taxons_csv(session, parsed.text, dry_run=dry_run)
+    report = taxon_service.import_taxons_csv(
+        session,
+        parsed.text,
+        dry_run=dry_run,
+        skip_col_validation=skip_col_validation,
+    )
     return api_success(message="Import validation completed" if dry_run else "Import completed", data=attach_import_metadata(report, parsed, dry_run=dry_run))
 
 

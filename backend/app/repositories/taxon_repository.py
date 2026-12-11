@@ -461,7 +461,7 @@ class TaxonRepository:
             "col_class_id": candidate.get("col_class_id"),
             "cached_scientific_name": candidate["lowest_name"],
             "cached_common_name": row.common_name,
-            "taxonomy_source": row.source,
+            "taxonomy_source": row.source or "CatalogueOfLife-XR",
             "lowest_col_id": lowest_id,
         }
 
@@ -952,6 +952,20 @@ class TaxonRepository:
         for batch in itertools.batched(sorted(normalized), _IMPORT_IN_CLAUSE_BATCH):
             stmt = select(func.lower(stored_lowest_id)).select_from(Taxon).where(
                 func.lower(stored_lowest_id).in_(batch)
+            )
+            found.update(session.exec(stmt).all())
+        return found
+
+    def get_existing_custom_scientific_names(self, session: Session, names: set[str]) -> set[str]:
+        """Return the subset of (casefolded) custom scientific names already stored."""
+        found: set[str] = set()
+        normalized = {value.casefold() for value in names}
+        if not normalized:
+            return found
+        for batch in itertools.batched(sorted(normalized), _IMPORT_IN_CLAUSE_BATCH):
+            stmt = select(func.lower(Taxon.cached_scientific_name)).select_from(Taxon).where(
+                Taxon.taxonomy_source == "custom",
+                func.lower(Taxon.cached_scientific_name).in_(batch),
             )
             found.update(session.exec(stmt).all())
         return found

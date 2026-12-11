@@ -1,4 +1,5 @@
 import { Button, CustomScrollArea, DetailDrawer } from "@/components/ui"
+import type { ReactNode } from "react"
 import { useAppStore } from "@/store/useAppStore"
 import { downloadFile } from "@/utils/download"
 import {
@@ -17,6 +18,7 @@ interface ImportInstructionsDrawerProps {
     onClose: () => void
     onBrowse?: () => void
     browseDisabled?: boolean
+    extraOptions?: ReactNode
 }
 
 type TemplateFormat = "csv" | "txt" | "json"
@@ -54,7 +56,7 @@ const TEMPLATE_MIME_TYPES: Record<TemplateFormat, string> = {
     json: "application/json;charset=utf-8",
 }
 
-export function ImportInstructionsDrawer({ config, open, onClose, onBrowse, browseDisabled = false }: ImportInstructionsDrawerProps) {
+export function ImportInstructionsDrawer({ config, open, onClose, onBrowse, browseDisabled = false, extraOptions }: ImportInstructionsDrawerProps) {
     const isDark = useAppStore((state) => state.effectiveTheme === "dark")
 
     const downloadTemplate = (format: TemplateFormat) => {
@@ -104,6 +106,11 @@ export function ImportInstructionsDrawer({ config, open, onClose, onBrowse, brow
                         <Button onClick={() => downloadTemplate("txt")}>Download TXT Template</Button>
                         <Button onClick={() => downloadTemplate("json")}>Download JSON Template</Button>
                     </div>
+                    {extraOptions ? (
+                        <div className="sound-settings-instructions__options">
+                            {extraOptions}
+                        </div>
+                    ) : null}
                     {config.instructionsUploadPrompt
                         ? <p>{config.instructionsUploadPrompt}</p>
                         : onBrowse

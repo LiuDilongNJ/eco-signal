@@ -1,5 +1,5 @@
-import { CustomScrollArea } from "@/components/ui"
-import { useCallback, useMemo, useState } from "react"
+import { Checkbox, CustomScrollArea } from "@/components/ui"
+import { useCallback, useMemo, useRef, useState } from "react"
 import type { ReactNode, UIEvent as ReactUIEvent } from "react"
 import { ConfigProvider, Form, Input, Radio, Select, message } from "@/components/ui"
 import { FormDrawer } from "@/components/ui"
@@ -185,7 +185,34 @@ export function TaxonSettingsTab() {
     const [entryMode, setEntryMode] = useState<TaxonEntryMode>("col")
     const [editingId, setEditingId] = useState<number | null>(null)
     const [formSaving, setFormSaving] = useState(false)
-    const csvImport = useSettingsCsvImport("taxons", taxonsApi.importCsv, () => tableState && handleTableChange(tableState))
+    const [skipColValidation, setSkipColValidation] = useState(false)
+    const activeSkipColRef = useRef(false)
+    const submitTaxonCsv = useCallback((file: File, dryRun = true) => {
+        if (dryRun) {
+            activeSkipColRef.current = skipColValidation
+        }
+        return taxonsApi.importCsv(file, dryRun, { skipColValidation: activeSkipColRef.current })
+    }, [skipColValidation])
+    const csvImport = useSettingsCsvImport(
+        "taxons",
+        submitTaxonCsv,
+        () => tableState && handleTableChange(tableState),
+        {
+            instructionsOptions: (
+                <>
+                    <Checkbox
+                        checked={skipColValidation}
+                        onChange={(event) => setSkipColValidation(event.target.checked)}
+                    >
+                        Skip COL validation (import unmatched rows as custom taxa)
+                    </Checkbox>
+                    <div className="sound-settings-instructions__option-hint">
+                        Rows matching Catalogue of Life will still use COL; unmatched rows will be imported with taxonomy_source = &quot;custom&quot;.
+                    </div>
+                </>
+            ),
+        },
+    )
     const [formAuxLoading, setFormAuxLoading] = useState(false)
     const [form] = Form.useForm<TaxonFormValues>()
 

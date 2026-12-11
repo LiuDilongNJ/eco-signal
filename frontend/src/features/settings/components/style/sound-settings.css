@@ -38,6 +38,23 @@
     gap: 8px;
 }
 
+.sound-settings-instructions__options {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-subtle);
+}
+
+.sound-settings-instructions__option-hint {
+    padding-left: 24px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+
 .csv-upload-instructions-drawer .ant-drawer-header {
     border-bottom: none !important;
 }

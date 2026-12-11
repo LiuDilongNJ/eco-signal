@@ -58,3 +58,40 @@ def test_import_dry_run_resolves_dictionary_without_creating_taxon(db: Session, 
     assert report.succeeded == 1
     assert not report.failed and not report.global_errors and not report.committed
     assert db.exec(select(Taxon).where(Taxon.col_species_id == "DRY1")).all() == []
+
+
+def test_import_skip_col_validation_falls_back_when_dictionary_unavailable(
+    db: Session, taxon_dictionary: Session,
+):
+    taxon_dictionary.exec(text("DROP TABLE col_xr_taxon_species"))
+    taxon_dictionary.commit()
+    report = taxon_service.import_taxons_csv(
+        db,
+        HEADER + "Offline custom sp,Offline common,,,,,\n",
+        dry_run=False,
+        skip_col_validation=True,
+    )
+    assert report.committed is True
+    assert report.succeeded == 1
+    assert not report.failed and not report.global_errors
+    created = db.exec(
+        select(Taxon).where(Taxon.cached_scientific_name == "Offline custom sp")
+    ).one()
+    assert created.taxonomy_source == "custom"
+
+
+def test_import_explicit_custom_does_not_query_dictionary(monkeypatch):
+    repository = MagicMock()
+    repository.get_existing_lowest_col_ids.return_value = set()
+    repository.get_existing_custom_scientific_names.return_value = set()
+    monkeypatch.setattr(taxon_service, "taxon_repository", repository)
+    report = taxon_service.import_taxons_csv(
+        MagicMock(),
+        HEADER + "Custom call A,Custom call,,,,,custom\n",
+        dry_run=False,
+        skip_col_validation=False,
+    )
+    assert report.committed is True
+    assert report.succeeded == 1
+    repository.ensure_import_dictionary.assert_not_called()
+    repository.create_imported_taxons.assert_called_once()
