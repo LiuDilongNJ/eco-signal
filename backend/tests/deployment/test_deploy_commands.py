@@ -24,6 +24,8 @@ elif args[:1] == ['run'] and 'alpine:3.22' in args:
 elif '--help' in args and 'prune' in args:
     if not os.getenv('UNSUPPORTED_PRUNE'):
         print('--filter --keep-storage')
+        if os.getenv('LARGE_DOCKER_OUTPUT'):
+            print(('help-line-' + 'x' * 120 + '\n') * 2000, flush=True)
 elif '--environment' in args:
     if os.getenv('FAIL_CONFIG'):
         sys.exit(15)
@@ -42,6 +44,8 @@ elif args[0] == 'inspect':
         print(json.dumps([{"Config":{"Labels":{"ecosignal.tls-mode":"static","ecosignal.domain":"app.test","com.docker.compose.project.working_dir":os.getcwd()}}}]))
 elif 'ps' in args and '-q' in args:
     print('geo-init-test' if 'geo_init' in args else 'frontend-test')
+    if 'geo_init' in args and os.getenv('LARGE_DOCKER_OUTPUT'):
+        print(('extra-container-id-' + 'x' * 120 + '\n') * 2000, flush=True)
 elif args[:1] == ['wait']:
     print(os.getenv('GEO_INIT_EXIT', '0'))
 if 'prune' in args and '--help' not in args and os.getenv('FAIL_PRUNE'):
@@ -337,3 +341,12 @@ def test_deployment_geo_db_flag_rebuilds_geo_init_without_cache(entrypoint):
     assert result.returncode == 0, result.stdout + result.stderr
     geo_init_build = next(command for command in commands if 'build' in command and 'geo_init' in command)
     assert '--no-cache' in geo_init_build
+
+
+def test_deployment_drains_large_compose_outputs_without_pipefail(entrypoint):
+    _, run = entrypoint
+    result, commands = run('deploy', flags=('prune',), LARGE_DOCKER_OUTPUT='1')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Geo initialization completed successfully.' in result.stdout
+    assert any('image' in command and 'prune' in command and '--help' not in command for command in commands)
+    assert any('builder' in command and 'prune' in command and '--help' not in command for command in commands)

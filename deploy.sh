@@ -169,7 +169,9 @@ check_maintenance_status() {
         active=true
     fi
     if [[ "$https_enabled" == "true" && "$https_mode" == "letsencrypt" ]]; then
-        if docker compose --project-name "$project_name" -f "$maintenance_compose" ps --services --filter "status=running" 2>/dev/null | grep -q maintenance; then
+        local maintenance_services=""
+        maintenance_services="$(docker compose --project-name "$project_name" -f "$maintenance_compose" ps --services --filter "status=running" 2>/dev/null || true)"
+        if grep -Fxq maintenance <<<"$maintenance_services"; then
             active=true
         fi
     fi
@@ -314,7 +316,8 @@ echo "[3/5] Starting dependencies"
 run_compose up -d --no-build --wait db geo_db redis rabbitmq
 echo "[3.5/5] Initializing geo_db"
 run_compose up -d --no-build --no-deps --force-recreate geo_init
-geo_init_container_id="$(run_compose ps -a -q geo_init | head -n 1)"
+geo_init_container_ids="$(run_compose ps -a -q geo_init)"
+geo_init_container_id="$(awk 'NR == 1 { print }' <<<"$geo_init_container_ids")"
 if [[ -z "$geo_init_container_id" ]]; then
     echo "ERROR: geo_init container not found after startup" >&2
     exit 1

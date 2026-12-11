@@ -23,14 +23,17 @@ check_build_space() {
 }
 
 cleanup_deployment_storage() {
-    if docker image prune --help 2>&1 | grep -q -- '--filter'; then
+    local help_output=""
+    help_output="$(docker image prune --help 2>&1 || true)"
+    if grep -q -- '--filter' <<<"$help_output"; then
         docker image prune --force --filter "label=org.ecosignal.project=${project_name}" || echo "WARNING: Project image cleanup failed" >&2
     else
         echo "WARNING: Filtered image cleanup is unsupported; skipping" >&2
     fi
     if [[ "$prune_build_cache" == true ]]; then
         echo "WARNING: Build cache cleanup affects this Docker builder, including other projects" >&2
-        if docker builder prune --help 2>&1 | grep -q -- '--keep-storage'; then
+        help_output="$(docker builder prune --help 2>&1 || true)"
+        if grep -q -- '--keep-storage' <<<"$help_output"; then
             docker builder prune --force --filter until=168h --keep-storage 20GB || echo "WARNING: Build cache cleanup failed" >&2
         else
             echo "WARNING: Bounded build cache cleanup is unsupported; skipping" >&2

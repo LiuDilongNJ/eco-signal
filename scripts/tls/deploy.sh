@@ -97,7 +97,7 @@ reload_tls() {
 }
 
 prepare_entrypoint() {
-    local target directory frontend
+    local target directory frontend port_bindings=""
     target="$(docker ps -aq --filter label=com.docker.compose.project=ecosignal-traefik --filter label=com.docker.compose.service=traefik)"
     if [[ -n "$target" ]]; then
         directory="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$target")"
@@ -108,7 +108,10 @@ prepare_entrypoint() {
     fi
     if [[ "$https_enabled" == true && "$https_mode" == letsencrypt ]]; then
         frontend="$(frontend_id)"
-        if [[ -n "$frontend" ]] && docker inspect -f '{{json .HostConfig.PortBindings}}' "$frontend" | grep -Eq '"HostPort":"(80|443)"'; then
+        if [[ -n "$frontend" ]]; then
+            port_bindings="$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$frontend" || true)"
+        fi
+        if [[ -n "$frontend" ]] && grep -Eq '"HostPort":"(80|443)"' <<<"$port_bindings"; then
             docker stop "$frontend" >/dev/null
         fi
         docker network inspect traefik-public >/dev/null 2>&1 || docker network create traefik-public
