@@ -1,4 +1,5 @@
 from io import BytesIO
+from types import SimpleNamespace
 from uuid import UUID
 from unittest.mock import Mock
 
@@ -117,3 +118,71 @@ async def test_project_picture_upload_restores_existing_file_when_commit_fails(t
     assert not expected_path.exists()
     assert project.picture_id == "previous-cover.png"
     session.rollback.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_save_chunk_rejects_insufficient_storage_without_partial_file(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "STORAGE_MIN_FREE_PERCENT", 5.0)
+    monkeypatch.setattr(
+        "app.services.storage_service.shutil.disk_usage",
+        lambda _path: SimpleNamespace(total=10_000, free=2_000),
+    )
+    service = FileService(str(tmp_path))
+    upload = UploadFile(file=BytesIO(b"1234"), filename="chunk")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await service.save_chunk(
+            upload,
+            "audio.wav",
+            chunk_index=0,
+            total_chunks=1,
+            batch_id="batch",
+            file_size_b=1_000,
+        )
+
+    assert exc_info.value.status_code == 507
+    assert not service.get_chunk_dir("audio.wav", "batch").exists()
+
+
+@pytest.mark.anyio
+async def test_save_chunk_stream_write_checks_disk_space_per_chunk(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "STORAGE_MIN_FREE_PERCENT", 5.0)
+    monkeypatch.setattr(
+        "app.services.storage_service.shutil.disk_usage",
+        lambda _path: SimpleNamespace(total=10_000, free=502),
+    )
+    service = FileService(str(tmp_path))
+    upload = UploadFile(file=BytesIO(b"12345"), filename="chunk")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await service.save_chunk(
+            upload,
+            "audio.wav",
+            chunk_index=1,
+            total_chunks=2,
+            batch_id="batch",
+        )
+
+    assert exc_info.value.status_code == 507
+    assert not list(service.get_chunk_dir("audio.wav", "batch").glob("*"))
+
+
+def test_merge_chunks_rejects_insufficient_storage_and_keeps_chunks(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "STORAGE_MIN_FREE_PERCENT", 5.0)
+    service = FileService(str(tmp_path))
+    chunk_dir = service.get_chunk_dir("audio.wav", "batch")
+    chunk_dir.mkdir(parents=True)
+    (chunk_dir / "00000").write_bytes(b"a" * 500)
+    (chunk_dir / "00001").write_bytes(b"b" * 500)
+    monkeypatch.setattr(
+        "app.services.storage_service.shutil.disk_usage",
+        lambda _path: SimpleNamespace(total=10_000, free=1_000),
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        service.merge_chunks("audio.wav", "tmp/merged", "batch")
+
+    assert exc_info.value.status_code == 507
+    assert (chunk_dir / "00000").exists()
+    assert not (tmp_path / "tmp" / "merged" / "audio.wav").exists()
+

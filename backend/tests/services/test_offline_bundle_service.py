@@ -1,10 +1,13 @@
+import errno
 import hashlib
 import json
 import stat
+import tempfile
 import uuid
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -773,9 +776,10 @@ def test_validate_bundle_payloads_rejects_manifest_and_media_mismatches() -> Non
 def test_extract_archive_requires_reserved_disk_space(tmp_path: Path, monkeypatch) -> None:
     path = tmp_path / "bundle.zip"
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("file.txt", b"content")
-    disk_usage = type("DiskUsage", (), {"free": offline_bundle_service._MIN_FREE_SPACE_AFTER_EXTRACT})
-    monkeypatch.setattr(offline_bundle_service.shutil, "disk_usage", lambda _path: disk_usage)
+        archive.writestr("media/sounds/00000000-0000-0000-0000-000000000001/a.wav", b"x" * 1000)
+    monkeypatch.setattr(settings, "STORAGE_MIN_FREE_PERCENT", 5.0)
+    disk_usage = SimpleNamespace(total=10_000, free=1_499)
+    monkeypatch.setattr("app.services.storage_service.shutil.disk_usage", lambda _path: disk_usage)
 
     with zipfile.ZipFile(path) as archive, pytest.raises(HTTPException) as exc_info:
         offline_bundle_service._extract_archive(archive, tmp_path)
@@ -1970,5 +1974,175 @@ def test_export_audio_with_zero_bit_depth_succeeds(db: Session, tmp_path: Path) 
         media_records = json.loads(archive.read("data/media.json").decode("utf-8"))
         assert len(media_records) == 1
         assert media_records[0]["audio_setting"]["bit_depth"] == 0
+
+
+def test_export_collection_bundle_streams_media_from_source_without_temp_copy(
+    db: Session,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    collection = _seed_exportable_collection(db)
+    export_dir = tmp_path / "exports"
+    output_zip = export_dir / f"collection-{collection.collection_id}.zip"
+    observed_temp_dirs: list[Path] = []
+    real_temp_dir = tempfile.TemporaryDirectory
+
+    class SpyTemporaryDirectory(real_temp_dir):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            observed_temp_dirs.append(Path(self.name))
+
+    monkeypatch.setattr(offline_bundle_service.tempfile, "TemporaryDirectory", SpyTemporaryDirectory)
+    monkeypatch.setattr(
+        offline_bundle_service.shutil,
+        "copy2",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("export should not copy media files")),
+    )
+
+    result = offline_bundle_service.export_collection_bundle(
+        db,
+        collection.collection_id,
+        output_path=output_zip,
+    )
+
+    assert result["counts"]["media_files"] == 1
+    assert len(observed_temp_dirs) == 1
+    assert observed_temp_dirs[0].parent == export_dir
+    with zipfile.ZipFile(output_zip) as archive:
+        offline_bundle_service._verify_bundle(archive, session=db)
+
+
+def test_export_collection_bundle_rejects_insufficient_disk_space(
+    db: Session,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    collection = _seed_exportable_collection(db)
+    output_zip = tmp_path / "exports" / "insufficient.zip"
+    monkeypatch.setattr(settings, "STORAGE_MIN_FREE_PERCENT", 5.0)
+    monkeypatch.setattr(
+        "app.services.storage_service.shutil.disk_usage",
+        lambda _path: SimpleNamespace(total=10_000, free=500),
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        offline_bundle_service.export_collection_bundle(
+            db,
+            collection.collection_id,
+            output_path=output_zip,
+        )
+
+    assert exc_info.value.status_code == 507
+    assert not output_zip.exists()
+
+
+def test_estimate_collection_bundle_export_bytes_uses_size_b_and_file_fallback(db: Session) -> None:
+    collection = Collection(name=f"Estimate {uuid.uuid4().hex[:6]}", creator_id=1)
+    db.add(collection)
+    db.flush()
+
+    audio_setting_1 = AudioSetting(sampling_rate_hz=44100, bit_depth=16, channel_num=1, duration_s=1.0)
+    audio_setting_2 = AudioSetting(sampling_rate_hz=44100, bit_depth=16, channel_num=1, duration_s=1.0)
+    audio_setting_3 = AudioSetting(sampling_rate_hz=44100, bit_depth=16, channel_num=1, duration_s=1.0)
+    db.add_all([audio_setting_1, audio_setting_2, audio_setting_3])
+    db.flush()
+
+    _write_media_file(collection.collection_id, 1, "unsized.wav", b"a" * 4000)
+    sized_media = Media(
+        media_type="audio",
+        directory=1,
+        filename="sized.wav",
+        name="sized.wav",
+        size_b=10_000,
+        uploader_id=1,
+        creator_id=1,
+        storage_collection_id=collection.collection_id,
+        audio_setting_id=audio_setting_1.audio_setting_id,
+    )
+    unsized_media = Media(
+        media_type="audio",
+        directory=1,
+        filename="unsized.wav",
+        name="unsized.wav",
+        size_b=None,
+        uploader_id=1,
+        creator_id=1,
+        storage_collection_id=collection.collection_id,
+        audio_setting_id=audio_setting_2.audio_setting_id,
+    )
+    metadata_only = Media(
+        media_type="audio",
+        is_metadata=True,
+        directory=1,
+        filename="meta.wav",
+        name="meta.wav",
+        size_b=99_999,
+        uploader_id=1,
+        creator_id=1,
+        audio_setting_id=audio_setting_3.audio_setting_id,
+    )
+    db.add_all([sized_media, unsized_media, metadata_only])
+    db.flush()
+    db.add_all(
+        [
+            MediaCollection(media_id=sized_media.media_id, collection_id=collection.collection_id, added_by=1),
+            MediaCollection(media_id=unsized_media.media_id, collection_id=collection.collection_id, added_by=1),
+            MediaCollection(media_id=metadata_only.media_id, collection_id=collection.collection_id, added_by=1),
+        ]
+    )
+    db.commit()
+
+    estimated = offline_bundle_service.estimate_collection_bundle_export_bytes(
+        db, collection.collection_id
+    )
+
+    assert estimated == 14_000 + 64 * 1024
+
+
+def test_copy_bundle_media_file_hard_links_same_fs_and_falls_back_on_exdev(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    media_root_dir = tmp_path / "media_root"
+    extract_root = tmp_path / "extract"
+    monkeypatch.setattr(offline_bundle_service, "media_root", lambda: media_root_dir)
+    monkeypatch.setattr(
+        "app.services.storage_service.shutil.disk_usage",
+        lambda _path: SimpleNamespace(total=100_000_000, free=90_000_000),
+    )
+
+    source_file = extract_root / "media" / "sounds" / "u1" / "clip.wav"
+    source_file.parent.mkdir(parents=True, exist_ok=True)
+    source_file.write_bytes(b"RIFFwave")
+
+    created: list[Path] = []
+    target_path, final_name = offline_bundle_service._copy_bundle_media_file(
+        extract_root,
+        "media/sounds/u1/clip.wav",
+        10,
+        {"uuid": str(uuid.uuid4()), "media_type": "audio", "directory": 1, "filename": "clip.wav"},
+        created,
+    )
+    assert final_name == "clip.wav"
+    assert target_path.stat().st_ino == source_file.stat().st_ino
+    assert created == [target_path]
+
+    def fail_exdev(_src, _dst):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(offline_bundle_service.os, "link", fail_exdev)
+    fallback_created: list[Path] = []
+    fallback_target, fallback_name = offline_bundle_service._copy_bundle_media_file(
+        extract_root,
+        "media/sounds/u1/clip.wav",
+        11,
+        {"uuid": str(uuid.uuid4()), "media_type": "audio", "directory": 2, "filename": "clip.wav"},
+        fallback_created,
+    )
+    assert fallback_name == "clip.wav"
+    assert fallback_target.read_bytes() == b"RIFFwave"
+    assert fallback_target.stat().st_ino != source_file.stat().st_ino
+    assert fallback_created == [fallback_target]
+
 
 

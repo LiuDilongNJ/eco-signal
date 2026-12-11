@@ -6,7 +6,7 @@ import zlib
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, File, UploadFile, HTTPException, Form
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from sqlmodel import select
 
 from app.api.deps import CurrentUser, RedisDep, SessionDep, TaskPublisherDep
@@ -19,6 +19,7 @@ from app.schemas.response import ApiResponse, api_success
 from app.services import permission_service
 from app.services.data_import_service import data_import_service
 from app.services.file_service import file_service
+from app.services.storage_service import ensure_available_storage
 from app.services.upload_validation_service import validate_filename
 
 logger = logging.getLogger(__name__)
@@ -26,12 +27,25 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["文件 / files"])
 
 @router.post("/file-upload-batches", response_model=ApiResponse[dict], summary="初始化上传批次 / Init Upload Batch")
-def init_batch():
+def init_batch(
+    total_size_b: int | None = Query(
+        default=None,
+        ge=0,
+        description="批次总文件大小（字节） / Total batch file size in bytes",
+    ),
+):
     """
     生成用于批量上传的新批次 ID。 / Generate a new batch ID for bulk upload.
 
     此 ID 应包含在后续的 POST /media 请求中，以便将文件分组并确保目录局部性。 / This ID should be included in subsequent POST /media requests to group files together and ensure directory locality.
+    初始化前校验媒体存储可用空间。 / Verify available media storage before initializing the batch.
     """
+    required_bytes = total_size_b * 2 if total_size_b is not None else 0
+    ensure_available_storage(
+        required_bytes,
+        path=file_service.base_dir,
+        operation="file upload batch",
+    )
     return api_success(data={"batch_id": str(uuid.uuid4())})
 
 
@@ -135,6 +149,11 @@ async def upload_chunk(
     total_chunks: int = Form(..., ge=1, description="分块总数 / Total number of chunks"),
     file: UploadFile = File(..., description="分块数据 / Chunk data"),
     collection_id: int | None = Form(default=None, description="目标收藏集 ID / Target collection ID"),
+    file_size_b: int | None = Form(
+        default=None,
+        ge=0,
+        description="文件总大小（字节） / Total file size in bytes",
+    ),
 ) -> ApiResponse[dict]:
     """
     上传文件分块。 / Upload a file chunk.
@@ -173,6 +192,8 @@ async def upload_chunk(
         batch_id=batch_id,
         allowed_extensions={"zip"} if data_import is not None else None,
         media_type=media_type,
+        file_size_b=file_size_b,
+        is_offline_import=data_import is not None,
     )
 
     if result["is_complete"]:

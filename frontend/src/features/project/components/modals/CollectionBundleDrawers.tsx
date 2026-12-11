@@ -269,7 +269,7 @@ export function ImportBundleDrawer({
         setError(null)
         completedBatchRef.current = null
         try {
-            const session = await dataImportsApi.create(projectId)
+            const session = await dataImportsApi.create(projectId, file.size)
             const nextBatchId = session.data.batch_id
             if (isCurrentCycle()) setBatchId(nextBatchId)
             const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE))
@@ -281,6 +281,7 @@ export function ImportBundleDrawer({
                     chunkIndex: index,
                     totalChunks,
                     file: chunk,
+                    fileSizeBytes: file.size,
                 })
                 if (isCurrentCycle()) {
                     setUploadProgress(Math.round(((index + 1) / totalChunks) * 100))

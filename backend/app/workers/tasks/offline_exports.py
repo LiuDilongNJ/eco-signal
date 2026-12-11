@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from app.core.db import engine
@@ -133,11 +134,16 @@ async def export_collection_bundle(
             session.rollback()
             _delete_if_present(temporary_path)
             _delete_if_present(final_path)
+            error_message = (
+                exc.detail
+                if isinstance(exc, HTTPException) and isinstance(exc.detail, str)
+                else str(exc)
+            )
             record = session.get(CollectionBundleExport, parsed_export_id)
             if record is not None:
                 record.status = "failed"
                 record.path = None
-                record.error = str(exc)
+                record.error = error_message
                 record.completion_date = _now()
                 session.add(record)
                 session.commit()

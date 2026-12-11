@@ -195,6 +195,7 @@ describe("ImportCollectionBundleDrawer verification & skip alerts", () => {
             expect(screen.getByText("Federation Verified")).toBeInTheDocument()
         })
         expect(screen.queryByText(/already exist in this database/i)).not.toBeInTheDocument()
+        expect(dataImportsApi.create).toHaveBeenCalledWith(1, file.size)
 
         overlay.remove()
     })
@@ -306,6 +307,45 @@ describe("ImportCollectionBundleDrawer verification & skip alerts", () => {
         expect(
             screen.getByText(/All collections, sites, media, and annotations in this bundle already exist in the target database/i)
         ).toBeInTheDocument()
+
+        overlay.remove()
+    })
+
+    it("surfaces insufficient storage errors without uploading chunks", async () => {
+        const overlay = addOverlayRoot()
+        vi.mocked(dataImportsApi.create).mockReset()
+        vi.mocked(dataImportsApi.uploadChunk).mockReset()
+        vi.mocked(dataImportsApi.create).mockRejectedValueOnce(
+            new Error("Insufficient disk space for collection bundle import: requires 41.0 GB, only 15.0 GB available.")
+        )
+
+        render(
+            <MemoryRouter>
+                <ImportBundleDrawer
+                    open
+                    projectId={1}
+                    onClose={vi.fn()}
+                    onImported={vi.fn()}
+                />
+            </MemoryRouter>
+        )
+
+        const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+        const file = new File(["test-zip-content"], "oversized-bundle.zip", {
+            type: "application/zip",
+        })
+        fireEvent.change(fileInput, { target: { files: [file] } })
+
+        await userEvent.click(screen.getByRole("button", { name: /^import$/i }))
+        await userEvent.click(screen.getByRole("button", { name: "Confirm & Import" }))
+
+        await waitFor(() => {
+            expect(
+                screen.getByText(/Insufficient disk space for collection bundle import/i)
+            ).toBeInTheDocument()
+        })
+        expect(dataImportsApi.create).toHaveBeenCalledWith(1, file.size)
+        expect(dataImportsApi.uploadChunk).not.toHaveBeenCalled()
 
         overlay.remove()
     })
@@ -530,6 +570,40 @@ describe("ExportBundleDrawer", () => {
             )
         })
         expect(downloadFileFromUrl).not.toHaveBeenCalled()
+
+        overlay.remove()
+    })
+
+    it("surfaces insufficient storage error when export creation is rejected", async () => {
+        const overlay = addOverlayRoot()
+        vi.mocked(collectionBundleExportsApi.list).mockResolvedValueOnce({
+            code: 200,
+            message: "Success",
+            data: [],
+        })
+        vi.mocked(collectionBundleExportsApi.create).mockRejectedValueOnce(
+            new Error("Insufficient disk space for collection bundle export: requires 20.4 GB, only 8.00 GB available.")
+        )
+
+        render(
+            <MemoryRouter>
+                <ExportBundleDrawer
+                    open
+                    projectId={1}
+                    collection={{ collection_id: 10, name: "Large Collection" }}
+                    onClose={vi.fn()}
+                />
+            </MemoryRouter>
+        )
+
+        const createButton = await screen.findByRole("button", { name: /export bundle/i })
+        await userEvent.click(createButton)
+
+        await waitFor(() => {
+            expect(
+                screen.getByText(/Insufficient disk space for collection bundle export/i)
+            ).toBeInTheDocument()
+        })
 
         overlay.remove()
     })

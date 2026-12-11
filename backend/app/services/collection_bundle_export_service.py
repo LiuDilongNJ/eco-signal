@@ -19,6 +19,8 @@ from app.schemas.collection_bundle_export import (
     CollectionBundleExportDownloadTicket,
     CollectionBundleExportPublic,
 )
+from app.services import offline_bundle_service
+from app.services.storage_service import ensure_available_storage
 from app.workers.publisher import TaskPublisher
 
 EXPORT_RETENTION_HOURS = 24
@@ -76,6 +78,15 @@ async def create_export(
     current_user: User,
     publisher: TaskPublisher,
 ) -> CollectionBundleExportPublic:
+    required_bytes = offline_bundle_service.estimate_collection_bundle_export_bytes(
+        session, collection_id
+    )
+    ensure_available_storage(
+        required_bytes,
+        path=media_root(),
+        operation="collection bundle export",
+    )
+
     queue = Queue(
         type="offline_export",
         user_id=current_user.user_id,

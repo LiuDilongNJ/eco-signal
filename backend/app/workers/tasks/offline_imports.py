@@ -4,6 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from fastapi import HTTPException
 from sqlmodel import Session
 
 from app.api.deps import get_redis_client
@@ -89,7 +90,11 @@ async def import_collection_bundle(
             raise
         except Exception as exc:  # noqa: BLE001
             logger.exception("Offline bundle import failed for batch_id=%s", batch_id)
-            error_message = str(exc)
+            error_message = (
+                exc.detail
+                if isinstance(exc, HTTPException) and isinstance(exc.detail, str)
+                else str(exc)
+            )
             session.rollback()
             queue = session.get(Queue, queue_id)
             file_upload = session.get(FileUpload, file_upload_id)

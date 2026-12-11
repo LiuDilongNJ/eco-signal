@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import json
@@ -16,6 +17,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
@@ -71,6 +73,7 @@ from app.services.annotation_service import _normalize_annotation_fields
 from app.repositories.label_repository import label_repository
 from app.services import permission_service
 from app.services.media_preview_service import generate_media_previews
+from app.services.storage_service import ensure_available_storage
 from app.services.upload_validation_service import validate_filename
 
 BUNDLE_SCHEMA = "offline-bundle"
@@ -80,7 +83,6 @@ _KEY_FEDERATION_SECRET = "network_federation_secret"
 _ARCHIVE_COPY_CHUNK_SIZE = 1024 * 1024
 _MAX_ARCHIVE_MEMBERS = 100_000
 _MAX_COMPRESSION_RATIO = 200
-_MIN_FREE_SPACE_AFTER_EXTRACT = 2 * 1024 * 1024 * 1024
 
 
 def _json_default(value: Any) -> Any:
@@ -397,10 +399,39 @@ def _media_payload(media: Media, source: Path | None = None) -> dict[str, Any]:
     return payload
 
 
-def _copy_media_file(bundle_root: Path, media: Media, source: Path) -> None:
-    dest = bundle_root / _media_bundle_relative_path(media, source)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, dest)
+def estimate_collection_bundle_export_bytes(session: Session, collection_id: int) -> int:
+    """Estimate target filesystem bytes required to write an exported collection bundle."""
+    known_media_bytes = int(
+        session.exec(
+            select(func.coalesce(func.sum(Media.size_b), 0))
+            .join(MediaCollection, MediaCollection.media_id == Media.media_id)
+            .where(
+                MediaCollection.collection_id == collection_id,
+                Media.is_metadata == False,  # noqa: E712
+                Media.size_b.is_not(None),
+            )
+        ).one()
+        or 0
+    )
+    unsized_media = session.exec(
+        select(Media)
+        .join(MediaCollection, MediaCollection.media_id == Media.media_id)
+        .where(
+            MediaCollection.collection_id == collection_id,
+            Media.is_metadata == False,  # noqa: E712
+            Media.size_b.is_(None),
+        )
+    ).all()
+    fallback_media_bytes = 0
+    for media in unsized_media:
+        try:
+            source = _resolve_media_source(session, media)
+            fallback_media_bytes += source.stat().st_size
+        except (HTTPException, OSError):
+            continue
+    media_bytes = known_media_bytes + fallback_media_bytes
+    overhead = max(64 * 1024, int(media_bytes * 0.02))
+    return media_bytes + overhead
 
 
 def export_collection_bundle(
@@ -458,7 +489,8 @@ def export_collection_bundle(
     output.parent.mkdir(parents=True, exist_ok=True)
     warnings: list[str] = []
 
-    with tempfile.TemporaryDirectory(prefix="offline-bundle-") as temp_dir:
+    # Keep temporary JSON metadata beside output rather than container /tmp to avoid filling rootfs.
+    with tempfile.TemporaryDirectory(prefix=".offline-bundle-", dir=output.parent) as temp_dir:
         bundle_root = Path(temp_dir)
         data_dir = bundle_root / "data"
 
@@ -470,9 +502,11 @@ def export_collection_bundle(
 
         media_type_counts = {"audio": 0, "photo": 0}
         media_file_count = 0
+        media_archive_entries: list[tuple[str, Path, str]] = []
+        total_media_bytes = 0
 
         def media_payloads():
-            nonlocal media_file_count
+            nonlocal media_file_count, total_media_bytes
             for media in _iter_query(session, media_statement):
                 if cancellation_token is not None:
                     cancellation_token.raise_if_cancelled()
@@ -486,7 +520,10 @@ def export_collection_bundle(
                         detail=f"Media {media.uuid} cannot be exported: {exc.errors(include_url=False)}",
                     ) from exc
                 if source is not None:
-                    _copy_media_file(bundle_root, media, source)
+                    media_archive_entries.append(
+                        (str(payload["bundle_path"]), source, str(payload["bundle_sha256"]))
+                    )
+                    total_media_bytes += int(payload["size_b"] or 0)
                     media_file_count += 1
                 media_type_counts[media.media_type] += 1
                 yield payload
@@ -513,6 +550,10 @@ def export_collection_bundle(
                 continue
             rel = path.relative_to(bundle_root).as_posix()
             checksum_entries[rel] = _hash_file(path)
+        for arcname, _source, digest in media_archive_entries:
+            if cancellation_token is not None:
+                cancellation_token.raise_if_cancelled()
+            checksum_entries[arcname] = digest
 
         federation_secret = _get_federation_secret(session)
         signature_algorithm = SIGNATURE_ALGORITHM if federation_secret else SIGNATURE_ALGORITHM_NONE
@@ -542,12 +583,27 @@ def export_collection_bundle(
         signature = _compute_signature(manifest, checksum_entries, federation_secret) if federation_secret else ""
         (bundle_root / "manifest.sig").write_text(signature, encoding="utf-8")
 
+        metadata_bytes = sum(
+            path.stat().st_size for path in bundle_root.rglob("*") if path.is_file()
+        )
+        ensure_available_storage(
+            total_media_bytes + metadata_bytes,
+            path=output.parent,
+            operation="collection bundle export",
+        )
+
+        archive_entries = [
+            (path.relative_to(bundle_root).as_posix(), path)
+            for path in bundle_root.rglob("*")
+            if path.is_file()
+        ] + [(arcname, source) for arcname, source, _ in media_archive_entries]
+        archive_entries.sort(key=lambda item: item[0])
+
         with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted(bundle_root.rglob("*")):
+            for arcname, source_path in archive_entries:
                 if cancellation_token is not None:
                     cancellation_token.raise_if_cancelled()
-                if path.is_file():
-                    archive.write(path, arcname=path.relative_to(bundle_root).as_posix())
+                archive.write(source_path, arcname=arcname)
 
     return {
         "output_path": str(output),
@@ -764,9 +820,19 @@ def _validate_bundle_payloads(
 
 def _extract_archive(archive: zipfile.ZipFile, destination: Path) -> None:
     members = archive.infolist()
-    required_space = sum(member.file_size for member in members if not member.is_dir())
-    if shutil.disk_usage(destination).free - required_space < _MIN_FREE_SPACE_AFTER_EXTRACT:
-        raise HTTPException(status_code=507, detail="Insufficient disk space for offline bundle")
+    extracted_bytes = sum(member.file_size for member in members if not member.is_dir())
+    media_bytes = sum(
+        member.file_size
+        for member in members
+        if not member.is_dir() and member.filename.startswith("media/")
+    )
+    # Account for extracted payload plus ~5% preview generation; final media uses same-FS hard links.
+    required_space = extracted_bytes + int(media_bytes * 0.05)
+    ensure_available_storage(
+        required_space,
+        path=destination,
+        operation="collection bundle extraction",
+    )
     for member in members:
         relative = _safe_bundle_member(member.filename)
         target = destination / relative
@@ -945,10 +1011,43 @@ def _copy_bundle_media_file(
         )
 
     target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(source, target)
+        created_files.append(target)
+        return target, filename
+    except FileExistsError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Deterministic media target already exists for {payload['uuid']}",
+        ) from exc
+    except OSError as exc:
+        if exc.errno not in {errno.EXDEV, errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EMLINK}:
+            raise
+
+    ensure_available_storage(
+        source.stat().st_size,
+        path=target.parent,
+        operation="collection bundle import",
+    )
     part = target.with_name(f".{target.name}.{uuid4().hex}.part")
     try:
         shutil.copy2(source, part)
-        os.link(part, target)
+        try:
+            os.link(part, target)
+        except FileExistsError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Deterministic media target already exists for {payload['uuid']}",
+            ) from exc
+        except OSError as exc:
+            if exc.errno not in {errno.EXDEV, errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EMLINK}:
+                raise
+            if target.exists():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Deterministic media target already exists for {payload['uuid']}",
+                ) from exc
+            part.replace(target)
         created_files.append(target)
     finally:
         part.unlink(missing_ok=True)

@@ -11,6 +11,7 @@ class DataImportCreateRequest(SQLModel):
     """Request body for creating an offline import upload session."""
 
     project_id: int
+    file_size_b: int | None = Field(default=None, ge=0)
 
 
 class DataImportCreateResponse(SQLModel):

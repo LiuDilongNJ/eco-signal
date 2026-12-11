@@ -17,11 +17,24 @@ describe("Dialog", () => {
         const onClose = vi.fn()
         render(<Dialog open title="Edit record" onClose={onClose}>Content</Dialog>)
 
-        expect(screen.getByRole("dialog", { name: "Edit record" })).toBeInTheDocument()
+        const dialog = screen.getByRole("dialog", { name: "Edit record" })
+        expect(dialog).toBeInTheDocument()
+        expect(dialog).toHaveFocus()
         const close = screen.getByRole("button", { name: "Close" })
-        expect(close).toHaveFocus()
         await userEvent.click(close)
         expect(onClose).toHaveBeenCalledOnce()
+        overlay.remove()
+    })
+
+    it("focuses the first form field when present", () => {
+        const overlay = addOverlayRoot()
+        render(
+            <Dialog open title="Create item" onClose={vi.fn()}>
+                <input aria-label="Item name" />
+            </Dialog>,
+        )
+
+        expect(screen.getByLabelText("Item name")).toHaveFocus()
         overlay.remove()
     })
 

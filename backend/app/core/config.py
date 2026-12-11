@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     ENVIRONMENT: Literal["local", "staging", "production"] = "local"
     APP_VERSION: str = "1.0"
     MEDIA_ROOT: str = "/app/sounds"
+    STORAGE_MIN_FREE_PERCENT: float = Field(default=5.0, ge=0.0, lt=100.0)
+    STORAGE_MIN_FREE_MAX_GB: float = Field(default=20.0, ge=0.0)
     DETAIL_CACHE_TTL_SECONDS: int = Field(default=43200, gt=0)
     DETAIL_CACHE_MAX_BYTES: int = Field(default=10 * 1024**3, gt=0)
     DETAIL_CACHE_TARGET_BYTES: int = Field(default=8 * 1024**3, gt=0)

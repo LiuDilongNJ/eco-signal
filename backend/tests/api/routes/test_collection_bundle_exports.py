@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -639,4 +640,45 @@ def test_collection_bundle_export_download_ticket_rejects_non_ready_and_expired(
         assert queued_resp.status_code == 409
     finally:
         app.dependency_overrides.pop(get_redis_client, None)
+
+
+def test_create_collection_bundle_export_rejects_insufficient_storage(
+    client: TestClient,
+    db: Session,
+    superuser_token_headers: dict[str, str],
+    monkeypatch,
+) -> None:
+    project, collection = _seed_scope(db)
+    publisher = FakePublisher()
+    monkeypatch.setattr(settings, "STORAGE_MIN_FREE_PERCENT", 5.0)
+    monkeypatch.setattr(
+        "app.services.collection_bundle_export_service.offline_bundle_service.estimate_collection_bundle_export_bytes",
+        lambda _session, _collection_id: 20 * 1024**3,
+    )
+    monkeypatch.setattr(
+        "app.services.storage_service.shutil.disk_usage",
+        lambda _path: SimpleNamespace(total=100 * 1024**3, free=10 * 1024**3),
+    )
+    app.dependency_overrides[get_task_publisher] = lambda: publisher
+    try:
+        response = client.post(
+            f"{settings.API_V1_STR}/collection-bundle-exports",
+            headers=superuser_token_headers,
+            json={
+                "project_id": project.project_id,
+                "collection_id": collection.collection_id,
+            },
+        )
+    finally:
+        app.dependency_overrides.pop(get_task_publisher, None)
+
+    assert response.status_code == 507
+    assert "Insufficient disk space for collection bundle export" in response.json()["message"]
+    publisher.enqueue_task.assert_not_called()
+    assert db.exec(
+        select(CollectionBundleExport).where(
+            CollectionBundleExport.collection_id == collection.collection_id
+        )
+    ).first() is None
+
 

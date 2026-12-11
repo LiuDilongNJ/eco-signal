@@ -19,6 +19,10 @@ from app.media_paths import (
 )
 from app.models import User
 from app.repositories import project_repository
+from app.services.storage_service import (
+    ensure_available_storage,
+    estimate_offline_import_required_bytes,
+)
 from app.services.upload_validation_service import (
     sanitize_image,
     validate_audio_file,
@@ -294,6 +298,11 @@ class FileService:
                                 f"({max_size // (1024 * 1024)} MB)"
                             ),
                         )
+                    ensure_available_storage(
+                        len(chunk),
+                        path=target_path.parent,
+                        operation=f"{label.lower()} upload",
+                    )
                     output.write(chunk)
             temp_path.replace(target_path)
         finally:
@@ -464,6 +473,8 @@ class FileService:
         *,
         allowed_extensions: set[str] | None = None,
         media_type: Literal["audio", "photo"] = "audio",
+        file_size_b: int | None = None,
+        is_offline_import: bool = False,
     ) -> dict:
         """
         Save a file chunk.
@@ -492,6 +503,17 @@ class FileService:
                 )
         else:
             validate_photo_filename(filename)
+        if chunk_index == 0:
+            operation = "collection bundle upload" if is_offline_import else "file upload"
+            if file_size_b is not None:
+                required_bytes = (
+                    estimate_offline_import_required_bytes(file_size_b)
+                    if is_offline_import
+                    else max(int(file_size_b), 0) * 2
+                )
+            else:
+                required_bytes = 0
+            ensure_available_storage(required_bytes, path=self.base_dir, operation=operation)
         chunk_dir = self.get_chunk_dir(filename, batch_id)
         self._ensure_directory(chunk_dir)
         
@@ -553,7 +575,19 @@ class FileService:
         
         if not chunk_files:
             raise FileNotFoundError(f"No chunks found for {filename}")
-        
+
+        total_chunk_bytes = sum(chunk_file.stat().st_size for chunk_file in chunk_files)
+        if max_size is not None and total_chunk_bytes > max_size:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds maximum allowed size ({max_size // (1024 * 1024 * 1024)} GB)",
+            )
+        ensure_available_storage(
+            total_chunk_bytes,
+            path=target_path_dir,
+            operation="file merge",
+        )
+
         # Merge chunks
         total_written = 0
         try:

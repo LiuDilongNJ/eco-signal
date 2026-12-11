@@ -44,12 +44,15 @@ export interface DataImportStatus {
 }
 
 export const dataImportsApi = {
-    create(projectId: number) {
+    create(projectId: number, fileSizeBytes?: number) {
         return apiClient.post<{
             code: number
             message: string
             data: { batch_id: string; project_id: number; status: string }
-        }>("/v1/data-imports", { project_id: projectId })
+        }>("/v1/data-imports", {
+            project_id: projectId,
+            ...(fileSizeBytes !== undefined ? { file_size_b: fileSizeBytes } : {}),
+        })
     },
 
     getStatus(batchId: string, signal?: AbortSignal) {
@@ -65,11 +68,15 @@ export const dataImportsApi = {
         chunkIndex: number
         totalChunks: number
         file: Blob
+        fileSizeBytes?: number
     }) {
         const body = new FormData()
         body.append("filename", params.filename)
         body.append("chunk_index", String(params.chunkIndex))
         body.append("total_chunks", String(params.totalChunks))
+        if (params.fileSizeBytes !== undefined) {
+            body.append("file_size_b", String(params.fileSizeBytes))
+        }
         body.append("file", params.file)
         return apiClient.post<{
             code: number

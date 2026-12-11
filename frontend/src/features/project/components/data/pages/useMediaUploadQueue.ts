@@ -84,6 +84,7 @@ export function useMediaUploadQueue(
                     batch_id: currentBatchId,
                     file: chunk,
                     media_type: mediaType,
+                    file_size_b: queueFile.file.size,
                     collection_id:
                         collectionId && collectionId !== "all"
                             ? Number(collectionId)
@@ -150,21 +151,41 @@ export function useMediaUploadQueue(
 
         let currentBatchId = batchId
         if (!currentBatchId) {
+            const totalSizeBytes = filesToUpload.reduce((sum, item) => sum + item.file.size, 0)
             try {
                 const response = await filesApi.batchInit(
                     collectionId && collectionId !== "all"
                         ? Number(collectionId)
                         : undefined,
+                    totalSizeBytes,
                 )
                 currentBatchId = response.data?.batch_id ?? null
                 if (!currentBatchId) {
-                    message.error(response.message || "Failed to start upload batch")
+                    const errMsg = response.message || "Failed to start upload batch"
+                    message.error(errMsg)
+                    const pendingIds = new Set(filesToUpload.map((item) => item.id))
+                    setQueueFiles((previous) =>
+                        previous.map((item) =>
+                            pendingIds.has(item.id)
+                                ? { ...item, status: "error", errorMessage: errMsg }
+                                : item,
+                        ),
+                    )
                     return
                 }
                 setBatchId(currentBatchId)
             } catch (error) {
                 console.error("Failed to initialize upload batch:", error)
-                message.error("Failed to start upload batch")
+                const errMsg = uploadErrorText(error) || "Failed to start upload batch"
+                message.error(errMsg)
+                const pendingIds = new Set(filesToUpload.map((item) => item.id))
+                setQueueFiles((previous) =>
+                    previous.map((item) =>
+                        pendingIds.has(item.id)
+                            ? { ...item, status: "error", error, errorMessage: errMsg }
+                            : item,
+                    ),
+                )
                 return
             }
         }

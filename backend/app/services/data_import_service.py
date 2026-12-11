@@ -16,6 +16,10 @@ from app.schemas.data_import import (
     DataImportStatusResponse,
 )
 from app.services import permission_service
+from app.services.storage_service import (
+    ensure_available_storage,
+    estimate_offline_import_required_bytes,
+)
 
 OFFLINE_IMPORT_CONTEXT_PREFIX = "offline-import"
 OFFLINE_IMPORT_CONTEXT_TTL_SECONDS = 7 * 24 * 3600
@@ -54,6 +58,13 @@ class DataImportService:
                 status_code=403,
                 detail="No project:write permission on target project",
             )
+
+        required_bytes = (
+            estimate_offline_import_required_bytes(payload.file_size_b)
+            if payload.file_size_b is not None
+            else 0
+        )
+        ensure_available_storage(required_bytes, operation="collection bundle import")
 
         batch_id = str(uuid.uuid4())
         now = _now_string()

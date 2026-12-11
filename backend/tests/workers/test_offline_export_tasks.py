@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 
 from app.core.task_cancellation import TaskCancelledError
 from app.enums import QueueStatus
@@ -108,3 +109,39 @@ async def test_export_collection_bundle_cleans_partial_file_when_cancelled(tmp_p
     assert record.status == "cancelled"
     assert record.path is None
     assert list(tmp_path.rglob("*.part")) == []
+
+
+@pytest.mark.anyio
+async def test_export_collection_bundle_records_clean_http_exception_detail(tmp_path) -> None:
+    record = _record(9)
+    queue = Queue(
+        queue_id=9,
+        type="offline_export",
+        user_id=1,
+        total=1,
+        status=QueueStatus.RUNNING,
+    )
+    mock_session = MagicMock()
+    mock_session.get.side_effect = [record, queue, record]
+
+    with (
+        patch("app.workers.tasks.offline_exports.Session", return_value=mock_session),
+        patch("app.workers.tasks.offline_exports.media_root", return_value=tmp_path),
+        patch(
+            "app.workers.tasks.offline_exports.offline_bundle_service.export_collection_bundle",
+            side_effect=HTTPException(status_code=507, detail="Insufficient disk space for collection bundle export"),
+        ),
+    ):
+        mock_session.__enter__ = MagicMock(return_value=mock_session)
+        mock_session.__exit__ = MagicMock(return_value=False)
+        with pytest.raises(HTTPException):
+            await export_collection_bundle(
+                {},
+                export_id=str(record.export_id),
+                queue_id=queue.queue_id,
+            )
+
+    assert record.status == "failed"
+    assert record.error == "Insufficient disk space for collection bundle export"
+    assert record.path is None
+

@@ -4,6 +4,7 @@ Tests for batch upload flow.
 import hashlib
 import uuid
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -484,3 +485,50 @@ def test_offline_import_batch_rejects_non_zip_upload(
         response.json().get("detail") == "Offline import batches only accept .zip files"
         or response.json().get("message") == "Offline import batches only accept .zip files"
     )
+
+
+def test_batch_init_and_chunk_upload_reject_insufficient_storage(
+    client: TestClient,
+    superuser_token_headers: dict,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "STORAGE_MIN_FREE_PERCENT", 5.0)
+    monkeypatch.setattr(
+        "app.services.storage_service.shutil.disk_usage",
+        lambda _path: SimpleNamespace(total=100_000, free=15_000),
+    )
+
+    rejected_init = client.post(
+        f"{settings.API_V1_STR}/file-upload-batches",
+        headers=superuser_token_headers,
+        params={"total_size_b": 6_000},
+    )
+    assert rejected_init.status_code == 507
+
+    allowed_init = client.post(
+        f"{settings.API_V1_STR}/file-upload-batches",
+        headers=superuser_token_headers,
+        params={"total_size_b": 4_000},
+    )
+    assert allowed_init.status_code == 200
+    batch_id = allowed_init.json()["data"]["batch_id"]
+
+    redis = FakeRedis()
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        rejected_chunk = client.post(
+            f"{settings.API_V1_STR}/file-upload-batches/{batch_id}/chunks",
+            headers=superuser_token_headers,
+            data={
+                "filename": "clip.wav",
+                "chunk_index": 0,
+                "total_chunks": 1,
+                "file_size_b": 6_000,
+            },
+            files={"file": ("chunk", b"1234")},
+        )
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+    assert rejected_chunk.status_code == 507
+

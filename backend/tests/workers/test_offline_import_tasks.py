@@ -2,6 +2,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 from app.models import FileUpload, Queue, User
 from app.workers.tasks.offline_imports import import_collection_bundle
@@ -99,3 +100,47 @@ class TestOfflineImportTask:
         mock_session.rollback.assert_called_once()
         assert mock_update_context.await_args_list[0].kwargs["status"] == "running"
         assert mock_update_context.await_args_list[1].kwargs["status"] == "failed"
+
+    async def test_import_records_clean_http_exception_detail(self):
+        """HTTPException failures persist the clean detail string without status code prefix."""
+        mock_session = MagicMock()
+        queue = Queue(queue_id=11, type="offline_import", user_id=1, total=1, status=0)
+        file_upload = FileUpload(
+            file_upload_id=7,
+            filename="bundle.zip",
+            name="bundle.zip",
+            path="tmp/pending/1/bundle.zip",
+            uploader_id=1,
+            directory=1,
+            status=1,
+        )
+        uploader = User(user_id=1, username="admin", name="Admin", email="admin@example.com", password="x", role_id=1)
+        mock_session.get.side_effect = [queue, file_upload, uploader, queue, file_upload]
+
+        async def fake_pool():
+            redis = MagicMock()
+            yield redis
+
+        with patch("app.workers.tasks.offline_imports.Session", return_value=mock_session):
+            mock_session.__enter__ = MagicMock(return_value=mock_session)
+            mock_session.__exit__ = MagicMock(return_value=False)
+            with patch("app.workers.tasks.offline_imports.get_redis_client", side_effect=[fake_pool(), fake_pool()]), \
+                patch("app.workers.tasks.offline_imports.data_import_service.update_context", new=AsyncMock()) as mock_update_context, \
+                patch(
+                    "app.workers.tasks.offline_imports.offline_bundle_service.import_collection_bundle_from_file_upload",
+                    side_effect=HTTPException(status_code=507, detail="Insufficient disk space for collection bundle extraction"),
+                ):
+                result = await import_collection_bundle(
+                    ctx={},
+                    batch_id="offline-batch",
+                    project_id=12,
+                    uploader_id=1,
+                    file_upload_id=7,
+                    queue_id=11,
+                )
+
+        assert result["error"] == "Insufficient disk space for collection bundle extraction"
+        assert queue.error == "Insufficient disk space for collection bundle extraction"
+        assert file_upload.error == "Insufficient disk space for collection bundle extraction"
+        assert mock_update_context.await_args_list[1].kwargs["error"] == "Insufficient disk space for collection bundle extraction"
+

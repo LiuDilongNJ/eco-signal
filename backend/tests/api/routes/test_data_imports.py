@@ -1,4 +1,5 @@
 import uuid
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from sqlmodel import Session
@@ -206,3 +207,65 @@ def test_get_data_import_returns_queue_id_when_queued(
     assert payload["queue_id"] == 33
     assert payload["file_upload_id"] == 22
     assert payload["status"] == "queued"
+
+
+def test_create_data_import_rejects_insufficient_storage_for_bundle_size(
+    client: TestClient,
+    superuser_token_headers: dict[str, str],
+    db: Session,
+    monkeypatch,
+) -> None:
+    project = _create_project(db)
+    monkeypatch.setattr(settings, "STORAGE_MIN_FREE_PERCENT", 5.0)
+    # 100 GB total, 30 GB free -> 25 GB usable after 5% (5 GB) reserve.
+    # A 20 GB bundle needs ~41 GB peak (2x + 5%), so it must be rejected before upload.
+    monkeypatch.setattr(
+        "app.services.storage_service.shutil.disk_usage",
+        lambda _path: SimpleNamespace(total=100 * 1024**3, free=30 * 1024**3),
+    )
+    redis = FakeRedis()
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        rejected = client.post(
+            f"{settings.API_V1_STR}/data-imports",
+            headers=superuser_token_headers,
+            json={"project_id": project.project_id, "file_size_b": 20 * 1024**3},
+        )
+        allowed = client.post(
+            f"{settings.API_V1_STR}/data-imports",
+            headers=superuser_token_headers,
+            json={"project_id": project.project_id, "file_size_b": 10 * 1024**3},
+        )
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+    assert rejected.status_code == 507
+    assert "Insufficient disk space for collection bundle import" in rejected.json()["message"]
+    assert allowed.status_code == 200
+
+
+def test_create_data_import_rejects_when_free_space_below_reserve_without_size(
+    client: TestClient,
+    superuser_token_headers: dict[str, str],
+    db: Session,
+    monkeypatch,
+) -> None:
+    project = _create_project(db)
+    monkeypatch.setattr(settings, "STORAGE_MIN_FREE_PERCENT", 5.0)
+    monkeypatch.setattr(
+        "app.services.storage_service.shutil.disk_usage",
+        lambda _path: SimpleNamespace(total=100_000, free=4_999),
+    )
+    redis = FakeRedis()
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        response = client.post(
+            f"{settings.API_V1_STR}/data-imports",
+            headers=superuser_token_headers,
+            json={"project_id": project.project_id},
+        )
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+    assert response.status_code == 507
+
