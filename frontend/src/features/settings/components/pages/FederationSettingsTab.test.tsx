@@ -64,6 +64,33 @@ describe("FederationSettingsTab", () => {
         getSettings.mockResolvedValue({ code: 0, message: "success", data: baseSettings })
     })
 
+    it("explains child registration on Save focus", async () => {
+        render(<FederationSettingsTab />)
+        await screen.findByDisplayValue(baseSettings.host_url)
+        fireEvent.focus(screen.getByRole("button", { name: "Save" }))
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+            "Save settings, register this node with the hub, and refresh the map.",
+        )
+    })
+
+    it("updates Save help for an unsaved hub configuration without hiding Sync now", async () => {
+        render(<FederationSettingsTab />)
+        fireEvent.change(await screen.findByDisplayValue(baseSettings.host_url), { target: { value: "" } })
+        fireEvent.focus(screen.getByRole("button", { name: "Save" }))
+        expect(await screen.findByRole("tooltip")).toHaveTextContent("Save federation settings for this hub.")
+        expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument()
+    })
+
+    it("explains on hover that Sync now does not save edits", async () => {
+        render(<FederationSettingsTab />)
+        fireEvent.mouseEnter(await screen.findByRole("button", { name: "Sync now" }))
+        expect(await screen.findByRole("tooltip", {}, { timeout: 2500 })).toHaveTextContent(
+            "Refresh the map with the latest public node list from the hub without saving changes.",
+        )
+        expect(syncNodes).not.toHaveBeenCalled()
+        expect(updateSettings).not.toHaveBeenCalled()
+    })
+
     it("shows standard success toast and hides Sync now when saving a hub node", async () => {
         const hubSettings = { ...baseSettings, host_url: "" }
         getSettings.mockResolvedValueOnce({ code: 0, message: "success", data: hubSettings })

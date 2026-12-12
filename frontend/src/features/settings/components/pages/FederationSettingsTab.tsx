@@ -33,6 +33,9 @@ const FEDERATION_HELP = {
         "When on, this instance is listed for everyone on the hub's map and node list. When off, the hub still keeps a record but does not display it. Only name, location and aggregate counts are shared, never data, media or users.",
     secret:
         "Shared password between the hub and its child instances. It signs registration requests (and offline collection bundles) and is never sent over the network. Use the same value on every instance. Generating a new secret on the hub immediately blocks child registration and update requests until they receive the new value.",
+    saveChild: "Save settings, register this node with the hub, and refresh the map.",
+    saveHub: "Save federation settings for this hub.",
+    sync: "Refresh the map with the latest public node list from the hub without saving changes.",
 } as const
 
 function isChildNodeConfig(appUrl: string, hostUrl: string): boolean {
@@ -457,24 +460,32 @@ export function FederationSettingsTab() {
             ) : null}
 
             <div className="settings-form__actions">
-                <ESButton appearance="unstyled"
-                    type="button"
-                    className="settings-form__btn-primary"
-                    onClick={() => void handleSave()}
-                    disabled={saving || syncing}
+                <Tooltip
+                    title={isChildNodeConfig(form.app_url, form.host_url) ? FEDERATION_HELP.saveChild : FEDERATION_HELP.saveHub}
+                    trigger={["hover", "focus"]}
                 >
-                    {saving ? "Saving..." : "Save"}
-                </ESButton>
-                {savedIsChildNode ? (
                     <ESButton
                         appearance="unstyled"
                         type="button"
-                        className="settings-form__btn-secondary"
-                        onClick={() => void handleSync()}
+                        className="settings-form__btn-primary"
+                        onClick={() => void handleSave()}
                         disabled={saving || syncing}
                     >
-                        {syncing ? "Syncing..." : "Sync now"}
+                        {saving ? "Saving..." : "Save"}
                     </ESButton>
+                </Tooltip>
+                {savedIsChildNode ? (
+                    <Tooltip title={FEDERATION_HELP.sync} trigger={["hover", "focus"]}>
+                        <ESButton
+                            appearance="unstyled"
+                            type="button"
+                            className="settings-form__btn-secondary"
+                            onClick={() => void handleSync()}
+                            disabled={saving || syncing}
+                        >
+                            {syncing ? "Syncing..." : "Sync now"}
+                        </ESButton>
+                    </Tooltip>
                 ) : null}
                 <ESButton
                     appearance="unstyled"
