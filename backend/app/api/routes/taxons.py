@@ -207,7 +207,7 @@ def export_taxons(
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction"),
 ) -> Any:
     csv_content = taxon_service.export_taxons_csv(session, {}, order_by, order_dir)
-    return csv_response(csv_content, "taxons.csv")
+    return csv_response(csv_content, "taxa.csv")
 
 
 @router.post("/imports", response_model=ApiResponse[TaxonImportResponse], dependencies=[Depends(get_current_active_superuser)], summary="导入分类群 / Import Taxons")

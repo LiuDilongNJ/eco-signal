@@ -761,8 +761,8 @@ class TestTaxonAdminAPI:
         )
         assert r.status_code == 200
         assert r.headers.get("content-disposition") == (
-            'attachment; filename="taxons.csv"; '
-            "filename*=UTF-8''taxons.csv"
+            'attachment; filename="taxa.csv"; '
+            "filename*=UTF-8''taxa.csv"
         )
         rows = read_csv_rows(r.text)
         assert rows[0] == [
@@ -1247,8 +1247,8 @@ class TestTaxonAdminAPI:
         )
         assert r.status_code == 200
         assert r.headers.get("content-disposition") == (
-            'attachment; filename="taxons.csv"; '
-            "filename*=UTF-8''taxons.csv"
+            'attachment; filename="taxa.csv"; '
+            "filename*=UTF-8''taxa.csv"
         )
         rows = read_csv_rows(r.text)
         assert rows[0][0] == "taxon_id"
