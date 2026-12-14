@@ -1,5 +1,6 @@
 """Background collection bundle export tasks."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,14 +33,12 @@ def _delete_if_present(path: Path) -> None:
         path.unlink()
 
 
-async def export_collection_bundle(
-    ctx: dict[str, Any],
-    export_id: str,
+def _run_export_collection_bundle(
+    parsed_export_id: UUID,
     queue_id: int,
+    cancellation_token: CancellationToken | None,
 ) -> dict[str, Any]:
-    """Generate a complete collection bundle and persist its download metadata."""
-    cancellation_token: CancellationToken | None = ctx.get("cancellation_token")
-    parsed_export_id = UUID(export_id)
+    """Execute blocking collection bundle archive creation and DB persistence in a worker thread."""
     with Session(engine) as session:
         record = session.get(CollectionBundleExport, parsed_export_id)
         queue = session.get(Queue, queue_id)
@@ -111,7 +110,7 @@ async def export_collection_bundle(
             session.add(locked_queue)
             session.commit()
             return {
-                "export_id": export_id,
+                "export_id": str(parsed_export_id),
                 "queue_id": queue_id,
                 "filename": filename,
                 "counts": result["counts"],
@@ -147,5 +146,26 @@ async def export_collection_bundle(
                 record.completion_date = _now()
                 session.add(record)
                 session.commit()
-            logger.exception("Collection bundle export failed: export_id=%s", export_id)
+            logger.exception("Collection bundle export failed: export_id=%s", parsed_export_id)
             raise
+
+
+async def export_collection_bundle(
+    ctx: dict[str, Any],
+    export_id: str,
+    queue_id: int,
+) -> dict[str, Any]:
+    """Generate a complete collection bundle and persist its download metadata."""
+    cancellation_token: CancellationToken | None = ctx.get("cancellation_token")
+    parsed_export_id = UUID(export_id)
+    try:
+        return await asyncio.to_thread(
+            _run_export_collection_bundle,
+            parsed_export_id,
+            queue_id,
+            cancellation_token,
+        )
+    except asyncio.CancelledError:
+        if cancellation_token is not None:
+            cancellation_token.cancel()
+        raise

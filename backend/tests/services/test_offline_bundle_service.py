@@ -2145,4 +2145,106 @@ def test_copy_bundle_media_file_hard_links_same_fs_and_falls_back_on_exdev(
     assert fallback_created == [fallback_target]
 
 
+def test_import_collection_bundle_defer_cleanup_and_cleanup_error_safety(
+    db: Session,
+    monkeypatch,
+) -> None:
+    sound = SoundClassification(soundscape_component="Biophony", sound_type="Bird")
+    status = AnnotationReviewStatus(name="approved")
+    project = Project(
+        name=f"Defer {uuid.uuid4().hex[:6]}",
+        url=f"https://defer-{uuid.uuid4().hex[:6]}.example",
+        creator_id=1,
+    )
+    db.add_all([sound, status, project])
+    db.commit()
+    db.refresh(project)
+
+    uploader = db.get(User, 1)
+    assert uploader is not None
+
+    batch_id = str(uuid.uuid4())
+    relative_bundle_path = Path("tmp") / "pending" / str(uploader.user_id) / f"{batch_id}.zip"
+    bundle_path = Path(settings.MEDIA_ROOT) / relative_bundle_path
+    bundle_path.parent.mkdir(parents=True, exist_ok=True)
+    bundle_path.write_bytes(_build_bundle_bytes(sound_id=sound.sound_id, review_status_name=status.name))
+
+    file_upload = FileUpload(
+        batch_id=uuid.UUID(batch_id),
+        path=relative_bundle_path.as_posix(),
+        filename=f"{batch_id}.zip",
+        name=f"{batch_id}.zip",
+        directory=1,
+        uploader_id=uploader.user_id,
+        status=1,
+    )
+    db.add(file_upload)
+    db.commit()
+    db.refresh(file_upload)
+
+    result = offline_bundle_service.import_collection_bundle_from_file_upload(
+        db,
+        project_id=project.project_id,
+        file_upload=file_upload,
+        uploader=uploader,
+        batch_id=batch_id,
+        defer_cleanup=True,
+    )
+
+    extract_dir = offline_bundle_service._offline_import_temp_dir(batch_id)
+    assert bundle_path.exists()
+    assert extract_dir.exists()
+
+    offline_bundle_service.cleanup_offline_import_artifacts(
+        batch_id=batch_id,
+        zip_path=bundle_path,
+    )
+    assert not bundle_path.exists()
+    assert not extract_dir.exists()
+
+    # Post-commit cleanup OSError must not roll back or unlink imported media files.
+    imported_media = db.exec(
+        select(Media).join(MediaCollection).where(MediaCollection.collection_id == result.collection_id)
+    ).first()
+    assert imported_media is not None
+    media_file = Path(settings.MEDIA_ROOT) / "sounds" / str(result.collection_id) / str(imported_media.directory) / imported_media.filename
+    assert media_file.is_file()
+
+    batch_id_2 = str(uuid.uuid4())
+    relative_bundle_path_2 = Path("tmp") / "pending" / str(uploader.user_id) / f"{batch_id_2}.zip"
+    bundle_path_2 = Path(settings.MEDIA_ROOT) / relative_bundle_path_2
+    bundle_path_2.write_bytes(_build_bundle_bytes(sound_id=sound.sound_id, review_status_name=status.name))
+    file_upload_2 = FileUpload(
+        batch_id=uuid.UUID(batch_id_2),
+        path=relative_bundle_path_2.as_posix(),
+        filename=f"{batch_id_2}.zip",
+        name=f"{batch_id_2}.zip",
+        directory=1,
+        uploader_id=uploader.user_id,
+        status=1,
+    )
+    db.add(file_upload_2)
+    db.commit()
+    db.refresh(file_upload_2)
+
+    monkeypatch.setattr(
+        offline_bundle_service.shutil,
+        "rmtree",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("busy")),
+    )
+    result_2 = offline_bundle_service.import_collection_bundle_from_file_upload(
+        db,
+        project_id=project.project_id,
+        file_upload=file_upload_2,
+        uploader=uploader,
+        batch_id=batch_id_2,
+    )
+    imported_media_2 = db.exec(
+        select(Media).join(MediaCollection).where(MediaCollection.collection_id == result_2.collection_id)
+    ).first()
+    assert imported_media_2 is not None
+    media_file_2 = Path(settings.MEDIA_ROOT) / "sounds" / str(result_2.collection_id) / str(imported_media_2.directory) / imported_media_2.filename
+    assert media_file_2.is_file()
+
+
 

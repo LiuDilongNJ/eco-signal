@@ -4,6 +4,7 @@ import errno
 import hashlib
 import hmac
 import json
+import logging
 import os
 import shutil
 import stat
@@ -75,6 +76,8 @@ from app.services import permission_service
 from app.services.media_preview_service import generate_media_previews
 from app.services.storage_service import ensure_available_storage
 from app.services.upload_validation_service import validate_filename
+
+logger = logging.getLogger(__name__)
 
 BUNDLE_SCHEMA = "offline-bundle"
 SIGNATURE_ALGORITHM = "hmac-sha256"
@@ -848,6 +851,25 @@ def _offline_import_temp_dir(batch_id: str) -> Path:
     return media_root() / "tmp" / "offline-imports" / batch_id
 
 
+def cleanup_offline_import_artifacts(
+    *,
+    batch_id: str,
+    zip_path: Path | None = None,
+) -> None:
+    """Best-effort cleanup of uploaded bundle zip and temporary extraction directory."""
+    if zip_path is not None:
+        try:
+            zip_path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Failed to remove uploaded offline import zip: %s", zip_path, exc_info=True)
+    extract_root = _offline_import_temp_dir(batch_id)
+    if extract_root.exists():
+        try:
+            shutil.rmtree(extract_root)
+        except OSError:
+            logger.warning("Failed to remove offline import temp directory: %s", extract_root, exc_info=True)
+
+
 def _resolve_or_create_collection(
     session: Session,
     payload: dict[str, Any],
@@ -1510,6 +1532,7 @@ def import_collection_bundle_from_file_upload(
     batch_id: str,
     cancellation_token: CancellationToken | None = None,
     queue_id: int | None = None,
+    defer_cleanup: bool = False,
 ) -> DataImportSummary:
     project = session.get(Project, project_id)
     if project is None:
@@ -1543,6 +1566,7 @@ def import_collection_bundle_from_file_upload(
     if extract_root.exists():
         shutil.rmtree(extract_root)
     extract_root.mkdir(parents=True, exist_ok=True)
+    committed = False
 
     try:
         with archive:
@@ -1582,6 +1606,8 @@ def import_collection_bundle_from_file_upload(
             created_files=created_files,
             commit=queue_id is None,
         )
+        if queue_id is None:
+            committed = True
         result.signature_verified = signature_verified
         if not signature_verified:
             if manifest.get("signature_algorithm") == SIGNATURE_ALGORITHM:
@@ -1621,14 +1647,19 @@ def import_collection_bundle_from_file_upload(
             session.add(file_upload)
             session.add(queue)
             session.commit()
-        if zip_path.exists():
-            zip_path.unlink()
+            committed = True
+        if not defer_cleanup:
+            cleanup_offline_import_artifacts(batch_id=batch_id, zip_path=zip_path)
         return result
     except Exception:
-        session.rollback()
-        for target in reversed(created_files):
-            target.unlink(missing_ok=True)
+        if not committed:
+            session.rollback()
+            for target in reversed(created_files):
+                target.unlink(missing_ok=True)
         raise
     finally:
-        if extract_root.exists():
-            shutil.rmtree(extract_root)
+        if not (defer_cleanup and committed) and extract_root.exists():
+            try:
+                shutil.rmtree(extract_root)
+            except OSError:
+                logger.warning("Failed to remove offline import temp directory: %s", extract_root, exc_info=True)

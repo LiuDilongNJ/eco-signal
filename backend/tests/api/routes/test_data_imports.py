@@ -1,4 +1,6 @@
+import json
 import uuid
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -6,8 +8,10 @@ from sqlmodel import Session
 
 from app.api.deps import get_redis_client
 from app.core.config import settings
+from app.core.task_cancellation import TASK_CANCELLED_MESSAGE
+from app.enums import QueueStatus
 from app.main import app
-from app.models import Project
+from app.models import Project, Queue
 from app.repositories import user_repository
 from app.schemas import UserCreate
 from tests.utils.user import user_authentication_headers
@@ -268,4 +272,226 @@ def test_create_data_import_rejects_when_free_space_below_reserve_without_size(
         app.dependency_overrides.pop(get_redis_client, None)
 
     assert response.status_code == 507
+
+
+def test_get_data_import_reconciles_completed_queue_after_grace_window(
+    client: TestClient,
+    superuser_token_headers: dict[str, str],
+    db: Session,
+) -> None:
+    project = _create_project(db)
+    stop_time = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=10)
+    queue = Queue(
+        type="offline_import",
+        user_id=1,
+        total=1,
+        completed=1,
+        status=QueueStatus.COMPLETED,
+        stop_time=stop_time,
+    )
+    db.add(queue)
+    db.commit()
+    db.refresh(queue)
+
+    redis = FakeRedis()
+    batch_id = f"reconcile-{uuid.uuid4().hex[:8]}"
+    redis.store[f"offline-import:{batch_id}"] = json.dumps(
+        {
+            "batch_id": batch_id,
+            "project_id": project.project_id,
+            "uploader_id": 1,
+            "file_upload_id": 22,
+            "queue_id": queue.queue_id,
+            "status": "running",
+            "error": None,
+            "summary_json": None,
+            "cleanup_after": None,
+            "creation_date": "2026-12-11 12:30:00",
+            "update_date": "2026-12-11 12:37:00",
+        }
+    )
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        response = client.get(
+            f"{settings.API_V1_STR}/data-imports/{batch_id}",
+            headers=superuser_token_headers,
+        )
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+    expected_stop_time = stop_time.strftime("%Y-%m-%d %H:%M:%S")
+    assert response.status_code == 200
+    payload = response.json()["data"]
+    assert payload["status"] == "completed"
+    assert payload["error"] is None
+    assert payload["update_date"] == expected_stop_time
+    persisted = json.loads(redis.store[f"offline-import:{batch_id}"])
+    assert persisted["status"] == "completed"
+    assert persisted["update_date"] == expected_stop_time
+
+
+def test_get_data_import_waits_during_completed_grace_window(
+    client: TestClient,
+    superuser_token_headers: dict[str, str],
+    db: Session,
+) -> None:
+    project = _create_project(db)
+    queue = Queue(
+        type="offline_import",
+        user_id=1,
+        total=1,
+        completed=1,
+        status=QueueStatus.COMPLETED,
+        stop_time=datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1),
+    )
+    db.add(queue)
+    db.commit()
+    db.refresh(queue)
+
+    redis = FakeRedis()
+    batch_id = f"grace-{uuid.uuid4().hex[:8]}"
+    redis.store[f"offline-import:{batch_id}"] = json.dumps(
+        {
+            "batch_id": batch_id,
+            "project_id": project.project_id,
+            "uploader_id": 1,
+            "file_upload_id": 22,
+            "queue_id": queue.queue_id,
+            "status": "running",
+            "error": None,
+            "summary_json": None,
+            "cleanup_after": None,
+            "creation_date": "2026-12-11 12:30:00",
+            "update_date": "2026-12-11 12:37:00",
+        }
+    )
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        response = client.get(
+            f"{settings.API_V1_STR}/data-imports/{batch_id}",
+            headers=superuser_token_headers,
+        )
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+    assert response.status_code == 200
+    assert response.json()["data"]["status"] == "running"
+
+
+def test_get_data_import_reconciles_failed_and_cancelled_queue(
+    client: TestClient,
+    superuser_token_headers: dict[str, str],
+    db: Session,
+) -> None:
+    project = _create_project(db)
+    failed_queue = Queue(
+        type="offline_import",
+        user_id=1,
+        total=1,
+        completed=0,
+        status=QueueStatus.ERROR,
+        error="Archive extraction failed",
+    )
+    cancelled_queue = Queue(
+        type="offline_import",
+        user_id=1,
+        total=1,
+        completed=0,
+        status=QueueStatus.ERROR,
+        error=TASK_CANCELLED_MESSAGE,
+    )
+    db.add(failed_queue)
+    db.add(cancelled_queue)
+    db.commit()
+    db.refresh(failed_queue)
+    db.refresh(cancelled_queue)
+
+    redis = FakeRedis()
+    failed_batch = f"failed-{uuid.uuid4().hex[:8]}"
+    cancelled_batch = f"cancelled-{uuid.uuid4().hex[:8]}"
+    for batch_id, queue_id in ((failed_batch, failed_queue.queue_id), (cancelled_batch, cancelled_queue.queue_id)):
+        redis.store[f"offline-import:{batch_id}"] = json.dumps(
+            {
+                "batch_id": batch_id,
+                "project_id": project.project_id,
+                "uploader_id": 1,
+                "file_upload_id": 22,
+                "queue_id": queue_id,
+                "status": "running",
+                "error": None,
+                "summary_json": None,
+                "cleanup_after": None,
+                "creation_date": "2026-12-11 12:30:00",
+                "update_date": "2026-12-11 12:37:00",
+            }
+        )
+
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        failed_res = client.get(
+            f"{settings.API_V1_STR}/data-imports/{failed_batch}",
+            headers=superuser_token_headers,
+        )
+        cancelled_res = client.get(
+            f"{settings.API_V1_STR}/data-imports/{cancelled_batch}",
+            headers=superuser_token_headers,
+        )
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+    assert failed_res.status_code == 200
+    assert failed_res.json()["data"]["status"] == "failed"
+    assert failed_res.json()["data"]["error"] == "Archive extraction failed"
+
+    assert cancelled_res.status_code == 200
+    assert cancelled_res.json()["data"]["status"] == "cancelled"
+    assert cancelled_res.json()["data"]["error"] is None
+
+
+def test_get_data_import_ignores_non_offline_import_queue(
+    client: TestClient,
+    superuser_token_headers: dict[str, str],
+    db: Session,
+) -> None:
+    project = _create_project(db)
+    merge_queue = Queue(
+        type="file_upload",
+        user_id=1,
+        total=1,
+        completed=1,
+        status=QueueStatus.COMPLETED,
+        stop_time=datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=5),
+    )
+    db.add(merge_queue)
+    db.commit()
+    db.refresh(merge_queue)
+
+    redis = FakeRedis()
+    batch_id = f"merge-{uuid.uuid4().hex[:8]}"
+    redis.store[f"offline-import:{batch_id}"] = json.dumps(
+        {
+            "batch_id": batch_id,
+            "project_id": project.project_id,
+            "uploader_id": 1,
+            "file_upload_id": 22,
+            "queue_id": merge_queue.queue_id,
+            "status": "running",
+            "error": None,
+            "summary_json": None,
+            "cleanup_after": None,
+            "creation_date": "2026-12-11 12:30:00",
+            "update_date": "2026-12-11 12:37:00",
+        }
+    )
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    try:
+        response = client.get(
+            f"{settings.API_V1_STR}/data-imports/{batch_id}",
+            headers=superuser_token_headers,
+        )
+    finally:
+        app.dependency_overrides.pop(get_redis_client, None)
+
+    assert response.status_code == 200
+    assert response.json()["data"]["status"] == "running"
 

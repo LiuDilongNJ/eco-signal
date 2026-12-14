@@ -14,6 +14,7 @@ import {
 } from "@/components/ui"
 import { Download, FileArchive, Upload } from "lucide-react"
 
+import { ApiError } from "@/api/client"
 import {
     collectionBundleExportsApi,
     type CollectionBundleExport,
@@ -31,6 +32,9 @@ import "./styles/CollectionBundleDrawers.css"
 
 const CHUNK_SIZE = 5 * 1024 * 1024
 const COLLECTION_BUNDLE_DRAWER_WIDTH = 480
+const BASE_POLL_INTERVAL_MS = 2000
+const MAX_POLL_INTERVAL_MS = 10000
+const TERMINAL_POLL_HTTP_STATUSES = new Set([401, 403, 404])
 const TERMINAL_IMPORT_STATUSES = new Set(["completed", "failed", "cancelled"])
 const TERMINAL_EXPORT_STATUSES = new Set(["completed", "failed", "cancelled", "expired"])
 const COUNT_LABELS: Record<string, string> = {
@@ -172,6 +176,120 @@ function isAbortError(error: unknown): boolean {
     return error instanceof Error && error.name === "AbortError"
 }
 
+function isTerminalPollError(error: unknown): boolean {
+    return error instanceof ApiError && TERMINAL_POLL_HTTP_STATUSES.has(error.status)
+}
+
+function nextPollDelayMs(consecutiveFailures: number): number {
+    if (consecutiveFailures <= 0) return BASE_POLL_INTERVAL_MS
+    return Math.min(BASE_POLL_INTERVAL_MS * 2 ** consecutiveFailures, MAX_POLL_INTERVAL_MS)
+}
+
+interface UseResilientPollingOptions {
+    enabled: boolean
+    pollKey: string | null
+    pollOnce: (signal: AbortSignal) => Promise<boolean>
+    onRecovered?: () => void
+    onTransientError: (error: unknown) => void
+    onTerminalError: (error: unknown) => void
+}
+
+function useResilientPolling({
+    enabled,
+    pollKey,
+    pollOnce,
+    onRecovered,
+    onTransientError,
+    onTerminalError,
+}: UseResilientPollingOptions) {
+    const pollOnceRef = useRef(pollOnce)
+    const onRecoveredRef = useRef(onRecovered)
+    const onTransientErrorRef = useRef(onTransientError)
+    const onTerminalErrorRef = useRef(onTerminalError)
+
+    pollOnceRef.current = pollOnce
+    onRecoveredRef.current = onRecovered
+    onTransientErrorRef.current = onTransientError
+    onTerminalErrorRef.current = onTerminalError
+
+    useEffect(() => {
+        if (!enabled || !pollKey) return
+        let disposed = false
+        let settled = false
+        let inFlight = false
+        let consecutiveFailures = 0
+        let activeController: AbortController | null = null
+        let timer: ReturnType<typeof setTimeout> | undefined
+
+        const clearTimer = () => {
+            if (timer !== undefined) {
+                clearTimeout(timer)
+                timer = undefined
+            }
+        }
+
+        const schedulePoll = (delayMs: number) => {
+            clearTimer()
+            if (disposed || settled) return
+            timer = setTimeout(() => {
+                void poll()
+            }, delayMs)
+        }
+
+        const poll = async () => {
+            if (disposed || settled || inFlight) return
+            inFlight = true
+            const controller = new AbortController()
+            activeController = controller
+            try {
+                const isDone = await pollOnceRef.current(controller.signal)
+                if (disposed) return
+                consecutiveFailures = 0
+                onRecoveredRef.current?.()
+                if (isDone) {
+                    settled = true
+                    return
+                }
+                schedulePoll(BASE_POLL_INTERVAL_MS)
+            } catch (pollError: unknown) {
+                if (disposed || isAbortError(pollError)) return
+                if (isTerminalPollError(pollError)) {
+                    settled = true
+                    onTerminalErrorRef.current(pollError)
+                    return
+                }
+                consecutiveFailures += 1
+                onTransientErrorRef.current(pollError)
+                schedulePoll(nextPollDelayMs(consecutiveFailures))
+            } finally {
+                inFlight = false
+                if (activeController === controller) {
+                    activeController = null
+                }
+            }
+        }
+
+        const handleImmediateRefresh = () => {
+            if (disposed || settled || inFlight) return
+            if (document.visibilityState === "hidden") return
+            clearTimer()
+            void poll()
+        }
+
+        document.addEventListener("visibilitychange", handleImmediateRefresh)
+        window.addEventListener("online", handleImmediateRefresh)
+        void poll()
+
+        return () => {
+            disposed = true
+            clearTimer()
+            activeController?.abort()
+            document.removeEventListener("visibilitychange", handleImmediateRefresh)
+            window.removeEventListener("online", handleImmediateRefresh)
+        }
+    }, [enabled, pollKey])
+}
+
 interface ImportBundleDrawerProps {
     open: boolean
     projectId: number | null
@@ -191,14 +309,21 @@ export function ImportBundleDrawer({
     const [batchId, setBatchId] = useState<string | null>(null)
     const [status, setStatus] = useState<DataImportStatus | null>(null)
     const [error, setError] = useState<string | null>(null)
+    const [pollWarning, setPollWarning] = useState<string | null>(null)
+    const [pollTerminated, setPollTerminated] = useState(false)
     const [confirmOpen, setConfirmOpen] = useState(false)
     const completedBatchRef = useRef<string | null>(null)
+    const onImportedRef = useRef(onImported)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
     const openCycleRef = useRef(0)
     const isDark = useAppStore((state) => state.effectiveTheme === "dark")
     const drawerTheme = useAntdBrandConfig(isDark)
 
-    const isActive = uploading || (!!status && !TERMINAL_IMPORT_STATUSES.has(status.status))
+    onImportedRef.current = onImported
+
+    const isActive =
+        uploading ||
+        (!!batchId && !pollTerminated && (!status || !TERMINAL_IMPORT_STATUSES.has(status.status)))
 
     useEffect(() => {
         if (!open) return
@@ -210,41 +335,43 @@ export function ImportBundleDrawer({
         setBatchId(null)
         setStatus(null)
         setError(null)
+        setPollWarning(null)
+        setPollTerminated(false)
         setConfirmOpen(false)
         completedBatchRef.current = null
     }, [open])
 
-    useEffect(() => {
-        if (!batchId) return
-        const controller = new AbortController()
-        let timer: ReturnType<typeof setTimeout> | undefined
-
-        const poll = async () => {
-            try {
-                const response = await dataImportsApi.getStatus(batchId, controller.signal)
-                setStatus(response.data)
-                if (response.data.status === "completed") {
-                    if (completedBatchRef.current !== batchId) {
-                        completedBatchRef.current = batchId
-                        await onImported()
-                        message.success("Collection bundle imported successfully")
-                    }
-                    return
+    useResilientPolling({
+        enabled: open && !uploading,
+        pollKey: batchId,
+        pollOnce: async (signal) => {
+            if (!batchId) return true
+            const response = await dataImportsApi.getStatus(batchId, signal)
+            setStatus(response.data)
+            if (response.data.status === "completed") {
+                if (completedBatchRef.current !== batchId) {
+                    completedBatchRef.current = batchId
+                    await onImportedRef.current()
+                    message.success("Collection bundle imported successfully")
                 }
-                if (TERMINAL_IMPORT_STATUSES.has(response.data.status)) return
-                timer = setTimeout(poll, 2000)
-            } catch (pollError: unknown) {
-                if (isAbortError(pollError)) return
-                setError(errorMessage(pollError, "Failed to query import status"))
+                return true
             }
-        }
-
-        void poll()
-        return () => {
-            controller.abort()
-            if (timer) clearTimeout(timer)
-        }
-    }, [batchId, onImported])
+            return TERMINAL_IMPORT_STATUSES.has(response.data.status)
+        },
+        onRecovered: () => {
+            setPollWarning(null)
+            setPollTerminated(false)
+        },
+        onTransientError: (pollError) => {
+            const detail = errorMessage(pollError, "Network error")
+            setPollWarning(`Temporary connection issue (${detail}). Retrying automatically…`)
+        },
+        onTerminalError: (pollError) => {
+            setPollWarning(null)
+            setPollTerminated(true)
+            setError(errorMessage(pollError, "Failed to query import status"))
+        },
+    })
 
     const startImport = useCallback(async () => {
         if (!projectId) {
@@ -267,6 +394,8 @@ export function ImportBundleDrawer({
         setUploadProgress(0)
         setStatus(null)
         setError(null)
+        setPollWarning(null)
+        setPollTerminated(false)
         completedBatchRef.current = null
         try {
             const session = await dataImportsApi.create(projectId, file.size)
@@ -287,10 +416,9 @@ export function ImportBundleDrawer({
                     setUploadProgress(Math.round(((index + 1) / totalChunks) * 100))
                 }
             }
-            const response = await dataImportsApi.getStatus(nextBatchId)
-            if (isCurrentCycle()) setStatus(response.data)
         } catch (uploadError: unknown) {
             if (isCurrentCycle()) {
+                setBatchId(null)
                 setError(errorMessage(uploadError, "Failed to upload collection bundle"))
             }
         } finally {
@@ -306,6 +434,8 @@ export function ImportBundleDrawer({
         setBatchId(null)
         setStatus(null)
         setError(null)
+        setPollWarning(null)
+        setPollTerminated(false)
         setConfirmOpen(false)
     }
 
@@ -409,6 +539,8 @@ export function ImportBundleDrawer({
                         )}
                         {error || status?.error ? (
                             <Alert type="error" showIcon title={error || status?.error} />
+                        ) : pollWarning ? (
+                            <Alert type="warning" showIcon title={pollWarning} />
                         ) : null}
                         {summary && (
                             <>
@@ -521,6 +653,7 @@ export function ExportBundleDrawer({
     const [creating, setCreating] = useState(false)
     const [downloadingId, setDownloadingId] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
+    const [pollWarning, setPollWarning] = useState<string | null>(null)
     const openCycleRef = useRef(0)
     const isDark = useAppStore((state) => state.effectiveTheme === "dark")
     const drawerTheme = useAntdBrandConfig(isDark)
@@ -533,6 +666,7 @@ export function ExportBundleDrawer({
             setCreating(false)
             setDownloadingId(null)
             setError(null)
+            setPollWarning(null)
             setLoading(false)
             return
         }
@@ -540,6 +674,7 @@ export function ExportBundleDrawer({
         const openCycle = openCycleRef.current
         setLoading(true)
         setError(null)
+        setPollWarning(null)
 
         collectionBundleExportsApi
             .list(projectId, collection.collection_id)
@@ -565,36 +700,38 @@ export function ExportBundleDrawer({
             })
     }, [collection?.collection_id, open, projectId])
 
-    useEffect(() => {
-        if (!open || !activeId) return
-        const controller = new AbortController()
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const poll = async () => {
-            try {
-                const response = await collectionBundleExportsApi.get(activeId, controller.signal)
-                setExports((previous) => {
-                    const exists = previous.some((item) => item.export_id === activeId)
-                    return exists
-                        ? previous.map((item) => item.export_id === activeId ? response.data : item)
-                        : [response.data, ...previous]
-                })
-                if (!TERMINAL_EXPORT_STATUSES.has(response.data.status)) {
-                    timer = setTimeout(poll, 2000)
-                } else if (response.data.status === "completed") {
+    useResilientPolling({
+        enabled: open,
+        pollKey: activeId,
+        pollOnce: async (signal) => {
+            if (!activeId) return true
+            const response = await collectionBundleExportsApi.get(activeId, signal)
+            setExports((previous) => {
+                const exists = previous.some((item) => item.export_id === activeId)
+                return exists
+                    ? previous.map((item) => item.export_id === activeId ? response.data : item)
+                    : [response.data, ...previous]
+            })
+            if (TERMINAL_EXPORT_STATUSES.has(response.data.status)) {
+                if (response.data.status === "completed") {
                     message.success("Collection bundle is ready to download")
                 }
-            } catch (pollError: unknown) {
-                if (!isAbortError(pollError)) {
-                    setError(errorMessage(pollError, "Failed to query export status"))
-                }
+                return true
             }
-        }
-        void poll()
-        return () => {
-            controller.abort()
-            if (timer) clearTimeout(timer)
-        }
-    }, [activeId, open])
+            return false
+        },
+        onRecovered: () => {
+            setPollWarning(null)
+        },
+        onTransientError: (pollError) => {
+            const detail = errorMessage(pollError, "Network error")
+            setPollWarning(`Temporary connection issue (${detail}). Retrying automatically…`)
+        },
+        onTerminalError: (pollError) => {
+            setPollWarning(null)
+            setError(errorMessage(pollError, "Failed to query export status"))
+        },
+    })
 
     const selectedExports = useMemo(
         () => exports.filter((item) => item.collection_id === collection?.collection_id),
@@ -606,6 +743,7 @@ export function ExportBundleDrawer({
         const openCycle = openCycleRef.current
         setCreating(true)
         setError(null)
+        setPollWarning(null)
         try {
             const response = await collectionBundleExportsApi.create(
                 projectId,
@@ -686,6 +824,7 @@ export function ExportBundleDrawer({
                             </Descriptions>
                         )}
                         {error && <Alert type="error" showIcon title={error} />}
+                        {!error && pollWarning && <Alert type="warning" showIcon title={pollWarning} />}
                         <Divider />
                         <Typography.Title level={5} className="collection-bundle-drawer__section-title">
                             Recent exports

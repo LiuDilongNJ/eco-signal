@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { ApiError } from "@/api/client"
 
 import {
     collectionBundleExportsApi,
@@ -43,6 +45,71 @@ vi.mock("@/api/endpoints/collectionBundleExports", () => ({
 vi.mock("@/utils/download", () => ({
     downloadFileFromUrl: vi.fn(),
 }))
+
+function buildStatus(status: string, overrides: Partial<DataImportStatus> = {}): DataImportStatus {
+    return {
+        batch_id: "batch-poll",
+        project_id: 1,
+        uploader_id: 1,
+        file_upload_id: 1,
+        queue_id: 11,
+        status,
+        error: null,
+        summary_json:
+            status === "completed"
+                ? {
+                    project_id: 1,
+                    collection_id: 10,
+                    collection_uuid: "col-uuid-poll",
+                    signature_verified: true,
+                    checksum_verified: true,
+                    created_counts: {
+                        collections: 1,
+                        project_links: 1,
+                        sites: 0,
+                        site_links: 0,
+                        media: 0,
+                        audio: 0,
+                        photos: 0,
+                        media_files: 0,
+                        media_links: 0,
+                        previews: 0,
+                        annotations: 0,
+                        reviews: 0,
+                        labels: 0,
+                        label_links: 0,
+                    },
+                    skipped_counts: {
+                        collections: 0,
+                        project_links: 0,
+                        sites: 0,
+                        site_links: 0,
+                        media: 0,
+                        audio: 0,
+                        photos: 0,
+                        media_files: 0,
+                        media_links: 0,
+                        previews: 0,
+                        annotations: 0,
+                        reviews: 0,
+                        labels: 0,
+                        label_links: 0,
+                    },
+                    conflicts: [],
+                    warnings: [],
+                }
+                : null,
+        cleanup_after: null,
+        creation_date: "2026-12-11 12:30:00",
+        update_date: "2026-12-11 12:37:00",
+        ...overrides,
+    }
+}
+
+afterEach(() => {
+    vi.useRealTimers()
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+})
 
 describe("ImportCollectionBundleDrawer verification & skip alerts", () => {
     it("renders drawer and file selector", () => {
@@ -349,6 +416,243 @@ describe("ImportCollectionBundleDrawer verification & skip alerts", () => {
 
         overlay.remove()
     })
+
+    it("does not poll getStatus while chunk upload is still in progress", async () => {
+        const overlay = addOverlayRoot()
+        vi.mocked(dataImportsApi.create).mockReset()
+        vi.mocked(dataImportsApi.uploadChunk).mockReset()
+        vi.mocked(dataImportsApi.getStatus).mockReset()
+
+        let resolveChunk!: (value: unknown) => void
+        let resolveStatus!: (value: unknown) => void
+        vi.mocked(dataImportsApi.create).mockResolvedValueOnce({
+            data: { batch_id: "batch-upload" },
+        } as any)
+        vi.mocked(dataImportsApi.uploadChunk).mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveChunk = resolve
+            }) as any
+        )
+        vi.mocked(dataImportsApi.getStatus).mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveStatus = resolve
+            }) as any
+        )
+
+        render(
+            <MemoryRouter>
+                <ImportBundleDrawer
+                    open
+                    projectId={1}
+                    onClose={vi.fn()}
+                    onImported={vi.fn()}
+                />
+            </MemoryRouter>
+        )
+
+        const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+        const file = new File(["test-zip-content"], "upload.zip", { type: "application/zip" })
+        fireEvent.change(fileInput, { target: { files: [file] } })
+        fireEvent.click(screen.getByRole("button", { name: /^import$/i }))
+        fireEvent.click(screen.getByRole("button", { name: "Confirm & Import" }))
+
+        await waitFor(() => {
+            expect(dataImportsApi.uploadChunk).toHaveBeenCalledTimes(1)
+        })
+        expect(dataImportsApi.getStatus).not.toHaveBeenCalled()
+
+        await act(async () => {
+            resolveChunk({ data: {} })
+        })
+
+        // Keep Reset and Import disabled while waiting for the first getStatus response.
+        await waitFor(() => {
+            expect(dataImportsApi.getStatus).toHaveBeenCalledTimes(1)
+        })
+        expect(screen.getByRole("button", { name: /^import$/i })).toBeDisabled()
+        expect(screen.getByRole("button", { name: /^reset$/i })).toBeDisabled()
+
+        await act(async () => {
+            resolveStatus({ data: buildStatus("completed", { batch_id: "batch-upload" }) })
+        })
+
+        await waitFor(() => {
+            expect(screen.getByText("completed")).toBeInTheDocument()
+        })
+
+        overlay.remove()
+    })
+
+    it("retries transient polling errors with backoff and transitions to completed", async () => {
+        const overlay = addOverlayRoot()
+        vi.useFakeTimers()
+        vi.mocked(dataImportsApi.create).mockReset()
+        vi.mocked(dataImportsApi.uploadChunk).mockReset()
+        vi.mocked(dataImportsApi.getStatus).mockReset()
+
+        vi.mocked(dataImportsApi.create).mockResolvedValueOnce({
+            data: { batch_id: "batch-retry" },
+        } as any)
+        vi.mocked(dataImportsApi.uploadChunk).mockResolvedValue({ data: {} } as any)
+        vi.mocked(dataImportsApi.getStatus)
+            .mockResolvedValueOnce({ data: buildStatus("running", { batch_id: "batch-retry" }) } as any)
+            .mockRejectedValueOnce(new ApiError(502, "Bad Gateway"))
+            .mockResolvedValueOnce({ data: buildStatus("completed", { batch_id: "batch-retry" }) } as any)
+
+        const onImported = vi.fn()
+        render(
+            <MemoryRouter>
+                <ImportBundleDrawer
+                    open
+                    projectId={1}
+                    onClose={vi.fn()}
+                    onImported={onImported}
+                />
+            </MemoryRouter>
+        )
+
+        const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+        const file = new File(["test-zip-content"], "retry.zip", { type: "application/zip" })
+        fireEvent.change(fileInput, { target: { files: [file] } })
+        fireEvent.click(screen.getByRole("button", { name: /^import$/i }))
+        fireEvent.click(screen.getByRole("button", { name: "Confirm & Import" }))
+
+        await act(async () => {
+            await Promise.resolve()
+        })
+        expect(screen.getByText("running")).toBeInTheDocument()
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(2000)
+        })
+        expect(
+            screen.getByText(/Temporary connection issue \(API Error: 502 Bad Gateway\)\. Retrying automatically…/i)
+        ).toBeInTheDocument()
+
+        // First retry uses 4s exponential backoff (2s * 2^1)
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(4000)
+        })
+
+        expect(screen.getByText("completed")).toBeInTheDocument()
+        expect(screen.getByText("Federation Verified")).toBeInTheDocument()
+        expect(screen.queryByText(/Retrying automatically/i)).not.toBeInTheDocument()
+        expect(onImported).toHaveBeenCalledTimes(1)
+
+        overlay.remove()
+    })
+
+    it("stops polling on terminal HTTP error such as 404", async () => {
+        const overlay = addOverlayRoot()
+        vi.useFakeTimers()
+        vi.mocked(dataImportsApi.create).mockReset()
+        vi.mocked(dataImportsApi.uploadChunk).mockReset()
+        vi.mocked(dataImportsApi.getStatus).mockReset()
+
+        vi.mocked(dataImportsApi.create).mockResolvedValueOnce({
+            data: { batch_id: "batch-404" },
+        } as any)
+        vi.mocked(dataImportsApi.uploadChunk).mockResolvedValue({ data: {} } as any)
+        vi.mocked(dataImportsApi.getStatus).mockRejectedValueOnce(
+            new ApiError(404, "Not Found", { detail: "Data import not found" })
+        )
+
+        render(
+            <MemoryRouter>
+                <ImportBundleDrawer
+                    open
+                    projectId={1}
+                    onClose={vi.fn()}
+                    onImported={vi.fn()}
+                />
+            </MemoryRouter>
+        )
+
+        const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+        const file = new File(["test-zip-content"], "missing.zip", { type: "application/zip" })
+        fireEvent.change(fileInput, { target: { files: [file] } })
+        fireEvent.click(screen.getByRole("button", { name: /^import$/i }))
+        fireEvent.click(screen.getByRole("button", { name: "Confirm & Import" }))
+
+        await act(async () => {
+            await Promise.resolve()
+        })
+        expect(screen.getByText("Data import not found")).toBeInTheDocument()
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(20000)
+        })
+        expect(dataImportsApi.getStatus).toHaveBeenCalledTimes(1)
+
+        overlay.remove()
+    })
+
+    it("does not interrupt polling when onImported identity changes and refreshes on visibilitychange", async () => {
+        const overlay = addOverlayRoot()
+        vi.useFakeTimers()
+        vi.mocked(dataImportsApi.create).mockReset()
+        vi.mocked(dataImportsApi.uploadChunk).mockReset()
+        vi.mocked(dataImportsApi.getStatus).mockReset()
+
+        vi.mocked(dataImportsApi.create).mockResolvedValueOnce({
+            data: { batch_id: "batch-vis" },
+        } as any)
+        vi.mocked(dataImportsApi.uploadChunk).mockResolvedValue({ data: {} } as any)
+        vi.mocked(dataImportsApi.getStatus)
+            .mockResolvedValueOnce({ data: buildStatus("running", { batch_id: "batch-vis" }) } as any)
+            .mockResolvedValueOnce({ data: buildStatus("completed", { batch_id: "batch-vis" }) } as any)
+
+        const firstOnImported = vi.fn()
+        const secondOnImported = vi.fn()
+        const { rerender } = render(
+            <MemoryRouter>
+                <ImportBundleDrawer
+                    open
+                    projectId={1}
+                    onClose={vi.fn()}
+                    onImported={firstOnImported}
+                />
+            </MemoryRouter>
+        )
+
+        const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+        const file = new File(["test-zip-content"], "vis.zip", { type: "application/zip" })
+        fireEvent.change(fileInput, { target: { files: [file] } })
+        fireEvent.click(screen.getByRole("button", { name: /^import$/i }))
+        fireEvent.click(screen.getByRole("button", { name: "Confirm & Import" }))
+
+        await act(async () => {
+            await Promise.resolve()
+        })
+        expect(dataImportsApi.getStatus).toHaveBeenCalledTimes(1)
+
+        // Changing onImported prop must not restart polling.
+        rerender(
+            <MemoryRouter>
+                <ImportBundleDrawer
+                    open
+                    projectId={1}
+                    onClose={vi.fn()}
+                    onImported={secondOnImported}
+                />
+            </MemoryRouter>
+        )
+        expect(dataImportsApi.getStatus).toHaveBeenCalledTimes(1)
+
+        // Returning to visible tab immediately triggers status check without waiting 2s.
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+        await act(async () => {
+            fireEvent(document, new Event("visibilitychange"))
+            await Promise.resolve()
+        })
+
+        expect(dataImportsApi.getStatus).toHaveBeenCalledTimes(2)
+        expect(screen.getByText("completed")).toBeInTheDocument()
+        expect(firstOnImported).not.toHaveBeenCalled()
+        expect(secondOnImported).toHaveBeenCalledTimes(1)
+
+        overlay.remove()
+    })
 })
 
 describe("ExportBundleDrawer", () => {
@@ -604,6 +908,78 @@ describe("ExportBundleDrawer", () => {
                 screen.getByText(/Insufficient disk space for collection bundle export/i)
             ).toBeInTheDocument()
         })
+
+        overlay.remove()
+    })
+
+    it("retries transient polling errors in ExportBundleDrawer and transitions to completed", async () => {
+        const overlay = addOverlayRoot()
+        vi.useFakeTimers()
+        vi.mocked(collectionBundleExportsApi.list).mockReset()
+        vi.mocked(collectionBundleExportsApi.get).mockReset()
+
+        const runningExport: CollectionBundleExport = {
+            export_id: "export-retry-1",
+            project_id: 1,
+            collection_id: 10,
+            queue_id: 99,
+            status: "running",
+            filename: "collection-10.zip",
+            size_b: null,
+            counts: null,
+            warnings: null,
+            error: null,
+            creation_date: "2026-12-11 10:00:00",
+            completion_date: null,
+            expires_at: null,
+        }
+        const completedExport: CollectionBundleExport = {
+            ...runningExport,
+            status: "completed",
+            size_b: 2048,
+            counts: { sites: 1, media: 2 },
+            completion_date: "2026-12-11 10:02:00",
+            expires_at: "2026-12-12 10:02:00",
+        }
+
+        vi.mocked(collectionBundleExportsApi.list).mockResolvedValueOnce({
+            code: 200,
+            message: "Success",
+            data: [runningExport],
+        })
+        vi.mocked(collectionBundleExportsApi.get)
+            .mockRejectedValueOnce(new ApiError(503, "Service Unavailable"))
+            .mockResolvedValueOnce({
+                code: 200,
+                message: "Success",
+                data: completedExport,
+            })
+
+        render(
+            <MemoryRouter>
+                <ExportBundleDrawer
+                    open
+                    projectId={1}
+                    collection={{ collection_id: 10, name: "Retry Collection" }}
+                    onClose={vi.fn()}
+                />
+            </MemoryRouter>
+        )
+
+        await act(async () => {
+            await Promise.resolve()
+        })
+        expect(
+            screen.getByText(/Temporary connection issue \(API Error: 503 Service Unavailable\)\. Retrying automatically…/i)
+        ).toBeInTheDocument()
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(4000)
+        })
+
+        expect(screen.getByText("completed")).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: /download/i })).toBeInTheDocument()
+        expect(screen.queryByText(/Retrying automatically/i)).not.toBeInTheDocument()
 
         overlay.remove()
     })

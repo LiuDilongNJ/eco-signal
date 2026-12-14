@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -122,17 +123,21 @@ async def merge_file_chunks(
             if data_import is None:
                 raise RuntimeError("Chunk merge task is only available for offline imports")
             logger.info(f"Merging import bundle for {filename} (batch: {batch_id})")
-            with pending_lock(file_service.base_dir / "tmp" / "pending" / str(user_id) / filename):
-                merged_path = file_service.merge_and_validate_chunks(
-                    filename=filename,
-                    user_id=user_id,
-                    batch_id=batch_id,
-                    media_type="zip",
-                )
-                # Update FileUpload record with actual path and status
-                file_upload.path = str(normalize_media_relative_path(merged_path))
-                file_upload.status = 1  # pending (ready for processing)
-                session.commit()
+
+            def _merge_chunks() -> Path:
+                with pending_lock(file_service.base_dir / "tmp" / "pending" / str(user_id) / filename):
+                    return file_service.merge_and_validate_chunks(
+                        filename=filename,
+                        user_id=user_id,
+                        batch_id=batch_id,
+                        media_type="zip",
+                    )
+
+            merged_path = await asyncio.to_thread(_merge_chunks)
+            # Update FileUpload record with actual path and status
+            file_upload.path = str(normalize_media_relative_path(merged_path))
+            file_upload.status = 1  # pending (ready for processing)
+            session.commit()
 
             if cancellation_token is not None:
                 cancellation_token.raise_if_cancelled()
