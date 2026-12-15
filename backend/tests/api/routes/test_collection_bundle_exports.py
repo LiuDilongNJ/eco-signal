@@ -18,6 +18,7 @@ from app.models import (
     Project,
     ProjectCollection,
     Queue,
+    Role,
     UserPermission,
 )
 from app.repositories import user_repository
@@ -212,14 +213,14 @@ def test_create_collection_bundle_export_rejects_project_mismatch(
     assert response.json()["message"] == "collection_id does not belong to the given project_id"
 
 
-def test_create_collection_bundle_export_requires_project_write(
+def test_create_collection_bundle_export_requires_admin_even_with_project_write(
     client: TestClient,
     db: Session,
 ) -> None:
     project, collection = _seed_scope(db)
-    headers = _create_user_headers(db, client)
+    headers = _create_user_headers(db, client, project_id=project.project_id)
 
-    response = client.post(
+    create_resp = client.post(
         f"{settings.API_V1_STR}/collection-bundle-exports",
         headers=headers,
         json={
@@ -227,40 +228,48 @@ def test_create_collection_bundle_export_requires_project_write(
             "collection_id": collection.collection_id,
         },
     )
+    list_resp = client.get(
+        f"{settings.API_V1_STR}/collection-bundle-exports",
+        headers=headers,
+        params={"project_id": project.project_id},
+    )
 
-    assert response.status_code == 403
+    assert create_resp.status_code == 403
+    assert list_resp.status_code == 403
 
 
-def test_collection_bundle_export_rejects_other_user(
+def test_collection_bundle_export_rejects_non_admin_read_and_download(
     client: TestClient,
     db: Session,
+    tmp_path: Path,
+    monkeypatch,
 ) -> None:
     project, collection = _seed_scope(db)
-    owner_headers = _create_user_headers(db, client, project_id=project.project_id)
-    other_headers = _create_user_headers(db, client, project_id=project.project_id)
-    publisher = FakePublisher()
-
-    async def override_publisher():
-        yield publisher
-
-    app.dependency_overrides[get_task_publisher] = override_publisher
-    try:
-        created = client.post(
-            f"{settings.API_V1_STR}/collection-bundle-exports",
-            headers=owner_headers,
-            json={
-                "project_id": project.project_id,
-                "collection_id": collection.collection_id,
-            },
-        )
-    finally:
-        app.dependency_overrides.pop(get_task_publisher, None)
-
-    response = client.get(
-        f"{settings.API_V1_STR}/collection-bundle-exports/{created.json()['data']['export_id']}",
-        headers=other_headers,
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    record = _seed_completed_export(
+        db,
+        tmp_path,
+        project_id=project.project_id,
+        collection_id=collection.collection_id,
     )
-    assert response.status_code == 403
+    non_admin_headers = _create_user_headers(db, client, project_id=project.project_id)
+
+    get_resp = client.get(
+        f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}",
+        headers=non_admin_headers,
+    )
+    ticket_resp = client.post(
+        f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/download-tickets",
+        headers=non_admin_headers,
+    )
+    file_resp = client.get(
+        f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/file",
+        headers=non_admin_headers,
+    )
+
+    assert get_resp.status_code == 403
+    assert ticket_resp.status_code == 403
+    assert file_resp.status_code == 403
 
 
 def test_collection_bundle_export_download(
@@ -546,26 +555,24 @@ def test_collection_bundle_export_download_ticket_permission_and_revocation(
     project, collection = _seed_scope(db)
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
     password = "testpassword123"
-    owner = user_repository.create(
+    admin_role = db.exec(select(Role).where(Role.code == "administrator")).one()
+    user_role = db.exec(select(Role).where(Role.name == "User")).one()
+    admin_user = user_repository.create(
         session=db,
         obj_in=UserCreate(
             username=random_lower_string()[:20],
-            name="Owner User",
+            name="Admin Exporter",
             email=random_email(),
             password=password,
         ),
     )
-    permission = db.exec(select(Permission).where(Permission.name == "project:write")).one()
-    grant = UserPermission(
-        user_id=owner.user_id,
-        project_id=project.project_id,
-        permission_id=permission.permission_id,
-    )
-    db.add(grant)
+    admin_user.role_id = admin_role.role_id
+    db.add(admin_user)
     db.commit()
-    owner_headers = user_authentication_headers(
+    db.refresh(admin_user)
+    admin_headers = user_authentication_headers(
         client=client,
-        username=owner.username,
+        username=admin_user.username,
         password=password,
     )
     other_headers = _create_user_headers(db, client, project_id=project.project_id)
@@ -575,7 +582,7 @@ def test_collection_bundle_export_download_ticket_permission_and_revocation(
         tmp_path,
         project_id=project.project_id,
         collection_id=collection.collection_id,
-        user_id=owner.user_id,
+        user_id=admin_user.user_id,
     )
     redis = FakeRedis()
     app.dependency_overrides[get_redis_client] = _override_redis(redis)
@@ -586,15 +593,16 @@ def test_collection_bundle_export_download_ticket_permission_and_revocation(
         )
         assert other_ticket.status_code == 403
 
-        owner_ticket = client.post(
+        admin_ticket = client.post(
             f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/download-tickets",
-            headers=owner_headers,
+            headers=admin_headers,
         )
-        assert owner_ticket.status_code == 200
-        ticket = owner_ticket.json()["data"]["ticket"]
+        assert admin_ticket.status_code == 200
+        ticket = admin_ticket.json()["data"]["ticket"]
 
-        # Revoke project:write and verify the previously minted ticket is immediately rejected.
-        db.delete(grant)
+        # Demote user from administrator and verify the previously minted ticket is immediately rejected.
+        admin_user.role_id = user_role.role_id
+        db.add(admin_user)
         db.commit()
         revoked_download = client.get(
             f"{settings.API_V1_STR}/collection-bundle-exports/{record.export_id}/file",

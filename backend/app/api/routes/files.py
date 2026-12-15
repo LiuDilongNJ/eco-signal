@@ -173,6 +173,11 @@ async def upload_chunk(
 
     data_import = await data_import_service.get_context(redis, batch_id)
     if data_import is not None:
+        if not permission_service.is_admin(current_user):
+            raise HTTPException(
+                status_code=403,
+                detail="The user doesn't have enough privileges",
+            )
         if not filename.lower().endswith(".zip"):
             raise HTTPException(
                 status_code=400,

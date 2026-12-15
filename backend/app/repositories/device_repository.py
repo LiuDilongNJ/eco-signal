@@ -1,4 +1,5 @@
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, func, select
@@ -737,3 +738,52 @@ def get_sensors_by_ids(session: Session, sensor_ids: list[int]) -> list[Sensor]:
     if not sensor_ids:
         return []
     return list(session.exec(select(Sensor).where(Sensor.sensor_id.in_(sensor_ids))).all())
+
+
+def get_map_by_uuids(
+    session: Session,
+    model: type[Sensor] | type[Recorder] | type[Microphone] | type[Camera] | type[Lens],
+    uuids: set[UUID],
+) -> dict[UUID, Any]:
+    if not uuids:
+        return {}
+    result: dict[UUID, Any] = {}
+    uuid_list = list(uuids)
+    for i in range(0, len(uuid_list), 10_000):
+        batch = uuid_list[i : i + 10_000]
+        for row in session.exec(select(model).where(model.uuid.in_(batch))).all():
+            result[row.uuid] = row
+    return result
+
+
+def find_sensor_by_device_combination(
+    session: Session,
+    *,
+    sensor_type: str,
+    recorder_id: int | None,
+    microphone_id: int | None,
+    camera_id: int | None,
+    lens_id: int | None,
+    serial_number: str | None = None,
+) -> Sensor | None:
+    normalized_serial = (serial_number.strip() or None) if isinstance(serial_number, str) else None
+    normalized_col = func.nullif(func.btrim(Sensor.serial_number), "")
+    conditions = [
+        Sensor.sensor_type == sensor_type,
+        Sensor.recorder_id.is_(None) if recorder_id is None else Sensor.recorder_id == recorder_id,
+        Sensor.microphone_id.is_(None) if microphone_id is None else Sensor.microphone_id == microphone_id,
+        Sensor.camera_id.is_(None) if camera_id is None else Sensor.camera_id == camera_id,
+        Sensor.lens_id.is_(None) if lens_id is None else Sensor.lens_id == lens_id,
+        normalized_col.is_(None) if normalized_serial is None else normalized_col == normalized_serial,
+    ]
+    return session.exec(
+        select(Sensor).where(*conditions).order_by(Sensor.sensor_id.asc())
+    ).first()
+
+
+def get_all_licenses_by_name_ci(session: Session) -> dict[str, int]:
+    result: dict[str, int] = {}
+    for lic in session.exec(select(License).order_by(License.license_id.asc())).all():
+        if lic.name and lic.name.strip():
+            result.setdefault(lic.name.strip().casefold(), lic.license_id)
+    return result

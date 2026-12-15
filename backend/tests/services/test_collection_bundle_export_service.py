@@ -59,7 +59,7 @@ async def test_create_export_marks_queue_and_record_failed_when_publish_fails() 
     assert record.error == "broker unavailable"
 
 
-def test_list_exports_filters_expired_records_and_scopes_non_admin(monkeypatch) -> None:
+def test_list_exports_filters_expired_records(monkeypatch) -> None:
     active = _record(status="queued")
     expired = _record(
         status="completed",
@@ -73,19 +73,16 @@ def test_list_exports_filters_expired_records_and_scopes_non_admin(monkeypatch) 
         "collection_bundle_export_repository",
         repository,
     )
-    user = User(user_id=8, username="reader", name="Reader", email="reader@example.com")
 
     result = collection_bundle_export_service.list_exports(
         session,
         project_id=10,
         collection_id=20,
-        current_user=user,
-        is_admin=False,
     )
 
     assert [item.export_id for item in result] == [active.export_id]
     repository.list_recent.assert_called_once_with(
-        session, project_id=10, collection_id=20, user_id=8
+        session, project_id=10, collection_id=20
     )
     assert expired.status == "expired"
 

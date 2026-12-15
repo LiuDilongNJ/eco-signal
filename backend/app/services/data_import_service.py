@@ -19,7 +19,6 @@ from app.schemas.data_import import (
     DataImportCreateResponse,
     DataImportStatusResponse,
 )
-from app.services import permission_service
 from app.services.storage_service import (
     ensure_available_storage,
     estimate_offline_import_required_bytes,
@@ -63,18 +62,6 @@ class DataImportService:
         if project is None:
             raise HTTPException(status_code=404, detail="Project not found")
 
-        if not permission_service.has_resource_permission(
-            session,
-            current_user,
-            "project",
-            "write",
-            project_id=payload.project_id,
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="No project:write permission on target project",
-            )
-
         required_bytes = (
             estimate_offline_import_required_bytes(payload.file_size_b)
             if payload.file_size_b is not None
@@ -113,22 +100,11 @@ class DataImportService:
         self,
         session: Session,
         redis: Redis,
-        current_user: User,
         batch_id: str,
     ) -> DataImportStatusResponse:
         context = await self.get_context(redis, batch_id)
         if context is None:
             raise HTTPException(status_code=404, detail="Data import not found")
-
-        can_manage_project = permission_service.has_resource_permission(
-            session,
-            current_user,
-            "project",
-            "write",
-            project_id=context["project_id"],
-        )
-        if not permission_service.is_admin(current_user) and current_user.user_id != context["uploader_id"] and not can_manage_project:
-            raise HTTPException(status_code=403, detail="Access denied")
 
         context = await self._reconcile_with_queue(session, redis, batch_id, context)
         return DataImportStatusResponse(**context)

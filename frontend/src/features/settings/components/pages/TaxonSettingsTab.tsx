@@ -46,6 +46,7 @@ import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
 
 const COLUMNS: ColumnDef[] = [
     { key: "taxon_id", label: "ID", type: "number", width: "96px", sortable: true, filterable: true, ellipsis: false },
+    { key: "col_id", label: "COL ID", type: "text", width: "140px", sortable: false, filterable: false, ellipsis: false },
     {
         key: "cached_scientific_name",
         label: "Scientific name",
@@ -287,6 +288,7 @@ export function TaxonSettingsTab() {
             rows: list.map((r) => ({
                 taxon_id: r.taxon_id,
                 id: r.taxon_id,
+                col_id: r.col_species_id ?? r.col_genus_id ?? r.col_family_id ?? r.col_order_id ?? r.col_class_id ?? "",
                 cached_scientific_name: r.cached_scientific_name ?? "",
                 cached_common_name: r.cached_common_name ?? "",
                 col_species_name: r.col_species_name ?? "",

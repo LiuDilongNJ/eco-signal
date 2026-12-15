@@ -300,7 +300,7 @@ def collection_capabilities(
         edit=admin or writable,
         delete=admin or project_writable,
         set_taxons=admin or writable,
-        export_bundle=admin or project_writable,
+        export_bundle=admin,
     )
 
 

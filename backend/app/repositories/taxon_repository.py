@@ -85,6 +85,17 @@ def _hierarchy_remote_name_column(rank: str) -> str:
     return _RANK_COLUMN_MAP[rank][1]  # type: ignore[index]
 
 
+def _stored_lowest_col_id():
+    return case(
+        (Taxon.col_species_id.is_not(None), Taxon.col_species_id),
+        (Taxon.col_genus_id.is_not(None), Taxon.col_genus_id),
+        (Taxon.col_family_id.is_not(None), Taxon.col_family_id),
+        (Taxon.col_order_id.is_not(None), Taxon.col_order_id),
+        (Taxon.col_class_id.is_not(None), Taxon.col_class_id),
+        else_=None,
+    )
+
+
 _OPTION_CACHE_TTL_SECONDS = 300
 _option_cache: dict[tuple[Any, ...], tuple[float, list[dict[str, str]], int]] = {}
 
@@ -920,14 +931,7 @@ class TaxonRepository:
         return self._enrich_taxons([taxon])[0]
 
     def has_lowest_col_id(self, session: Session, lowest_col_id: str, exclude_id: int | None = None) -> bool:
-        stored_lowest_id = case(
-            (Taxon.col_species_id.is_not(None), Taxon.col_species_id),
-            (Taxon.col_genus_id.is_not(None), Taxon.col_genus_id),
-            (Taxon.col_family_id.is_not(None), Taxon.col_family_id),
-            (Taxon.col_order_id.is_not(None), Taxon.col_order_id),
-            (Taxon.col_class_id.is_not(None), Taxon.col_class_id),
-            else_=None,
-        )
+        stored_lowest_id = _stored_lowest_col_id()
         stmt = select(func.count()).select_from(Taxon).where(
             func.lower(stored_lowest_id) == lowest_col_id.casefold()
         )
@@ -935,20 +939,62 @@ class TaxonRepository:
             stmt = stmt.where(Taxon.taxon_id != exclude_id)
         return session.exec(stmt).one() > 0
 
+    def get_map_by_lowest_col_ids(
+        self,
+        session: Session,
+        lowest_col_ids: set[str],
+    ) -> dict[str, Taxon]:
+        """Return {casefolded_lowest_col_id: Taxon} using batched queries."""
+        normalized = {value.strip().casefold() for value in lowest_col_ids if value.strip()}
+        if not normalized:
+            return {}
+        stored_lowest_id = _stored_lowest_col_id()
+        result: dict[str, Taxon] = {}
+        for batch in itertools.batched(sorted(normalized), _IMPORT_IN_CLAUSE_BATCH):
+            stmt = (
+                select(Taxon)
+                .where(func.lower(stored_lowest_id).in_(batch))
+                .order_by(Taxon.taxon_id.asc())
+            )
+            for taxon in session.exec(stmt).all():
+                for field in ("col_species_id", "col_genus_id", "col_family_id", "col_order_id", "col_class_id"):
+                    val = getattr(taxon, field)
+                    if val:
+                        result.setdefault(val.casefold(), taxon)
+                        break
+        return result
+
+    def get_custom_map_by_scientific_names(
+        self,
+        session: Session,
+        names: set[str],
+    ) -> dict[str, Taxon]:
+        """Return {casefolded_scientific_name: Taxon} for custom taxa using batched queries."""
+        normalized = {value.strip().casefold() for value in names if value.strip()}
+        if not normalized:
+            return {}
+        result: dict[str, Taxon] = {}
+        for batch in itertools.batched(sorted(normalized), _IMPORT_IN_CLAUSE_BATCH):
+            stmt = (
+                select(Taxon)
+                .where(
+                    func.lower(Taxon.taxonomy_source) == "custom",
+                    func.lower(Taxon.cached_scientific_name).in_(batch),
+                )
+                .order_by(Taxon.taxon_id.asc())
+            )
+            for taxon in session.exec(stmt).all():
+                if taxon.cached_scientific_name:
+                    result.setdefault(taxon.cached_scientific_name.strip().casefold(), taxon)
+        return result
+
     def get_existing_lowest_col_ids(self, session: Session, ids: set[str]) -> set[str]:
         """Return the subset of (casefolded) lowest COL ids already stored, in one query."""
         found: set[str] = set()
         normalized = {value.casefold() for value in ids}
         if not normalized:
             return found
-        stored_lowest_id = case(
-            (Taxon.col_species_id.is_not(None), Taxon.col_species_id),
-            (Taxon.col_genus_id.is_not(None), Taxon.col_genus_id),
-            (Taxon.col_family_id.is_not(None), Taxon.col_family_id),
-            (Taxon.col_order_id.is_not(None), Taxon.col_order_id),
-            (Taxon.col_class_id.is_not(None), Taxon.col_class_id),
-            else_=None,
-        )
+        stored_lowest_id = _stored_lowest_col_id()
         for batch in itertools.batched(sorted(normalized), _IMPORT_IN_CLAUSE_BATCH):
             stmt = select(func.lower(stored_lowest_id)).select_from(Taxon).where(
                 func.lower(stored_lowest_id).in_(batch)

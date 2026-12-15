@@ -41,17 +41,22 @@ from app.models import (
     AnnotationReview,
     AnnotationReviewStatus,
     AudioSetting,
+    Camera,
     Collection,
     FileUpload,
+    IucnGet,
     Label,
     LabelMedia,
+    Lens,
     License,
     Media,
     MediaCollection,
+    Microphone,
     PhotoSetting,
     Project,
     ProjectCollection,
     Queue,
+    Recorder,
     Sensor,
     Setting,
     Site,
@@ -61,6 +66,10 @@ from app.models import (
     Taxon,
     User,
 )
+from app.repositories import device_repository
+from app.repositories.label_repository import label_repository
+from app.repositories.taxon_repository import taxon_repository
+from app.repositories.user_repository import user_repository
 from app.schemas.data_import import (
     DataImportSummary,
     DataImportWarning,
@@ -69,9 +78,10 @@ from app.schemas.offline_bundle import (
     OfflineBundleManifest,
     OfflineBundlePayloads,
     OfflineMediaPayload,
+    OfflineSensorPayload,
+    OfflineTaxonPayload,
 )
 from app.services.annotation_service import _normalize_annotation_fields
-from app.repositories.label_repository import label_repository
 from app.services import permission_service
 from app.services.media_preview_service import generate_media_previews
 from app.services.storage_service import ensure_available_storage
@@ -260,6 +270,97 @@ def _label_assignment_payload(label_media: LabelMedia) -> dict[str, Any]:
     }
 
 
+def _taxon_payload(taxon: Taxon) -> dict[str, Any]:
+    return {
+        "taxon_id": taxon.taxon_id,
+        "col_species_id": taxon.col_species_id,
+        "col_genus_id": taxon.col_genus_id,
+        "col_family_id": taxon.col_family_id,
+        "col_order_id": taxon.col_order_id,
+        "col_class_id": taxon.col_class_id,
+        "cached_scientific_name": taxon.cached_scientific_name,
+        "cached_common_name": taxon.cached_common_name,
+        "taxonomy_source": taxon.taxonomy_source,
+    }
+
+
+def _recorder_payload(recorder: Recorder | None) -> dict[str, Any] | None:
+    if recorder is None:
+        return None
+    return {
+        "uuid": str(recorder.uuid),
+        "name": recorder.name,
+        "version": recorder.version,
+        "brand": recorder.brand,
+    }
+
+
+def _microphone_payload(microphone: Microphone | None) -> dict[str, Any] | None:
+    if microphone is None:
+        return None
+    return {
+        "uuid": str(microphone.uuid),
+        "name": microphone.name,
+        "microphone_element": microphone.microphone_element,
+        "sensitivity": microphone.sensitivity,
+        "signal_to_noise_ratio": microphone.signal_to_noise_ratio,
+    }
+
+
+def _camera_payload(camera: Camera | None) -> dict[str, Any] | None:
+    if camera is None:
+        return None
+    return {
+        "uuid": str(camera.uuid),
+        "name": camera.name,
+        "version": camera.version,
+        "brand": camera.brand,
+    }
+
+
+def _lens_payload(lens: Lens | None) -> dict[str, Any] | None:
+    if lens is None:
+        return None
+    return {
+        "uuid": str(lens.uuid),
+        "name": lens.name,
+        "focal_length": lens.focal_length,
+        "max_aperture": lens.max_aperture,
+        "brand": lens.brand,
+    }
+
+
+def _sensor_payload(sensor: Sensor) -> dict[str, Any]:
+    return {
+        "sensor_id": sensor.sensor_id,
+        "uuid": str(sensor.uuid),
+        "name": sensor.name,
+        "sensor_type": sensor.sensor_type,
+        "description": sensor.description,
+        "serial_number": sensor.serial_number,
+        "recorder": _recorder_payload(sensor.recorder),
+        "microphone": _microphone_payload(sensor.microphone),
+        "camera": _camera_payload(sensor.camera),
+        "lens": _lens_payload(sensor.lens),
+    }
+
+
+def _user_payload(user: User) -> dict[str, Any]:
+    return {
+        "user_id": user.user_id,
+        "username": user.username,
+        "email": user.email,
+    }
+
+
+def _sound_classification_payload(sound: SoundClassification) -> dict[str, Any]:
+    return {
+        "sound_id": sound.sound_id,
+        "soundscape_component": sound.soundscape_component,
+        "sound_type": sound.sound_type,
+    }
+
+
 def _resolve_media_source(session: Session, media: Media) -> Path:
     """Resolve the single physical media file for bundle export and duplicate checks.
 
@@ -392,7 +493,7 @@ def _media_payload(media: Media, source: Path | None = None) -> dict[str, Any]:
         "uploader_id": media.uploader_id,
         "creator_id": media.creator_id,
         "site_uuid": str(media.site.uuid) if media.site else None,
-        "license_id": media.license_id,
+        "license_name": media.license.name if media.license else None,
         "sensor_id": media.sensor_id,
         "audio_setting": audio_setting,
         "photo_setting": photo_setting,
@@ -458,6 +559,7 @@ def export_collection_bundle(
             selectinload(Media.audio_setting),
             selectinload(Media.photo_setting),
             selectinload(Media.site),
+            selectinload(Media.license),
         )
     )
     site_statement = (
@@ -497,11 +599,23 @@ def export_collection_bundle(
         bundle_root = Path(temp_dir)
         data_dir = bundle_root / "data"
 
+        referenced_user_ids: set[int] = set()
+        referenced_sensor_ids: set[int] = set()
+        referenced_taxon_ids: set[int] = set()
+        referenced_sound_ids: set[int] = set()
+
+        if collection.creator_id is not None:
+            referenced_user_ids.add(collection.creator_id)
+
         _write_json(data_dir / "collection.json", _collection_payload(collection))
-        site_count = _write_json_array(
-            data_dir / "sites.json",
-            (_site_payload(site) for site in _iter_query(session, site_statement)),
-        )
+
+        def site_payloads():
+            for site in _iter_query(session, site_statement):
+                if site.creator_id is not None:
+                    referenced_user_ids.add(site.creator_id)
+                yield _site_payload(site)
+
+        site_count = _write_json_array(data_dir / "sites.json", site_payloads())
 
         media_type_counts = {"audio": 0, "photo": 0}
         media_file_count = 0
@@ -522,6 +636,12 @@ def export_collection_bundle(
                         status_code=409,
                         detail=f"Media {media.uuid} cannot be exported: {exc.errors(include_url=False)}",
                     ) from exc
+                if media.uploader_id is not None:
+                    referenced_user_ids.add(media.uploader_id)
+                if media.creator_id is not None:
+                    referenced_user_ids.add(media.creator_id)
+                if media.sensor_id is not None:
+                    referenced_sensor_ids.add(media.sensor_id)
                 if source is not None:
                     media_archive_entries.append(
                         (str(payload["bundle_path"]), source, str(payload["bundle_sha256"]))
@@ -532,17 +652,119 @@ def export_collection_bundle(
                 yield payload
 
         media_count = _write_json_array(data_dir / "media.json", media_payloads())
-        annotation_count = _write_json_array(
-            data_dir / "annotations.json",
-            (_annotation_payload(item) for item in _iter_query(session, annotation_statement)),
+
+        def annotation_payloads():
+            for item in _iter_query(session, annotation_statement):
+                if item.creator_id is not None:
+                    referenced_user_ids.add(item.creator_id)
+                if item.taxon_id is not None:
+                    referenced_taxon_ids.add(item.taxon_id)
+                if item.sound_id is not None:
+                    referenced_sound_ids.add(item.sound_id)
+                yield _annotation_payload(item)
+
+        annotation_count = _write_json_array(data_dir / "annotations.json", annotation_payloads())
+
+        def review_payloads():
+            for item in _iter_query(session, review_statement):
+                if item.reviewer_id is not None:
+                    referenced_user_ids.add(item.reviewer_id)
+                if item.taxon_id is not None:
+                    referenced_taxon_ids.add(item.taxon_id)
+                yield _review_payload(item)
+
+        review_count = _write_json_array(data_dir / "reviews.json", review_payloads())
+
+        def label_payloads():
+            for item in _iter_query(session, label_statement):
+                if item.user_id is not None:
+                    referenced_user_ids.add(item.user_id)
+                yield _label_assignment_payload(item)
+
+        label_count = _write_json_array(data_dir / "labels.json", label_payloads())
+
+        def validated_taxon_payloads():
+            for item in (
+                _iter_query(
+                    session,
+                    select(Taxon)
+                    .where(Taxon.taxon_id.in_(referenced_taxon_ids))
+                    .order_by(Taxon.taxon_id.asc()),
+                )
+                if referenced_taxon_ids
+                else ()
+            ):
+                payload = _taxon_payload(item)
+                try:
+                    OfflineTaxonPayload.model_validate(payload)
+                except ValidationError as exc:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Taxon {item.taxon_id} cannot be exported: {exc.errors(include_url=False)}",
+                    ) from exc
+                yield payload
+
+        taxon_count = _write_json_array(data_dir / "taxa.json", validated_taxon_payloads())
+
+        def validated_sensor_payloads():
+            for item in (
+                _iter_query(
+                    session,
+                    select(Sensor)
+                    .where(Sensor.sensor_id.in_(referenced_sensor_ids))
+                    .options(
+                        selectinload(Sensor.recorder),
+                        selectinload(Sensor.microphone),
+                        selectinload(Sensor.camera),
+                        selectinload(Sensor.lens),
+                    )
+                    .order_by(Sensor.sensor_id.asc()),
+                )
+                if referenced_sensor_ids
+                else ()
+            ):
+                payload = _sensor_payload(item)
+                try:
+                    OfflineSensorPayload.model_validate(payload)
+                except ValidationError as exc:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Sensor {item.uuid} cannot be exported: {exc.errors(include_url=False)}",
+                    ) from exc
+                yield payload
+
+        sensor_count = _write_json_array(data_dir / "sensors.json", validated_sensor_payloads())
+        user_count = _write_json_array(
+            data_dir / "users.json",
+            (
+                _user_payload(item)
+                for item in (
+                    _iter_query(
+                        session,
+                        select(User)
+                        .where(User.user_id.in_(referenced_user_ids))
+                        .order_by(User.user_id.asc()),
+                    )
+                    if referenced_user_ids
+                    else ()
+                )
+            ),
         )
-        review_count = _write_json_array(
-            data_dir / "reviews.json",
-            (_review_payload(item) for item in _iter_query(session, review_statement)),
-        )
-        label_count = _write_json_array(
-            data_dir / "labels.json",
-            (_label_assignment_payload(item) for item in _iter_query(session, label_statement)),
+        sound_classification_count = _write_json_array(
+            data_dir / "sound_classifications.json",
+            (
+                _sound_classification_payload(item)
+                for item in (
+                    _iter_query(
+                        session,
+                        select(SoundClassification)
+                        .where(SoundClassification.sound_id.in_(referenced_sound_ids))
+                        .order_by(SoundClassification.sound_id.asc()),
+                    )
+                    if referenced_sound_ids
+                    else ()
+                )
+            ),
         )
 
         checksum_entries: dict[str, str] = {}
@@ -578,6 +800,10 @@ def export_collection_bundle(
                 "annotations": annotation_count,
                 "reviews": review_count,
                 "labels": label_count,
+                "taxa": taxon_count,
+                "sensors": sensor_count,
+                "users": user_count,
+                "sound_classifications": sound_classification_count,
             },
             "warnings": warnings,
         }
@@ -654,7 +880,16 @@ def _verify_bundle(
         parts = relative.parts
         allowed_root_file = relative.as_posix() in {"manifest.json", "checksums.json", "manifest.sig"}
         allowed_data_file = len(parts) == 2 and parts[0] == "data" and parts[1] in {
-            "collection.json", "sites.json", "media.json", "annotations.json", "reviews.json", "labels.json",
+            "collection.json",
+            "sites.json",
+            "media.json",
+            "annotations.json",
+            "reviews.json",
+            "labels.json",
+            "taxa.json",
+            "sensors.json",
+            "users.json",
+            "sound_classifications.json",
         }
         allowed_media_file = (
             len(parts) == 4
@@ -770,6 +1005,10 @@ def _validate_bundle_payloads(
     annotations_payload: Any,
     reviews_payload: Any,
     labels_payload: Any,
+    taxa_payload: Any,
+    sensors_payload: Any,
+    users_payload: Any,
+    sound_classifications_payload: Any,
 ) -> dict[str, Any]:
     try:
         payloads = OfflineBundlePayloads.model_validate(
@@ -780,6 +1019,10 @@ def _validate_bundle_payloads(
                 "annotations": annotations_payload,
                 "reviews": reviews_payload,
                 "labels": labels_payload,
+                "taxa": taxa_payload,
+                "sensors": sensors_payload,
+                "users": users_payload,
+                "sound_classifications": sound_classifications_payload,
             }
         )
     except ValidationError as exc:
@@ -800,9 +1043,37 @@ def _validate_bundle_payloads(
         "annotations": len(payloads.annotations),
         "reviews": len(payloads.reviews),
         "labels": len(payloads.labels),
+        "taxa": len(payloads.taxa),
+        "sensors": len(payloads.sensors),
+        "users": len(payloads.users),
+        "sound_classifications": len(payloads.sound_classifications),
     }
     if actual_counts != manifest["counts"]:
         raise HTTPException(status_code=400, detail="Bundle item counts do not match manifest")
+
+    taxon_ids = _unique_lookup_ids((item.taxon_id for item in payloads.taxa), "taxon_id")
+    sensor_ids = _unique_lookup_ids((item.sensor_id for item in payloads.sensors), "sensor_id")
+    user_ids = _unique_lookup_ids((item.user_id for item in payloads.users), "user_id")
+    sound_ids = _unique_lookup_ids((item.sound_id for item in payloads.sound_classifications), "sound_id")
+
+    _check_references_present(
+        [payloads.collection.creator_id]
+        + [item.creator_id for item in payloads.sites]
+        + [item.uploader_id for item in payloads.media]
+        + [item.creator_id for item in payloads.media]
+        + [item.creator_id for item in payloads.annotations]
+        + [item.reviewer_id for item in payloads.reviews]
+        + [item.user_id for item in payloads.labels],
+        user_ids,
+        "user",
+    )
+    _check_references_present([item.sensor_id for item in payloads.media], sensor_ids, "sensor")
+    _check_references_present(
+        [item.taxon_id for item in payloads.annotations] + [item.taxon_id for item in payloads.reviews],
+        taxon_ids,
+        "taxon",
+    )
+    _check_references_present([item.sound_id for item in payloads.annotations], sound_ids, "sound_classification")
 
     file_media = [item for item in payloads.media if not item.is_metadata]
     referenced_media_paths = {item.bundle_path for item in file_media}
@@ -870,10 +1141,28 @@ def cleanup_offline_import_artifacts(
             logger.warning("Failed to remove offline import temp directory: %s", extract_root, exc_info=True)
 
 
+def _unique_lookup_ids(ids, label: str) -> set[int]:
+    seen: set[int] = set()
+    for item_id in ids:
+        if item_id in seen:
+            raise HTTPException(status_code=400, detail=f"Duplicate {label} in bundle: {item_id}")
+        seen.add(item_id)
+    return seen
+
+
+def _check_references_present(values: list[int | None], valid_ids: set[int], resource_name: str) -> None:
+    missing = sorted({val for val in values if val is not None and val not in valid_ids})
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Bundle references unknown {resource_name} id(s): {', '.join(str(v) for v in missing)}",
+        )
+
+
 def _resolve_or_create_collection(
     session: Session,
     payload: dict[str, Any],
-    current_user: User,
+    creator_id: int,
 ) -> tuple[Collection, bool]:
     collection = session.exec(
         select(Collection).where(Collection.uuid == payload["uuid"])
@@ -890,7 +1179,7 @@ def _resolve_or_create_collection(
             project_url=payload.get("project_url"),
             public_access=bool(payload.get("public_access", False)),
             public_tags=bool(payload.get("public_tags", False)),
-            creator_id=current_user.user_id,
+            creator_id=creator_id,
         )
         session.add(collection)
         session.flush()
@@ -915,24 +1204,35 @@ def _link_collection_to_project(session: Session, project_id: int, collection_id
 def _resolve_or_create_site(
     session: Session,
     payload: dict[str, Any],
-    current_user: User,
+    creator_id: int,
     project_id: int,
     collection_id: int,
+    valid_iucn_ids: set[int],
+    missing_iucn: dict[tuple[str, int], int],
 ) -> tuple[Site, bool, bool]:
     site = session.exec(select(Site).where(Site.uuid == payload["uuid"])).first()
     created = False
     if site is None:
+        def resolve_iucn(field_name: str) -> int | None:
+            identifier = payload.get(field_name)
+            if identifier is None:
+                return None
+            if identifier in valid_iucn_ids:
+                return identifier
+            missing_iucn[(field_name, identifier)] = missing_iucn.get((field_name, identifier), 0) + 1
+            return None
+
         site = Site(
             uuid=payload["uuid"],
             name=payload["name"],
-            creator_id=current_user.user_id,
+            creator_id=creator_id,
             longitude=payload.get("longitude"),
             latitude=payload.get("latitude"),
             topography_m=payload.get("topography_m"),
             freshwater_depth_m=payload.get("freshwater_depth_m"),
-            realm_id=payload.get("realm_id"),
-            biome_id=payload.get("biome_id"),
-            functional_type_id=payload.get("functional_type_id"),
+            realm_id=resolve_iucn("realm_id"),
+            biome_id=resolve_iucn("biome_id"),
+            functional_type_id=resolve_iucn("functional_type_id"),
             iho=payload.get("iho"),
             gadm0=payload.get("gadm0"),
             gadm1=payload.get("gadm1"),
@@ -969,34 +1269,289 @@ def _resolve_or_create_site(
     return site, created, collection_linked
 
 
-def _resolve_user_id(session: Session, preferred_user_id: int | None, current_user: User) -> int:
-    if preferred_user_id is None:
-        return current_user.user_id
-    existing = session.get(User, preferred_user_id)
-    return existing.user_id if existing else current_user.user_id
-
-
-def _resolve_optional_foreign_key(
-    session: Session,
-    *,
-    model: type[Sensor] | type[License],
-    identifier: int | None,
-    resource_type: str,
-    media_uuid: str,
-    warnings: list[DataImportWarning],
-) -> int | None:
-    if identifier is None:
-        return None
-    if session.get(model, identifier) is not None:
-        return identifier
-    warnings.append(
-        DataImportWarning(
-            resource_type="media",
-            identifier=media_uuid,
-            message=f"Referenced {resource_type}_id={identifier} does not exist in target instance; field imported as null.",
-        )
-    )
+def _extract_lowest_col_id_optional(item: dict[str, Any]) -> str | None:
+    for field in ("col_species_id", "col_genus_id", "col_family_id", "col_order_id", "col_class_id"):
+        value = item.get(field)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
     return None
+
+
+def _as_uuid(value: UUID | str) -> UUID:
+    return value if isinstance(value, UUID) else UUID(str(value))
+
+
+def _resolve_bundle_taxa(
+    session: Session,
+    taxa_payload: list[dict[str, Any]],
+    result: DataImportSummary,
+) -> dict[int, int]:
+    col_ids_to_fetch: set[str] = set()
+    custom_names_to_fetch: set[str] = set()
+    for item in taxa_payload:
+        lowest_col_id = _extract_lowest_col_id_optional(item)
+        if lowest_col_id is not None:
+            col_ids_to_fetch.add(lowest_col_id)
+        else:
+            sci_name = str(item.get("cached_scientific_name") or "").strip()
+            if sci_name:
+                custom_names_to_fetch.add(sci_name)
+
+    col_cache = taxon_repository.get_map_by_lowest_col_ids(session, col_ids_to_fetch)
+    custom_cache = taxon_repository.get_custom_map_by_scientific_names(session, custom_names_to_fetch)
+
+    taxon_map: dict[int, int] = {}
+    resolved_by_key: dict[tuple[str, str], int] = {}
+    for item in taxa_payload:
+        lowest_col_id = _extract_lowest_col_id_optional(item)
+        if lowest_col_id is not None:
+            match_key = ("col", lowest_col_id.casefold())
+        else:
+            sci_name = str(item.get("cached_scientific_name") or "").strip()
+            match_key = ("custom", sci_name.casefold())
+
+        if match_key in resolved_by_key:
+            taxon_map[item["taxon_id"]] = resolved_by_key[match_key]
+            continue
+
+        if lowest_col_id is not None:
+            existing = col_cache.get(match_key[1])
+        else:
+            existing = custom_cache.get(match_key[1])
+
+        if existing is not None:
+            target_id = existing.taxon_id
+            result.skipped_counts.taxa += 1
+        else:
+            source = (item.get("taxonomy_source") or "").strip()
+            normalized_source = (
+                "custom"
+                if lowest_col_id is None
+                else (source or "CatalogueOfLife-XR")
+            )
+            raw_sci_name = item.get("cached_scientific_name")
+            cleaned_sci_name = (
+                raw_sci_name.strip()
+                if isinstance(raw_sci_name, str) and raw_sci_name.strip()
+                else raw_sci_name
+            )
+            taxon = Taxon(
+                col_species_id=item.get("col_species_id"),
+                col_genus_id=item.get("col_genus_id"),
+                col_family_id=item.get("col_family_id"),
+                col_order_id=item.get("col_order_id"),
+                col_class_id=item.get("col_class_id"),
+                cached_scientific_name=cleaned_sci_name,
+                cached_common_name=item.get("cached_common_name"),
+                taxonomy_source=normalized_source,
+            )
+            session.add(taxon)
+            session.flush()
+            target_id = taxon.taxon_id
+            result.created_counts.taxa += 1
+
+        resolved_by_key[match_key] = target_id
+        taxon_map[item["taxon_id"]] = target_id
+    return taxon_map
+
+
+def _resolve_or_create_device(
+    session: Session,
+    model: type[Recorder] | type[Microphone] | type[Camera] | type[Lens],
+    pk_attr: str,
+    payload: dict[str, Any] | None,
+    device_map: dict[UUID, Any],
+    seen_device_keys: set[tuple[str, UUID]],
+    result: DataImportSummary,
+) -> int | None:
+    if payload is None:
+        return None
+    dev_uuid = _as_uuid(payload["uuid"])
+    seen_key = (pk_attr, dev_uuid)
+    existing = device_map.get(dev_uuid)
+    if existing is not None:
+        if seen_key not in seen_device_keys:
+            result.skipped_counts.devices += 1
+            seen_device_keys.add(seen_key)
+        return int(getattr(existing, pk_attr))
+    device = model(**payload)
+    session.add(device)
+    session.flush()
+    device_map[dev_uuid] = device
+    seen_device_keys.add(seen_key)
+    result.created_counts.devices += 1
+    return int(getattr(device, pk_attr))
+
+
+def _resolve_bundle_sensors(
+    session: Session,
+    sensors_payload: list[dict[str, Any]],
+    result: DataImportSummary,
+) -> dict[int, int]:
+    sensors_by_uuid = device_repository.get_map_by_uuids(
+        session,
+        Sensor,
+        {_as_uuid(item["uuid"]) for item in sensors_payload},
+    )
+    recorders_by_uuid = device_repository.get_map_by_uuids(
+        session,
+        Recorder,
+        {_as_uuid(item["recorder"]["uuid"]) for item in sensors_payload if item.get("recorder")},
+    )
+    mics_by_uuid = device_repository.get_map_by_uuids(
+        session,
+        Microphone,
+        {_as_uuid(item["microphone"]["uuid"]) for item in sensors_payload if item.get("microphone")},
+    )
+    cameras_by_uuid = device_repository.get_map_by_uuids(
+        session,
+        Camera,
+        {_as_uuid(item["camera"]["uuid"]) for item in sensors_payload if item.get("camera")},
+    )
+    lenses_by_uuid = device_repository.get_map_by_uuids(
+        session,
+        Lens,
+        {_as_uuid(item["lens"]["uuid"]) for item in sensors_payload if item.get("lens")},
+    )
+
+    sensor_map: dict[int, int] = {}
+    seen_device_keys: set[tuple[str, UUID]] = set()
+    for item in sensors_payload:
+        sensor_uuid = _as_uuid(item["uuid"])
+        existing_by_uuid = sensors_by_uuid.get(sensor_uuid)
+        if existing_by_uuid is not None:
+            result.skipped_counts.sensors += 1
+            sensor_map[item["sensor_id"]] = existing_by_uuid.sensor_id
+            continue
+
+        recorder_id = _resolve_or_create_device(
+            session, Recorder, "recorder_id", item.get("recorder"), recorders_by_uuid, seen_device_keys, result
+        )
+        microphone_id = _resolve_or_create_device(
+            session, Microphone, "microphone_id", item.get("microphone"), mics_by_uuid, seen_device_keys, result
+        )
+        camera_id = _resolve_or_create_device(
+            session, Camera, "camera_id", item.get("camera"), cameras_by_uuid, seen_device_keys, result
+        )
+        lens_id = _resolve_or_create_device(
+            session, Lens, "lens_id", item.get("lens"), lenses_by_uuid, seen_device_keys, result
+        )
+
+        serial_number = (item.get("serial_number") or "").strip() or None
+
+        # Match by device combination and serial number (blank matches blank).
+        existing_by_combo = device_repository.find_sensor_by_device_combination(
+            session,
+            sensor_type=item["sensor_type"],
+            recorder_id=recorder_id,
+            microphone_id=microphone_id,
+            camera_id=camera_id,
+            lens_id=lens_id,
+            serial_number=serial_number,
+        )
+        if existing_by_combo is not None:
+            result.skipped_counts.sensors += 1
+            sensor_map[item["sensor_id"]] = existing_by_combo.sensor_id
+            continue
+
+        sensor = Sensor(
+            uuid=sensor_uuid,
+            name=item["name"],
+            sensor_type=item["sensor_type"],
+            recorder_id=recorder_id,
+            microphone_id=microphone_id,
+            camera_id=camera_id,
+            lens_id=lens_id,
+            description=item.get("description"),
+            serial_number=serial_number,
+        )
+        session.add(sensor)
+        session.flush()
+        sensors_by_uuid[sensor_uuid] = sensor
+        result.created_counts.sensors += 1
+        sensor_map[item["sensor_id"]] = sensor.sensor_id
+    return sensor_map
+
+
+def _resolve_bundle_users(
+    session: Session,
+    users_payload: list[dict[str, Any]],
+    current_user: User,
+    result: DataImportSummary,
+) -> dict[int, int]:
+    emails = {
+        (item.get("email") or "").strip()
+        for item in users_payload
+        if (item.get("email") or "").strip()
+    }
+    users_by_email = user_repository.get_groups_by_emails_ci(session, emails=emails)
+
+    user_map: dict[int, int] = {}
+    fallback_usernames: list[str] = []
+    for item in users_payload:
+        email = (item.get("email") or "").strip().casefold()
+        matches = users_by_email.get(email, []) if email else []
+        if len(matches) == 1:
+            user_map[item["user_id"]] = matches[0].user_id
+        else:
+            user_map[item["user_id"]] = current_user.user_id
+            fallback_usernames.append(str(item["username"]))
+
+    if fallback_usernames:
+        result.warnings.append(
+            DataImportWarning(
+                resource_type="user",
+                identifier="",
+                message=(
+                    f"{len(fallback_usernames)} user(s) could not be uniquely matched by email; "
+                    f"records attributed to the importing user: {', '.join(fallback_usernames)}."
+                ),
+            )
+        )
+    return user_map
+
+
+def _resolve_bundle_sound_classifications(
+    session: Session,
+    sound_classifications_payload: list[dict[str, Any]],
+    result: DataImportSummary,
+) -> dict[int, int]:
+    existing_by_key: dict[tuple[str | None, str | None], int] = {}
+    for sc in sorted(
+        taxon_repository.get_all_sound_classifications(session),
+        key=lambda row: row.sound_id or 0,
+    ):
+        comp_k = sc.soundscape_component.strip().casefold() if isinstance(sc.soundscape_component, str) else None
+        type_k = sc.sound_type.strip().casefold() if isinstance(sc.sound_type, str) else None
+        existing_by_key.setdefault((comp_k, type_k), sc.sound_id)
+
+    sound_map: dict[int, int] = {}
+    seen_keys: set[tuple[str | None, str | None]] = set()
+    for item in sound_classifications_payload:
+        component = item.get("soundscape_component")
+        sound_type = item.get("sound_type")
+        comp_key = component.strip().casefold() if isinstance(component, str) else None
+        type_key = sound_type.strip().casefold() if isinstance(sound_type, str) else None
+        key = (comp_key, type_key)
+
+        if key in existing_by_key:
+            if key not in seen_keys:
+                result.skipped_counts.sound_classifications += 1
+                seen_keys.add(key)
+            sound_map[item["sound_id"]] = existing_by_key[key]
+            continue
+
+        sc = SoundClassification(
+            soundscape_component=component.strip() if isinstance(component, str) else None,
+            sound_type=sound_type.strip() if isinstance(sound_type, str) else None,
+        )
+        session.add(sc)
+        session.flush()
+        existing_by_key[key] = sc.sound_id
+        seen_keys.add(key)
+        result.created_counts.sound_classifications += 1
+        sound_map[item["sound_id"]] = sc.sound_id
+    return sound_map
 
 
 def _copy_bundle_media_file(
@@ -1120,6 +1675,10 @@ def _import_bundle_payloads(
     annotations_payload: list[dict[str, Any]],
     reviews_payload: list[dict[str, Any]],
     labels_payload: list[dict[str, Any]],
+    taxa_payload: list[dict[str, Any]],
+    sensors_payload: list[dict[str, Any]],
+    users_payload: list[dict[str, Any]],
+    sound_classifications_payload: list[dict[str, Any]],
     extracted_root: Path,
     cancellation_token: CancellationToken | None = None,
     created_files: list[Path] | None = None,
@@ -1132,7 +1691,21 @@ def _import_bundle_payloads(
         bundle_manifest=manifest,
     )
 
-    collection, collection_created = _resolve_or_create_collection(session, collection_payload, current_user)
+    user_map = _resolve_bundle_users(session, users_payload, current_user, result)
+    taxon_map = _resolve_bundle_taxa(session, taxa_payload, result)
+    sensor_map = _resolve_bundle_sensors(session, sensors_payload, result)
+    sound_map = _resolve_bundle_sound_classifications(session, sound_classifications_payload, result)
+
+    def mapped_user(src_id: int | None) -> int:
+        if src_id is None:
+            return current_user.user_id
+        return user_map.get(src_id, current_user.user_id)
+
+    collection, collection_created = _resolve_or_create_collection(
+        session,
+        collection_payload,
+        mapped_user(collection_payload.get("creator_id")),
+    )
     result.collection_id = collection.collection_id
     if collection_created:
         result.created_counts.collections += 1
@@ -1150,6 +1723,23 @@ def _import_bundle_payloads(
     else:
         result.skipped_counts.project_links += 1
 
+    referenced_iucn_ids = {
+        site_item[field]
+        for site_item in sites_payload
+        for field in ("realm_id", "biome_id", "functional_type_id")
+        if site_item.get(field) is not None
+    }
+    valid_iucn_ids = (
+        set(
+            session.exec(
+                select(IucnGet.iucn_get_id).where(IucnGet.iucn_get_id.in_(referenced_iucn_ids))
+            ).all()
+        )
+        if referenced_iucn_ids
+        else set()
+    )
+    missing_iucn: dict[tuple[str, int], int] = {}
+
     site_map: dict[str, int] = {}
     skipped_sites_existing = 0
     for site_item in sites_payload:
@@ -1158,9 +1748,11 @@ def _import_bundle_payloads(
         site, created, linked = _resolve_or_create_site(
             session,
             site_item,
-            current_user,
+            mapped_user(site_item.get("creator_id")),
             project_id,
             collection.collection_id,
+            valid_iucn_ids,
+            missing_iucn,
         )
         site_map[str(site.uuid)] = site.site_id
         if created:
@@ -1172,6 +1764,14 @@ def _import_bundle_payloads(
             result.created_counts.site_links += 1
         else:
             result.skipped_counts.site_links += 1
+    for (field_name, identifier), count in sorted(missing_iucn.items()):
+        result.warnings.append(
+            DataImportWarning(
+                resource_type="site",
+                identifier="",
+                message=f"Referenced {field_name}={identifier} does not exist in target instance; field imported as null for {count} site(s).",
+            )
+        )
     if skipped_sites_existing > 0:
         result.warnings.append(
             DataImportWarning(
@@ -1181,6 +1781,8 @@ def _import_bundle_payloads(
             )
         )
 
+    license_map = device_repository.get_all_licenses_by_name_ci(session)
+    missing_licenses: dict[str, int] = {}
     media_map: dict[str, int | None] = {}
     skipped_media_existing = 0
     for media_item in media_payload:
@@ -1253,22 +1855,19 @@ def _import_bundle_payloads(
         site_id = None
         if media_item.get("site_uuid"):
             site_id = site_map.get(str(media_item["site_uuid"]))
-        sensor_id = _resolve_optional_foreign_key(
-            session,
-            model=Sensor,
-            identifier=media_item.get("sensor_id"),
-            resource_type="sensor",
-            media_uuid=media_uuid,
-            warnings=result.warnings,
+        sensor_id = (
+            sensor_map.get(media_item["sensor_id"])
+            if media_item.get("sensor_id") is not None
+            else None
         )
-        license_id = _resolve_optional_foreign_key(
-            session,
-            model=License,
-            identifier=media_item.get("license_id"),
-            resource_type="license",
-            media_uuid=media_uuid,
-            warnings=result.warnings,
-        )
+        raw_license_name = media_item.get("license_name")
+        trimmed_license = raw_license_name.strip() if isinstance(raw_license_name, str) else ""
+        if trimmed_license:
+            license_id = license_map.get(trimmed_license.casefold())
+            if license_id is None:
+                missing_licenses[trimmed_license] = missing_licenses.get(trimmed_license, 0) + 1
+        else:
+            license_id = None
 
         target_path = None
         final_filename = None
@@ -1298,8 +1897,8 @@ def _import_bundle_payloads(
             size_b=media_item.get("size_b"),
             md5_hash=media_item.get("md5_hash"),
             doi=media_item.get("doi"),
-            uploader_id=_resolve_user_id(session, media_item.get("uploader_id"), current_user),
-            creator_id=_resolve_user_id(session, media_item.get("creator_id"), current_user),
+            uploader_id=mapped_user(media_item.get("uploader_id")),
+            creator_id=mapped_user(media_item.get("creator_id")),
             site_id=site_id,
             sensor_id=sensor_id,
             license_id=license_id,
@@ -1343,6 +1942,14 @@ def _import_bundle_payloads(
         else:
             result.created_counts.photos += 1
 
+    for missing_name, count in sorted(missing_licenses.items()):
+        result.warnings.append(
+            DataImportWarning(
+                resource_type="media",
+                identifier="",
+                message=f"Referenced license '{missing_name}' does not exist in target instance; field imported as null for {count} media item(s).",
+            )
+        )
     if skipped_media_existing > 0:
         result.warnings.append(
             DataImportWarning(
@@ -1354,8 +1961,6 @@ def _import_bundle_payloads(
 
     annotation_map: dict[str, int] = {}
     skipped_annotations_existing = 0
-    valid_sound_ids = set(session.exec(select(SoundClassification.sound_id)).all())
-    valid_taxon_ids = set(session.exec(select(Taxon.taxon_id)).all())
     for annotation_item in annotations_payload:
         if cancellation_token is not None:
             cancellation_token.raise_if_cancelled()
@@ -1373,16 +1978,6 @@ def _import_bundle_payloads(
         media = session.get(Media, media_id)
         if media is None:
             continue
-        if media.media_type == "audio" and annotation_item["sound_id"] not in valid_sound_ids:
-            result.skipped_counts.annotations += 1
-            result.warnings.append(
-                DataImportWarning(
-                    resource_type="annotation",
-                    identifier=str(annotation_item.get("uuid")),
-                    message="Referenced sound classification does not exist; annotation skipped.",
-                )
-            )
-            continue
         existing_annotation = session.exec(
             select(Annotation).where(Annotation.uuid == annotation_item["uuid"])
         ).first()
@@ -1391,13 +1986,23 @@ def _import_bundle_payloads(
             annotation_map[str(annotation_item["uuid"])] = existing_annotation.annotation_id
             skipped_annotations_existing += 1
             continue
+        mapped_sound_id = (
+            sound_map.get(annotation_item["sound_id"])
+            if annotation_item.get("sound_id") is not None
+            else None
+        )
+        mapped_taxon_id = (
+            taxon_map.get(annotation_item["taxon_id"])
+            if annotation_item.get("taxon_id") is not None
+            else None
+        )
         annotation = Annotation(
             uuid=annotation_item["uuid"],
-            sound_id=annotation_item["sound_id"],
+            sound_id=mapped_sound_id,
             object_type=annotation_item.get("object_type"),
             media_id=media_id,
-            creator_id=_resolve_user_id(session, annotation_item.get("creator_id"), current_user),
-            taxon_id=annotation_item.get("taxon_id") if annotation_item.get("taxon_id") in valid_taxon_ids else None,
+            creator_id=mapped_user(annotation_item.get("creator_id")),
+            taxon_id=mapped_taxon_id,
             creator_type=annotation_item.get("creator_type"),
             confidence=annotation_item.get("confidence"),
             min_x=annotation_item["min_x"],
@@ -1450,7 +2055,7 @@ def _import_bundle_payloads(
                 )
             )
             continue
-        reviewer_id = _resolve_user_id(session, review_item.get("reviewer_id"), current_user)
+        reviewer_id = mapped_user(review_item.get("reviewer_id"))
         existing_review = session.exec(
             select(AnnotationReview).where(
                 AnnotationReview.annotation_id == annotation_id,
@@ -1460,11 +2065,16 @@ def _import_bundle_payloads(
         if existing_review is not None:
             result.skipped_counts.reviews += 1
             continue
+        mapped_review_taxon_id = (
+            taxon_map.get(review_item["taxon_id"])
+            if review_item.get("taxon_id") is not None
+            else None
+        )
         review = AnnotationReview(
             annotation_id=annotation_id,
             reviewer_id=reviewer_id,
             annotation_review_status_id=status_id,
-            taxon_id=review_item.get("taxon_id") if review_item.get("taxon_id") in valid_taxon_ids else None,
+            taxon_id=mapped_review_taxon_id,
             note=review_item.get("note"),
         )
         session.add(review)
@@ -1479,7 +2089,7 @@ def _import_bundle_payloads(
         if media_id is None or not label_name:
             result.skipped_counts.label_links += 1
             continue
-        label_user_id = _resolve_user_id(session, label_item.get("user_id"), current_user)
+        label_user_id = mapped_user(label_item.get("user_id"))
         label = label_repository.get_public_by_name(session, label_name)
         if label is None:
             label = label_repository.get_by_creator_and_name(
@@ -1538,14 +2148,8 @@ def import_collection_bundle_from_file_upload(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    if not permission_service.has_resource_permission(
-        session,
-        uploader,
-        "project",
-        "write",
-        project_id=project_id,
-    ):
-        raise HTTPException(status_code=403, detail="Uploader no longer has project:write permission")
+    if not permission_service.is_admin(uploader):
+        raise HTTPException(status_code=403, detail="Uploader no longer has administrator permission")
 
     if not file_upload.filename.lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="Offline import file must be a .zip bundle")
@@ -1579,6 +2183,12 @@ def import_collection_bundle_from_file_upload(
         annotations_payload = _load_json_file(extract_root / "data" / "annotations.json")
         reviews_payload = _load_json_file(extract_root / "data" / "reviews.json")
         labels_payload = _load_json_file(extract_root / "data" / "labels.json")
+        taxa_payload = _load_json_file(extract_root / "data" / "taxa.json")
+        sensors_payload = _load_json_file(extract_root / "data" / "sensors.json")
+        users_payload = _load_json_file(extract_root / "data" / "users.json")
+        sound_classifications_payload = _load_json_file(
+            extract_root / "data" / "sound_classifications.json"
+        )
         payloads = _validate_bundle_payloads(
             manifest=manifest,
             checksums=checksums,
@@ -1588,6 +2198,10 @@ def import_collection_bundle_from_file_upload(
             annotations_payload=annotations_payload,
             reviews_payload=reviews_payload,
             labels_payload=labels_payload,
+            taxa_payload=taxa_payload,
+            sensors_payload=sensors_payload,
+            users_payload=users_payload,
+            sound_classifications_payload=sound_classifications_payload,
         )
 
         result = _import_bundle_payloads(
@@ -1601,6 +2215,10 @@ def import_collection_bundle_from_file_upload(
             annotations_payload=payloads["annotations"],
             reviews_payload=payloads["reviews"],
             labels_payload=payloads["labels"],
+            taxa_payload=payloads["taxa"],
+            sensors_payload=payloads["sensors"],
+            users_payload=payloads["users"],
+            sound_classifications_payload=payloads["sound_classifications"],
             extracted_root=extract_root,
             cancellation_token=cancellation_token,
             created_files=created_files,

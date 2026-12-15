@@ -55,6 +55,10 @@ class DataImportCounts(SQLModel):
     reviews: int = 0
     labels: int = 0
     label_links: int = 0
+    taxa: int = 0
+    sensors: int = 0
+    devices: int = 0
+    sound_classifications: int = 0
 
 
 class DataImportSummary(SQLModel):

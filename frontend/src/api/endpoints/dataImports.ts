@@ -15,6 +15,10 @@ export interface DataImportCounts {
     reviews: number
     labels: number
     label_links: number
+    taxa: number
+    sensors: number
+    devices: number
+    sound_classifications: number
 }
 
 export interface DataImportSummary {

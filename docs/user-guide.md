@@ -62,9 +62,11 @@ The first submission validates every row without writing data. Review the browse
 
 ## Use offline collection bundles
 
+Offline collection bundle export and import are restricted to administrators.
+
 ### Export
 
-Open **Data > Collections**, select one collection, and choose **Export Bundle**. The application creates the complete media bundle in the background and provides a download when ready. The file remains available for 24 hours.
+Open **Data > Collections**, select one collection, and choose **Export Bundle**. The application creates the complete media bundle (including referenced taxa, sensors and devices, users, and sound classifications) in the background and provides a download when ready. The file remains available for 24 hours.
 
 For physical media, export resolves the file from the media's storage collection bucket when known (or across linked collection buckets otherwise). For audio files, it checks the exact database filename first and only falls back to same-stem audio formats when the exact file is absent; if multiple fallback files exist or multiple collection buckets remain ambiguous, export aborts with a conflict error.
 
@@ -72,7 +74,16 @@ For physical media, export resolves the file from the media's storage collection
 
 Select the target project, open **Data > Collections**, choose **Import Bundle**, and select one ZIP file. Progress, created and skipped counts, conflicts, and warnings remain available in Queue after the drawer closes.
 
-The target `project_id` must already exist and the importer must have `project:write` on that project. Offline import batches accept `.zip` files only. The bundle signature and SHA-256 checksums are verified before data is imported. Media UUID is the identity key: matching UUID and binary content is reused and linked to the target collection, while matching UUID with different content aborts the import. Equal file hashes with different UUIDs remain separate media records. Existing files are never overwritten, and filename collisions receive a deterministic UUID suffix. Audio and photo previews are regenerated after import; preview-generation problems are reported as warnings without discarding successfully imported media. The export endpoint is `POST /api/v1/collection-bundle-exports`; import sessions use `POST /api/v1/data-imports`.
+The target `project_id` must already exist and the importer must be an administrator. Offline import batches accept `.zip` files only. The bundle signature and SHA-256 checksums are verified before data is imported. Bundles must include the referenced lookup files (`taxa.json`, `sensors.json`, `users.json`, and `sound_classifications.json`); bundles exported prior to this format must be re-exported.
+
+Cross-instance reference matching keeps existing target-instance values without overwriting:
+- **Taxa**: matched by lowest Catalogue of Life ID (or scientific name for custom taxa); missing entries are created.
+- **Devices & sensors**: recorders, microphones, cameras, and lenses are matched by UUID; sensors are matched first by UUID, then by device combination plus serial number (blank matches blank); missing entries are created.
+- **Users**: matched uniquely by email; unmatched or ambiguous users fall back to the importing administrator with a summary warning.
+- **Sound classifications**: matched by component and type; missing entries are created.
+- **Licenses & IUCN GET**: licenses are matched by name and IUCN GET references by ID; missing entries are imported as null with a warning.
+
+Media UUID is the identity key: matching UUID and binary content is reused and linked to the target collection, while matching UUID with different content aborts the import. Equal file hashes with different UUIDs remain separate media records. Existing files are never overwritten, and filename collisions receive a deterministic UUID suffix. Audio and photo previews are regenerated after import; preview-generation problems are reported as warnings without discarding successfully imported media. The export endpoint is `POST /api/v1/collection-bundle-exports`; import sessions use `POST /api/v1/data-imports`.
 
 ## Track background work
 

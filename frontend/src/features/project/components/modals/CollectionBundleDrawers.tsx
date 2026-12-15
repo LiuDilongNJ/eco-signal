@@ -52,6 +52,11 @@ const COUNT_LABELS: Record<string, string> = {
     reviews: "Reviews",
     labels: "Labels",
     label_links: "Label links",
+    taxa: "Taxa",
+    sensors: "Sensors",
+    devices: "Devices",
+    users: "Users",
+    sound_classifications: "Sound classifications",
 }
 
 function countLabel(key: string): string {
@@ -481,7 +486,7 @@ export function ImportBundleDrawer({
                             type="info"
                             showIcon
                             title="The bundle will be imported into the current project."
-                            description="Only one ZIP bundle can be uploaded at a time. Processing continues in the background after upload."
+                            description="Only one ZIP bundle can be uploaded at a time. Referenced taxa, sensors/devices, users, sound classifications, and licenses are matched by stable identifiers (missing taxa, sensors/devices, and sound classifications are created automatically). Processing continues in the background after upload."
                         />
                         <div className="collection-bundle-drawer__file-picker">
                             <ESInput appearance="unstyled"

@@ -53,7 +53,7 @@ AUTHORIZATION_POLICIES: dict[AuthorizationAction, AuthorizationPolicy] = {
     AuthorizationAction.COLLECTION_VIEW: AuthorizationPolicy("collection", "read"),
     AuthorizationAction.COLLECTION_DELETE: AuthorizationPolicy("project", "write", project_scoped=True),
     AuthorizationAction.COLLECTION_SET_TAXONS: AuthorizationPolicy("collection", "write"),
-    AuthorizationAction.COLLECTION_EXPORT_BUNDLE: AuthorizationPolicy("project", "write", project_scoped=True),
+    AuthorizationAction.COLLECTION_EXPORT_BUNDLE: AuthorizationPolicy(admin_only=True),
     AuthorizationAction.MEDIA_EDIT: AuthorizationPolicy("media", "write"),
     AuthorizationAction.MEDIA_DELETE: AuthorizationPolicy("media", "write"),
     AuthorizationAction.MEDIA_LINK: AuthorizationPolicy("media", "write"),

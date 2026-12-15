@@ -180,7 +180,7 @@ A successful validation returns HTTP 200 with a transient report similar to:
 }
 ```
 
-The endpoints never return imported password values or include them in row errors. Templates contain the exact accepted headers and an example row. Settings master-data imports remain administrator-only. The offline collection-bundle endpoint is `POST /api/v1/data-imports`.
+The endpoints never return imported password values or include them in row errors. Templates contain the exact accepted headers and an example row. Settings master-data imports and offline collection bundle export/import (`POST /api/v1/collection-bundle-exports`, `POST /api/v1/data-imports`) are administrator-only.
 
 ## Operate Queue and monitoring
 

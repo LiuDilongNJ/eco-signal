@@ -118,6 +118,30 @@ class UserRepository(BaseRepository[User, UserCreate, UserUpdate]):
         """
         statement = select(User).where(User.email == email)
         return session.exec(statement).first()
+
+    def get_groups_by_emails_ci(
+        self,
+        session: Session,
+        *,
+        emails: set[str],
+    ) -> dict[str, list[User]]:
+        """Return {casefolded_email: [User, ...]} ordered by user_id."""
+        normalized = {email.strip().casefold() for email in emails if email and email.strip()}
+        if not normalized:
+            return {}
+        grouped: dict[str, list[User]] = {}
+        email_list = sorted(normalized)
+        for i in range(0, len(email_list), 10_000):
+            batch = email_list[i : i + 10_000]
+            statement = (
+                select(User)
+                .where(func.lower(func.trim(User.email)).in_(batch))
+                .order_by(User.user_id.asc())
+            )
+            for user in session.exec(statement).all():
+                if user.email:
+                    grouped.setdefault(user.email.strip().casefold(), []).append(user)
+        return grouped
     
     def get_by_username(self, session: Session, *, username: str) -> User | None:
         """

@@ -4,14 +4,14 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.api.deps import get_redis_client
 from app.core.config import settings
 from app.core.task_cancellation import TASK_CANCELLED_MESSAGE
 from app.enums import QueueStatus
 from app.main import app
-from app.models import Project, Queue
+from app.models import Permission, Project, Queue, UserPermission
 from app.repositories import user_repository
 from app.schemas import UserCreate
 from tests.utils.user import user_authentication_headers
@@ -72,7 +72,12 @@ def _create_project(db: Session) -> Project:
     return project
 
 
-def _create_plain_user(db: Session, client: TestClient) -> dict[str, str]:
+def _create_plain_user(
+    db: Session,
+    client: TestClient,
+    *,
+    project_id: int | None = None,
+) -> dict[str, str]:
     user_in = UserCreate(
         username=random_lower_string()[:20],
         name="Import User",
@@ -80,6 +85,16 @@ def _create_plain_user(db: Session, client: TestClient) -> dict[str, str]:
         password="testpassword123",
     )
     user = user_repository.create(session=db, obj_in=user_in)
+    if project_id is not None:
+        permission = db.exec(select(Permission).where(Permission.name == "project:write")).one()
+        db.add(
+            UserPermission(
+                user_id=user.user_id,
+                project_id=project_id,
+                permission_id=permission.permission_id,
+            )
+        )
+        db.commit()
     return user_authentication_headers(
         client=client,
         username=user.username,
@@ -109,24 +124,36 @@ def test_create_data_import_rejects_missing_project(
     )
 
 
-def test_create_data_import_rejects_without_project_write(
+def test_create_data_import_rejects_non_admin_even_with_project_write(
     client: TestClient,
+    superuser_token_headers: dict[str, str],
     db: Session,
 ) -> None:
     project = _create_project(db)
-    headers = _create_plain_user(db, client)
+    headers = _create_plain_user(db, client, project_id=project.project_id)
     redis = FakeRedis()
     app.dependency_overrides[get_redis_client] = _override_redis(redis)
     try:
-        response = client.post(
+        create_resp = client.post(
             f"{settings.API_V1_STR}/data-imports",
             headers=headers,
             json={"project_id": project.project_id},
         )
+        admin_create = client.post(
+            f"{settings.API_V1_STR}/data-imports",
+            headers=superuser_token_headers,
+            json={"project_id": project.project_id},
+        )
+        batch_id = admin_create.json()["data"]["batch_id"]
+        get_resp = client.get(
+            f"{settings.API_V1_STR}/data-imports/{batch_id}",
+            headers=headers,
+        )
     finally:
         app.dependency_overrides.pop(get_redis_client, None)
 
-    assert response.status_code == 403
+    assert create_resp.status_code == 403
+    assert get_resp.status_code == 403
 
 
 def test_create_data_import_returns_batch_id(

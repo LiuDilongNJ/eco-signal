@@ -20,6 +20,10 @@ class OfflineBundleCounts(BundleModel):
     annotations: int = Field(ge=0)
     reviews: int = Field(ge=0)
     labels: int = Field(ge=0)
+    taxa: int = Field(ge=0)
+    sensors: int = Field(ge=0)
+    users: int = Field(ge=0)
+    sound_classifications: int = Field(ge=0)
 
 
 class OfflineBundleManifest(BundleModel):
@@ -106,7 +110,7 @@ class OfflineMediaPayload(BundleModel):
     uploader_id: int | None = None
     creator_id: int | None = None
     site_uuid: UUID | None = None
-    license_id: int | None = None
+    license_name: str | None = Field(default=None, max_length=100)
     sensor_id: int | None = None
     audio_setting: OfflineAudioSettingPayload | None = None
     photo_setting: OfflinePhotoSettingPayload | None = None
@@ -181,6 +185,109 @@ class OfflineLabelPayload(BundleModel):
     label_name: str
 
 
+class OfflineTaxonPayload(BundleModel):
+    taxon_id: int
+    col_species_id: str | None = Field(default=None, max_length=64)
+    col_genus_id: str | None = Field(default=None, max_length=64)
+    col_family_id: str | None = Field(default=None, max_length=64)
+    col_order_id: str | None = Field(default=None, max_length=64)
+    col_class_id: str | None = Field(default=None, max_length=64)
+    cached_scientific_name: str | None = Field(default=None, max_length=200)
+    cached_common_name: str | None = Field(default=None, max_length=200)
+    taxonomy_source: str | None = Field(default=None, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_taxon_identity(self) -> OfflineTaxonPayload:
+        has_col_id = any(
+            isinstance(value, str) and value.strip() != ""
+            for value in (
+                self.col_species_id,
+                self.col_genus_id,
+                self.col_family_id,
+                self.col_order_id,
+                self.col_class_id,
+            )
+        )
+        has_scientific_name = (
+            isinstance(self.cached_scientific_name, str)
+            and self.cached_scientific_name.strip() != ""
+        )
+        if not has_col_id and not has_scientific_name:
+            raise ValueError(
+                "Taxon payload must define a COL ID or a scientific name"
+            )
+        return self
+
+
+class OfflineRecorderPayload(BundleModel):
+    uuid: UUID
+    name: str | None = Field(default=None, max_length=100)
+    version: str | None = Field(default=None, max_length=100)
+    brand: str | None = Field(default=None, max_length=100)
+
+
+class OfflineMicrophonePayload(BundleModel):
+    uuid: UUID
+    name: str | None = Field(default=None, max_length=100)
+    microphone_element: str | None = Field(default=None, max_length=100)
+    sensitivity: int | None = None
+    signal_to_noise_ratio: int | None = None
+
+
+class OfflineCameraPayload(BundleModel):
+    uuid: UUID
+    name: str | None = Field(default=None, max_length=100)
+    version: str | None = Field(default=None, max_length=100)
+    brand: str | None = Field(default=None, max_length=100)
+
+
+class OfflineLensPayload(BundleModel):
+    uuid: UUID
+    name: str | None = Field(default=None, max_length=100)
+    focal_length: str | None = Field(default=None, max_length=50)
+    max_aperture: str | None = Field(default=None, max_length=20)
+    brand: str | None = Field(default=None, max_length=100)
+
+
+class OfflineSensorPayload(BundleModel):
+    sensor_id: int
+    uuid: UUID
+    name: str = Field(min_length=1, max_length=255)
+    sensor_type: Literal["audio", "photo"]
+    description: str | None = None
+    serial_number: str | None = Field(default=None, max_length=100)
+    recorder: OfflineRecorderPayload | None = None
+    microphone: OfflineMicrophonePayload | None = None
+    camera: OfflineCameraPayload | None = None
+    lens: OfflineLensPayload | None = None
+
+    @model_validator(mode="after")
+    def validate_sensor_devices(self) -> OfflineSensorPayload:
+        if self.sensor_type == "audio":
+            if self.recorder is None or self.microphone is None:
+                raise ValueError("Audio sensor requires both recorder and microphone")
+            if self.camera is not None or self.lens is not None:
+                raise ValueError("Audio sensor cannot contain camera or lens")
+        else:
+            if self.camera is None or self.lens is None:
+                raise ValueError("Photo sensor requires both camera and lens")
+            if self.recorder is not None or self.microphone is not None:
+                raise ValueError("Photo sensor cannot contain recorder or microphone")
+        return self
+
+
+class OfflineUserPayload(BundleModel):
+    user_id: int
+    username: str = Field(min_length=1, max_length=100)
+    email: str | None = Field(default=None, max_length=100)
+
+
+class OfflineSoundClassificationPayload(BundleModel):
+    sound_id: int
+    soundscape_component: str | None = Field(default=None, max_length=200)
+    sound_type: str | None = Field(default=None, max_length=30)
+
+
 class OfflineBundlePayloads(BundleModel):
     collection: OfflineCollectionPayload
     sites: list[OfflineSitePayload]
@@ -188,3 +295,7 @@ class OfflineBundlePayloads(BundleModel):
     annotations: list[OfflineAnnotationPayload]
     reviews: list[OfflineReviewPayload]
     labels: list[OfflineLabelPayload]
+    taxa: list[OfflineTaxonPayload]
+    sensors: list[OfflineSensorPayload]
+    users: list[OfflineUserPayload]
+    sound_classifications: list[OfflineSoundClassificationPayload]

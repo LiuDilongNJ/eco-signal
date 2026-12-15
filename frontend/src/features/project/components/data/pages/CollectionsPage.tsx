@@ -115,7 +115,7 @@ export function CollectionsPage() {
         return firstReal?.id ?? null
     }, [currentCollectionId, collectionOptions])
 
-    const { can } = usePermissions(currentProjectId)
+    const { can, isAdmin } = usePermissions(currentProjectId)
     // Creating, deleting and importing collections are project-level operations;
     // editing one only needs write on the collection itself.
     const canWriteProject = can("project:write")
@@ -393,39 +393,47 @@ export function CollectionsPage() {
                 onDeleteCustom={handleDeleteSubmit}
                 deleteConfirmation={{ entityLabel: "collection", nameField: "name" }}
                 onExportCustom={handleExport}
-                renderAfterExportActions={(selectedRows) => (
-                    <ESButton appearance="unstyled"
-                        className="data-btn"
-                        title="Export Bundle"
-                        disabled={
-                            selectedRows.size !== 1 ||
-                            !currentProjectId ||
-                            !selectionCan(selectedRows, rows, "collection_id", "export_bundle")
-                        }
-                        onClick={() => {
-                            const collectionId = Number(Array.from(selectedRows)[0])
-                            const selected = rows.find(
-                                (row) => Number(row.collection_id) === collectionId,
-                            )
-                            setExportBundleCollection({
-                                collection_id: collectionId,
-                                name: selected?.name ? String(selected.name) : undefined,
-                            })
-                            setExportBundleOpen(true)
-                        }}
-                    >
-                        <FileArchive size={14} /> Export Bundle
-                    </ESButton>
-                )}
+                renderAfterExportActions={
+                    isAdmin
+                        ? (selectedRows) => (
+                              <ESButton
+                                  appearance="unstyled"
+                                  className="data-btn"
+                                  title="Export Bundle"
+                                  disabled={
+                                      selectedRows.size !== 1 ||
+                                      !currentProjectId ||
+                                      !selectionCan(selectedRows, rows, "collection_id", "export_bundle")
+                                  }
+                                  onClick={() => {
+                                      const collectionId = Number(Array.from(selectedRows)[0])
+                                      const selected = rows.find(
+                                          (row) => Number(row.collection_id) === collectionId,
+                                      )
+                                      setExportBundleCollection({
+                                          collection_id: collectionId,
+                                          name: selected?.name ? String(selected.name) : undefined,
+                                      })
+                                      setExportBundleOpen(true)
+                                  }}
+                              >
+                                  <FileArchive size={14} /> Export Bundle
+                              </ESButton>
+                          )
+                        : undefined
+                }
                 extraToolbar={
-                    <ESButton appearance="unstyled"
-                        className="data-btn"
-                        title="Import Bundle"
-                        disabled={!currentProjectId || !canWriteProject}
-                        onClick={() => setImportBundleOpen(true)}
-                    >
-                        <PackageOpen size={14} /> Import Bundle
-                    </ESButton>
+                    isAdmin ? (
+                        <ESButton
+                            appearance="unstyled"
+                            className="data-btn"
+                            title="Import Bundle"
+                            disabled={!currentProjectId}
+                            onClick={() => setImportBundleOpen(true)}
+                        >
+                            <PackageOpen size={14} /> Import Bundle
+                        </ESButton>
+                    ) : undefined
                 }
 
             />

@@ -180,7 +180,7 @@ TXT 文件也可以使用 JSON 对象数组：
 }
 ```
 
-接口不会返回导入的密码值，也不会在逐行错误中包含密码。模板包含准确的表头和一行示例数据。Settings 主数据导入仍仅限系统管理员。离线集合包接口为 `POST /api/v1/data-imports`。
+接口不会返回导入的密码值，也不会在逐行错误中包含密码。模板包含准确的表头和一行示例数据。Settings 主数据导入以及离线集合包导出/导入（`POST /api/v1/collection-bundle-exports`、`POST /api/v1/data-imports`）均仅限系统管理员。
 
 ## 使用 Queue 和监控
 

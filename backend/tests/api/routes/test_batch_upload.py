@@ -487,6 +487,37 @@ def test_offline_import_batch_rejects_non_zip_upload(
     )
 
 
+def test_offline_import_batch_rejects_non_admin_chunk_upload(
+    client: TestClient,
+    superuser_token_headers: dict,
+    normal_user_token_headers: dict,
+    db: Session,
+) -> None:
+    project = _create_project(db)
+    redis = FakeRedis()
+    app.dependency_overrides[get_redis_client] = _override_redis(redis)
+    app.dependency_overrides[get_task_publisher] = _override_redis(redis)
+    try:
+        create_response = client.post(
+            f"{settings.API_V1_STR}/data-imports",
+            headers=superuser_token_headers,
+            json={"project_id": project.project_id},
+        )
+        batch_id = create_response.json()["data"]["batch_id"]
+
+        response = client.post(
+            f"{settings.API_V1_STR}/file-upload-batches/{batch_id}/chunks",
+            headers=normal_user_token_headers,
+            data={"filename": "bundle.zip", "chunk_index": 0, "total_chunks": 1, "batch_id": batch_id},
+            files={"file": ("chunk", b"zip bytes")},
+        )
+    finally:
+        app.dependency_overrides.pop(get_task_publisher, None)
+        app.dependency_overrides.pop(get_redis_client, None)
+
+    assert response.status_code == 403
+
+
 def test_batch_init_and_chunk_upload_reject_insufficient_storage(
     client: TestClient,
     superuser_token_headers: dict,

@@ -78,6 +78,10 @@ function buildStatus(status: string, overrides: Partial<DataImportStatus> = {}):
                         reviews: 0,
                         labels: 0,
                         label_links: 0,
+                        taxa: 0,
+                        sensors: 0,
+                        devices: 0,
+                        sound_classifications: 0,
                     },
                     skipped_counts: {
                         collections: 0,
@@ -94,6 +98,10 @@ function buildStatus(status: string, overrides: Partial<DataImportStatus> = {}):
                         reviews: 0,
                         labels: 0,
                         label_links: 0,
+                        taxa: 0,
+                        sensors: 0,
+                        devices: 0,
+                        sound_classifications: 0,
                     },
                     conflicts: [],
                     warnings: [],
@@ -196,6 +204,10 @@ describe("ImportCollectionBundleDrawer verification & skip alerts", () => {
                     reviews: 0,
                     labels: 0,
                     label_links: 0,
+                    taxa: 0,
+                    sensors: 0,
+                    devices: 0,
+                    sound_classifications: 0,
                 },
                 skipped_counts: {
                     collections: 0,
@@ -212,6 +224,10 @@ describe("ImportCollectionBundleDrawer verification & skip alerts", () => {
                     reviews: 0,
                     labels: 0,
                     label_links: 0,
+                    taxa: 0,
+                    sensors: 0,
+                    devices: 0,
+                    sound_classifications: 0,
                 },
                 conflicts: [],
                 warnings: [],
@@ -297,6 +313,10 @@ describe("ImportCollectionBundleDrawer verification & skip alerts", () => {
                     reviews: 0,
                     labels: 0,
                     label_links: 0,
+                    taxa: 0,
+                    sensors: 0,
+                    devices: 0,
+                    sound_classifications: 0,
                 },
                 skipped_counts: {
                     collections: 1,
@@ -313,6 +333,10 @@ describe("ImportCollectionBundleDrawer verification & skip alerts", () => {
                     reviews: 0,
                     labels: 0,
                     label_links: 0,
+                    taxa: 0,
+                    sensors: 0,
+                    devices: 0,
+                    sound_classifications: 0,
                 },
                 conflicts: [],
                 warnings: [
@@ -1009,6 +1033,63 @@ describe("formatBundleCounts", () => {
             photos: 1,
         }
         expect(formatBundleCounts(counts)).toBe("Media: 2 (1 audio, 1 photo)")
+    })
+
+    it("renders lookup summary labels in completed import drawer", async () => {
+        const overlay = addOverlayRoot()
+        vi.mocked(dataImportsApi.create).mockResolvedValueOnce({
+            code: 200,
+            message: "ok",
+            data: { batch_id: "batch-lookup", project_id: 1, status: "uploading" },
+        })
+        vi.mocked(dataImportsApi.uploadChunk).mockResolvedValueOnce({
+            code: 200,
+            message: "ok",
+            data: {
+                filename: "bundle.zip",
+                uploaded_chunks: 1,
+                total_chunks: 1,
+                is_complete: true,
+                file_upload_id: 1,
+            },
+        })
+        const completed = buildStatus("completed", {
+            batch_id: "batch-lookup",
+        })
+        completed.summary_json!.created_counts.taxa = 2
+        completed.summary_json!.created_counts.sensors = 1
+        completed.summary_json!.created_counts.devices = 3
+        completed.summary_json!.created_counts.sound_classifications = 1
+        vi.mocked(dataImportsApi.getStatus).mockResolvedValueOnce({
+            code: 200,
+            message: "ok",
+            data: completed,
+        })
+
+        render(
+            <MemoryRouter>
+                <ImportBundleDrawer open projectId={1} onClose={vi.fn()} onImported={vi.fn()} />
+            </MemoryRouter>
+        )
+
+        const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+        fireEvent.change(fileInput, {
+            target: { files: [new File(["zip"], "bundle.zip", { type: "application/zip" })] },
+        })
+        await userEvent.click(screen.getByRole("button", { name: /^import$/i }))
+        await userEvent.click(screen.getByRole("button", { name: "Confirm & Import" }))
+
+        await waitFor(() => {
+            expect(screen.getAllByText("Taxa").length).toBeGreaterThanOrEqual(2)
+            expect(screen.getAllByText("Sensors").length).toBeGreaterThanOrEqual(2)
+            expect(screen.getAllByText("Devices").length).toBeGreaterThanOrEqual(2)
+            expect(screen.getAllByText("Sound classifications").length).toBeGreaterThanOrEqual(2)
+        })
+        const taxaLabel = screen.getAllByText("Taxa")[0]
+        expect(taxaLabel?.closest("th")?.nextElementSibling).toHaveTextContent("2")
+        const devicesLabel = screen.getAllByText("Devices")[0]
+        expect(devicesLabel?.closest("th")?.nextElementSibling).toHaveTextContent("3")
+        overlay.remove()
     })
 
     it("formats counts without audio/photo breakdown", () => {

@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.deps import CurrentUser, RedisDep, SessionDep
+from app.api.deps import ActiveAdmin, RedisDep, SessionDep
 from app.schemas.data_import import (
     DataImportCreateRequest,
     DataImportCreateResponse,
@@ -18,15 +18,15 @@ router = APIRouter(prefix="/data-imports", tags=["离线数据导入 / data impo
 async def create_data_import(
     session: SessionDep,
     redis: RedisDep,
-    current_user: CurrentUser,
+    current_user: ActiveAdmin,
     payload: DataImportCreateRequest,
 ) -> ApiResponse[DataImportCreateResponse]:
     """
     创建离线导入上传会话，并返回后续分块上传要使用的 batch_id。 /
     Create an offline import upload session and return the batch_id used by chunk upload.
 
-    权限要求：当前用户必须对 project_id 拥有 project:write。 /
-    Permission: current user must have project:write on the target project.
+    权限要求：仅限管理员。 /
+    Permission: administrator only.
     """
     return api_success(
         data=await data_import_service.create_upload_session(session, redis, current_user, payload)
@@ -38,12 +38,13 @@ async def get_data_import(
     batch_id: str,
     session: SessionDep,
     redis: RedisDep,
-    current_user: CurrentUser,
+    current_user: ActiveAdmin,
 ) -> ApiResponse[DataImportStatusResponse]:
     """
-    查询离线导入状态、队列关联信息与导入结果摘要。 /
-    Query the offline import status, queue linkage, and import summary.
+    查询离线导入状态、队列关联信息与导入结果摘要（仅限管理员）。 /
+    Query the offline import status, queue linkage, and import summary (administrator only).
     """
+    _ = current_user
     return api_success(
-        data=await data_import_service.get_status(session, redis, current_user, batch_id)
+        data=await data_import_service.get_status(session, redis, batch_id)
     )

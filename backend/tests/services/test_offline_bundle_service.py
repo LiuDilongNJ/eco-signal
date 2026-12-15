@@ -22,20 +22,29 @@ from app.models import (
     AnnotationReview,
     AnnotationReviewStatus,
     AudioSetting,
+    Camera,
     Collection,
     FileUpload,
+    IucnGet,
     Label,
     LabelMedia,
+    Lens,
+    License,
     Media,
     MediaCollection,
+    Microphone,
     PhotoSetting,
     Project,
     ProjectCollection,
     Queue,
+    Recorder,
+    Role,
+    Sensor,
     Setting,
     Site,
     SiteCollection,
     SoundClassification,
+    Taxon,
     User,
 )
 from app.schemas.data_import import DataImportSummary
@@ -117,8 +126,25 @@ def _build_bundle_bytes(
     sound_id: int,
     review_status_name: str,
     collection_uuid: str | None = None,
+    collection_creator_id: int = 1,
+    site_creator_id: int = 1,
+    media_uploader_id: int = 1,
+    media_creator_id: int = 1,
+    annotation_creator_id: int = 1,
+    reviewer_id: int = 1,
     sensor_id: int | None = None,
-    license_id: int | None = None,
+    license_name: str | None = None,
+    taxon_id: int | None = None,
+    review_taxon_id: int | None = None,
+    realm_id: int | None = None,
+    biome_id: int | None = None,
+    functional_type_id: int | None = None,
+    sound_component: str | None = "Biophony",
+    sound_type: str | None = "Bird",
+    taxa: list[dict] | None = None,
+    sensors: list[dict] | None = None,
+    users: list[dict] | None = None,
+    sound_classifications: list[dict] | None = None,
     label_assignments: list[tuple[int, str]] | None = None,
     federation_secret: str = "",
 ) -> bytes:
@@ -130,10 +156,78 @@ def _build_bundle_bytes(
     media_md5 = hashlib.md5(media_bytes).hexdigest()
     media_sha256 = hashlib.sha256(media_bytes).hexdigest()
     media_bundle_path = f"media/sounds/{media_uuid}/clip.wav"
+    resolved_labels = label_assignments if label_assignments is not None else [(1, "checked")]
     labels = [
         {"media_uuid": media_uuid, "user_id": user_id, "label_name": label_name}
-        for user_id, label_name in (label_assignments or [(1, "checked")])
+        for user_id, label_name in resolved_labels
     ]
+
+    if taxa is None:
+        resolved_taxon_ids = []
+        for tid in (taxon_id, review_taxon_id):
+            if tid is not None and tid not in resolved_taxon_ids:
+                resolved_taxon_ids.append(tid)
+        taxa = [
+            {
+                "taxon_id": tid,
+                "col_species_id": f"COL-SP-{tid}",
+                "cached_scientific_name": f"Taxon {tid}",
+                "taxonomy_source": "CatalogueOfLife-XR",
+            }
+            for tid in resolved_taxon_ids
+        ]
+
+    if sensors is None:
+        if sensor_id is not None:
+            sensors = [
+                {
+                    "sensor_id": sensor_id,
+                    "uuid": str(uuid.uuid4()),
+                    "name": f"Sensor {sensor_id}",
+                    "sensor_type": "audio",
+                    "recorder": {
+                        "uuid": str(uuid.uuid4()),
+                        "name": "Recorder",
+                        "version": "1.0",
+                        "brand": "Acme",
+                    },
+                    "microphone": {
+                        "uuid": str(uuid.uuid4()),
+                        "name": "Microphone",
+                        "sensitivity": -38,
+                    },
+                    "camera": None,
+                    "lens": None,
+                }
+            ]
+        else:
+            sensors = []
+
+    if users is None:
+        seen_user_ids: list[int] = []
+        for uid in (
+            [collection_creator_id, site_creator_id, media_uploader_id, media_creator_id, annotation_creator_id, reviewer_id]
+            + [uid for uid, _ in resolved_labels]
+        ):
+            if uid not in seen_user_ids:
+                seen_user_ids.append(uid)
+        users = [
+            {
+                "user_id": uid,
+                "username": "admin" if uid == 1 else f"user-{uid}",
+                "email": settings.FIRST_SUPERUSER if uid == 1 else f"missing-{uid}@example.invalid",
+            }
+            for uid in seen_user_ids
+        ]
+
+    if sound_classifications is None:
+        sound_classifications = [
+            {
+                "sound_id": sound_id,
+                "soundscape_component": sound_component,
+                "sound_type": sound_type,
+            }
+        ]
 
     files = {
         "data/collection.json": json.dumps(
@@ -142,11 +236,23 @@ def _build_bundle_bytes(
                 "name": "Imported Collection",
                 "public_access": False,
                 "public_tags": False,
+                "creator_id": collection_creator_id,
             },
             separators=(",", ":"),
         ).encode("utf-8"),
         "data/sites.json": json.dumps(
-            [{"uuid": site_uuid, "name": "Imported Site", "longitude": 12.3, "latitude": 45.6}],
+            [
+                {
+                    "uuid": site_uuid,
+                    "name": "Imported Site",
+                    "longitude": 12.3,
+                    "latitude": 45.6,
+                    "realm_id": realm_id,
+                    "biome_id": biome_id,
+                    "functional_type_id": functional_type_id,
+                    "creator_id": site_creator_id,
+                }
+            ],
             separators=(",", ":"),
         ).encode("utf-8"),
         "data/media.json": json.dumps(
@@ -160,11 +266,11 @@ def _build_bundle_bytes(
                     "name": "clip.wav",
                     "size_b": len(media_bytes),
                     "md5_hash": media_md5,
-                    "uploader_id": 1,
-                    "creator_id": 1,
+                    "uploader_id": media_uploader_id,
+                    "creator_id": media_creator_id,
                     "site_uuid": site_uuid,
+                    "license_name": license_name,
                     "sensor_id": sensor_id,
-                    "license_id": license_id,
                     "audio_setting": {
                         "sampling_rate_hz": 44100,
                         "duration_s": 1.5,
@@ -182,7 +288,8 @@ def _build_bundle_bytes(
                     "uuid": annotation_uuid,
                     "media_uuid": media_uuid,
                     "sound_id": sound_id,
-                    "creator_id": 1,
+                    "creator_id": annotation_creator_id,
+                    "taxon_id": taxon_id,
                     "min_x": 0.0,
                     "max_x": 1.0,
                     "min_y": 0.0,
@@ -192,12 +299,26 @@ def _build_bundle_bytes(
             separators=(",", ":"),
         ).encode("utf-8"),
         "data/reviews.json": json.dumps(
-            [{"annotation_uuid": annotation_uuid, "reviewer_id": 1, "status_name": review_status_name, "note": "approved"}],
+            [
+                {
+                    "annotation_uuid": annotation_uuid,
+                    "reviewer_id": reviewer_id,
+                    "status_name": review_status_name,
+                    "taxon_id": review_taxon_id,
+                    "note": "approved",
+                }
+            ],
             separators=(",", ":"),
         ).encode("utf-8"),
         "data/labels.json": json.dumps(
             labels,
             separators=(",", ":"),
+        ).encode("utf-8"),
+        "data/taxa.json": json.dumps(taxa, separators=(",", ":")).encode("utf-8"),
+        "data/sensors.json": json.dumps(sensors, separators=(",", ":")).encode("utf-8"),
+        "data/users.json": json.dumps(users, separators=(",", ":")).encode("utf-8"),
+        "data/sound_classifications.json": json.dumps(
+            sound_classifications, separators=(",", ":")
         ).encode("utf-8"),
         media_bundle_path: media_bytes,
     }
@@ -219,6 +340,10 @@ def _build_bundle_bytes(
             "annotations": 1,
             "reviews": 1,
             "labels": len(labels),
+            "taxa": len(taxa),
+            "sensors": len(sensors),
+            "users": len(users),
+            "sound_classifications": len(sound_classifications),
         },
         "warnings": [],
     }
@@ -319,6 +444,7 @@ def _build_media_only_bundle(
                 "name": "Media Bundle",
                 "public_access": False,
                 "public_tags": False,
+                "creator_id": 1,
             },
             separators=(",", ":"),
         ).encode(),
@@ -326,6 +452,13 @@ def _build_media_only_bundle(
         "data/annotations.json": b"[]",
         "data/reviews.json": b"[]",
         "data/labels.json": b"[]",
+        "data/taxa.json": b"[]",
+        "data/sensors.json": b"[]",
+        "data/users.json": json.dumps(
+            [{"user_id": 1, "username": "admin", "email": settings.FIRST_SUPERUSER}],
+            separators=(",", ":"),
+        ).encode(),
+        "data/sound_classifications.json": b"[]",
     }
     media_payload = []
     for spec in media_specs:
@@ -390,6 +523,10 @@ def _build_media_only_bundle(
             "annotations": 0,
             "reviews": 0,
             "labels": 0,
+            "taxa": 0,
+            "sensors": 0,
+            "users": 1,
+            "sound_classifications": 0,
         },
         "warnings": [],
     }
@@ -728,6 +865,7 @@ def test_validate_bundle_payloads_rejects_manifest_and_media_mismatches() -> Non
         checksums = json.loads(archive.read("checksums.json"))
         collection = json.loads(archive.read("data/collection.json"))
         media = json.loads(archive.read("data/media.json"))
+        users = json.loads(archive.read("data/users.json"))
 
     arguments = {
         "manifest": manifest,
@@ -738,6 +876,10 @@ def test_validate_bundle_payloads_rejects_manifest_and_media_mismatches() -> Non
         "annotations_payload": [],
         "reviews_payload": [],
         "labels_payload": [],
+        "taxa_payload": [],
+        "sensors_payload": [],
+        "users_payload": users,
+        "sound_classifications_payload": [],
     }
     with pytest.raises(HTTPException, match="Collection UUID"):
         offline_bundle_service._validate_bundle_payloads(
@@ -811,6 +953,10 @@ def test_export_collection_bundle_includes_media(tmp_path: Path, db: Session) ->
         assert "data/annotations.json" in names
         assert "data/reviews.json" in names
         assert "data/labels.json" in names
+        assert "data/taxa.json" in names
+        assert "data/sensors.json" in names
+        assert "data/users.json" in names
+        assert "data/sound_classifications.json" in names
         assert any(name.startswith("media/") for name in names)
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["includes_media"] is True
@@ -859,6 +1005,10 @@ def test_import_collection_bundle_reuses_public_label_for_existing_association_u
         bundle_bytes=_build_bundle_bytes(
             sound_id=sound.sound_id,
             review_status_name=status.name,
+            users=[
+                {"user_id": 1, "username": uploader.username, "email": uploader.email},
+                {"user_id": original_user.user_id, "username": original_user.username, "email": original_user.email},
+            ],
             label_assignments=[(original_user.user_id, public_label.name.lower())],
         ),
     )
@@ -882,6 +1032,10 @@ def test_import_collection_bundle_reuses_private_label_for_existing_association_
         bundle_bytes=_build_bundle_bytes(
             sound_id=sound.sound_id,
             review_status_name=status.name,
+            users=[
+                {"user_id": 1, "username": uploader.username, "email": uploader.email},
+                {"user_id": original_user.user_id, "username": original_user.username, "email": original_user.email},
+            ],
             label_assignments=[(original_user.user_id, private_label.name.upper())],
         ),
     )
@@ -903,6 +1057,10 @@ def test_import_collection_bundle_creates_private_label_for_existing_association
         bundle_bytes=_build_bundle_bytes(
             sound_id=sound.sound_id,
             review_status_name=status.name,
+            users=[
+                {"user_id": 1, "username": uploader.username, "email": uploader.email},
+                {"user_id": original_user.user_id, "username": original_user.username, "email": original_user.email},
+            ],
             label_assignments=[(original_user.user_id, label_name)],
         ),
     )
@@ -939,6 +1097,7 @@ def test_import_collection_bundle_falls_back_to_current_user_and_is_idempotent(d
     label = db.exec(select(Label).where(Label.name == label_name)).one()
     links = db.exec(select(LabelMedia).where(LabelMedia.label_id == label.label_id)).all()
     assert first_result.created_counts.labels == 1
+    assert any(w.resource_type == "user" and "user-999999999" in w.message for w in first_result.warnings)
     assert label.creator_id == uploader.user_id
     assert len(links) == 1
     assert links[0].user_id == uploader.user_id
@@ -1113,7 +1272,7 @@ def test_import_collection_bundle_reuses_existing_collection_and_links_project(d
     ).first() is not None
 
 
-def test_import_collection_bundle_nulls_missing_sensor_and_license_with_warnings(db: Session) -> None:
+def test_import_collection_bundle_creates_missing_sensor_and_nulls_missing_license(db: Session) -> None:
     sound = SoundClassification(soundscape_component="Biophony", sound_type="Bird")
     status = AnnotationReviewStatus(name="approved")
     project = Project(name=f"Project {uuid.uuid4().hex[:6]}", url=f"https://{uuid.uuid4().hex[:6]}.example", creator_id=1)
@@ -1126,7 +1285,7 @@ def test_import_collection_bundle_nulls_missing_sensor_and_license_with_warnings
     uploader = db.get(User, 1)
     assert uploader is not None
 
-    relative_bundle_path = Path("tmp") / "pending" / str(uploader.user_id) / "bundle-missing-fks.zip"
+    relative_bundle_path = Path("tmp") / "pending" / str(uploader.user_id) / "bundle-missing-license.zip"
     bundle_path = Path(settings.MEDIA_ROOT) / relative_bundle_path
     bundle_path.parent.mkdir(parents=True, exist_ok=True)
     bundle_path.write_bytes(
@@ -1134,15 +1293,15 @@ def test_import_collection_bundle_nulls_missing_sensor_and_license_with_warnings
             sound_id=sound.sound_id,
             review_status_name=status.name,
             sensor_id=999999,
-            license_id=999998,
+            license_name="Missing License",
         )
     )
 
     file_upload = FileUpload(
         batch_id=uuid.uuid4(),
         path=relative_bundle_path.as_posix(),
-        filename="bundle-missing-fks.zip",
-        name="bundle-missing-fks.zip",
+        filename="bundle-missing-license.zip",
+        name="bundle-missing-license.zip",
         directory=1,
         uploader_id=uploader.user_id,
         status=1,
@@ -1165,13 +1324,14 @@ def test_import_collection_bundle_nulls_missing_sensor_and_license_with_warnings
         .where(MediaCollection.collection_id == result.collection_id)
     ).first()
     assert media is not None
-    assert media.sensor_id is None
+    assert media.sensor_id is not None
     assert media.license_id is None
     assert result.created_counts.media == 1
+    assert result.created_counts.sensors == 1
+    assert result.created_counts.devices == 2
     media_warnings = [warning for warning in result.warnings if warning.resource_type == "media"]
-    assert len(media_warnings) == 2
-    assert any("sensor_id=999999" in warning.message for warning in result.warnings)
-    assert any("license_id=999998" in warning.message for warning in result.warnings)
+    assert len(media_warnings) == 1
+    assert "Missing License" in media_warnings[0].message
 
 
 def test_import_collection_bundle_supports_mixed_audio_and_photos(db: Session) -> None:
@@ -2245,6 +2405,1111 @@ def test_import_collection_bundle_defer_cleanup_and_cleanup_error_safety(
     assert imported_media_2 is not None
     media_file_2 = Path(settings.MEDIA_ROOT) / "sounds" / str(result_2.collection_id) / str(imported_media_2.directory) / imported_media_2.filename
     assert media_file_2.is_file()
+
+
+def test_export_collection_bundle_includes_referenced_lookup_files(tmp_path: Path, db: Session) -> None:
+    referenced_taxon = Taxon(
+        col_species_id=f"SP-{uuid.uuid4().hex[:6]}",
+        cached_scientific_name="Parus major",
+        cached_common_name="Great tit",
+        taxonomy_source="CatalogueOfLife-XR",
+    )
+    unreferenced_taxon = Taxon(
+        col_species_id=f"SP-UNREF-{uuid.uuid4().hex[:6]}",
+        cached_scientific_name="Unused species",
+        taxonomy_source="CatalogueOfLife-XR",
+    )
+    recorder = Recorder(name="AudioMoth", version="1.2", brand="Open Acoustic")
+    microphone = Microphone(name="MEMS", sensitivity=-38, signal_to_noise_ratio=65)
+    unreferenced_recorder = Recorder(name="UnusedRec", version="1.0", brand="Other")
+    lic = License(name=f"CC-BY-{uuid.uuid4().hex[:6]}", link="https://creativecommons.org/licenses/by/4.0/")
+    sound = SoundClassification(soundscape_component="Biophony", sound_type=f"Song-{uuid.uuid4().hex[:4]}")
+    unused_sound = SoundClassification(soundscape_component="Geophony", sound_type=f"Rain-{uuid.uuid4().hex[:4]}")
+    review_status = AnnotationReviewStatus(name=f"ok-{uuid.uuid4().hex[:6]}")
+    db.add_all([referenced_taxon, unreferenced_taxon, recorder, microphone, unreferenced_recorder, lic, sound, unused_sound, review_status])
+    db.flush()
+
+    sensor = Sensor(
+        name="AudioMoth + MEMS",
+        sensor_type="audio",
+        recorder_id=recorder.recorder_id,
+        microphone_id=microphone.microphone_id,
+        serial_number="SN-1",
+    )
+    unused_sensor = Sensor(
+        name="Unused Sensor",
+        sensor_type="audio",
+        recorder_id=unreferenced_recorder.recorder_id,
+        microphone_id=microphone.microphone_id,
+    )
+    db.add_all([sensor, unused_sensor])
+    db.flush()
+
+    collection = Collection(name=f"ExportRefs {uuid.uuid4().hex[:6]}", creator_id=1)
+    db.add(collection)
+    db.flush()
+
+    content = b"ref-audio"
+    _write_media_file(collection.collection_id, 3, "ref.wav", content)
+    audio_setting = AudioSetting(sampling_rate_hz=44100, duration_s=1.0, channel_num=1)
+    db.add(audio_setting)
+    db.flush()
+    media = Media(
+        media_type="audio",
+        directory=3,
+        filename="ref.wav",
+        name="ref.wav",
+        size_b=len(content),
+        md5_hash=hashlib.md5(content).hexdigest(),
+        uploader_id=1,
+        creator_id=1,
+        sensor_id=sensor.sensor_id,
+        license_id=lic.license_id,
+        audio_setting_id=audio_setting.audio_setting_id,
+    )
+    db.add(media)
+    db.flush()
+    db.add(MediaCollection(media_id=media.media_id, collection_id=collection.collection_id, added_by=1))
+    annotation = Annotation(
+        media_id=media.media_id,
+        creator_id=1,
+        sound_id=sound.sound_id,
+        taxon_id=referenced_taxon.taxon_id,
+        min_x=0.0,
+        max_x=0.5,
+        min_y=0.0,
+        max_y=500.0,
+    )
+    db.add(annotation)
+    db.flush()
+    db.add(
+        AnnotationReview(
+            annotation_id=annotation.annotation_id,
+            reviewer_id=1,
+            annotation_review_status_id=review_status.annotation_review_status_id,
+            taxon_id=referenced_taxon.taxon_id,
+        )
+    )
+    db.commit()
+
+    output_path = tmp_path / "export-refs.zip"
+    offline_bundle_service.export_collection_bundle(db, collection.collection_id, output_path=output_path)
+
+    with zipfile.ZipFile(output_path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        taxa = json.loads(archive.read("data/taxa.json"))
+        sensors = json.loads(archive.read("data/sensors.json"))
+        users = json.loads(archive.read("data/users.json"))
+        sounds = json.loads(archive.read("data/sound_classifications.json"))
+        media_rows = json.loads(archive.read("data/media.json"))
+
+    assert manifest["counts"]["taxa"] == 1
+    assert manifest["counts"]["sensors"] == 1
+    assert manifest["counts"]["users"] == 1
+    assert manifest["counts"]["sound_classifications"] == 1
+    assert [t["taxon_id"] for t in taxa] == [referenced_taxon.taxon_id]
+    assert [s["sensor_id"] for s in sensors] == [sensor.sensor_id]
+    assert sensors[0]["recorder"]["uuid"] == str(recorder.uuid)
+    assert sensors[0]["microphone"]["uuid"] == str(microphone.uuid)
+    assert [u["user_id"] for u in users] == [1]
+    assert [sc["sound_id"] for sc in sounds] == [sound.sound_id]
+    assert media_rows[0]["license_name"] == lic.name
+
+
+def test_import_bundle_maps_taxon_by_col_id_when_local_id_differs(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    wrong_species = Taxon(
+        col_species_id=f"WRONG-{uuid.uuid4().hex[:6]}",
+        cached_scientific_name="Wrong species",
+        taxonomy_source="CatalogueOfLife-XR",
+    )
+    expected_species = Taxon(
+        col_species_id=f"RIGHT-{uuid.uuid4().hex[:6]}",
+        cached_scientific_name="Parus major",
+        taxonomy_source="CatalogueOfLife-XR",
+    )
+    db.add_all([wrong_species, expected_species])
+    db.commit()
+    db.refresh(wrong_species)
+    db.refresh(expected_species)
+
+    # Bundle carries wrong_species.taxon_id as source ID, but COL ID belongs to expected_species.
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        taxon_id=wrong_species.taxon_id,
+        review_taxon_id=wrong_species.taxon_id,
+        taxa=[
+            {
+                "taxon_id": wrong_species.taxon_id,
+                "col_species_id": expected_species.col_species_id.lower(),
+                "cached_scientific_name": "Parus major",
+                "taxonomy_source": "CatalogueOfLife-XR",
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    annotation = db.exec(
+        select(Annotation)
+        .join(Media, Media.media_id == Annotation.media_id)
+        .join(MediaCollection, MediaCollection.media_id == Media.media_id)
+        .where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    review = db.exec(select(AnnotationReview).where(AnnotationReview.annotation_id == annotation.annotation_id)).one()
+    assert annotation.taxon_id == expected_species.taxon_id
+    assert review.taxon_id == expected_species.taxon_id
+    assert result.skipped_counts.taxa == 1
+    assert result.created_counts.taxa == 0
+
+
+def test_import_bundle_creates_missing_taxon(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    col_id = f"NEWSP-{uuid.uuid4().hex[:6]}"
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        taxon_id=501,
+        taxa=[
+            {
+                "taxon_id": 501,
+                "col_species_id": col_id,
+                "col_genus_id": "GEN1",
+                "cached_scientific_name": "Erithacus rubecula",
+                "cached_common_name": "European robin",
+                "taxonomy_source": "CatalogueOfLife-XR",
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    created_taxon = db.exec(select(Taxon).where(Taxon.col_species_id == col_id)).one()
+    annotation = db.exec(
+        select(Annotation)
+        .join(Media, Media.media_id == Annotation.media_id)
+        .join(MediaCollection, MediaCollection.media_id == Media.media_id)
+        .where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert annotation.taxon_id == created_taxon.taxon_id
+    assert created_taxon.cached_scientific_name == "Erithacus rubecula"
+    assert created_taxon.cached_common_name == "European robin"
+    assert result.created_counts.taxa == 1
+
+
+def test_import_bundle_matches_custom_taxon_by_scientific_name(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    sci_name = f"Custom Frog {uuid.uuid4().hex[:6]}"
+    custom = Taxon(
+        cached_scientific_name=sci_name,
+        cached_common_name="Local Frog",
+        taxonomy_source="custom",
+    )
+    db.add(custom)
+    db.commit()
+    db.refresh(custom)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        taxon_id=888,
+        taxa=[
+            {
+                "taxon_id": 888,
+                "cached_scientific_name": f"  {sci_name.lower()}  ",
+                "cached_common_name": "Different Name",
+                "taxonomy_source": "custom",
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    annotation = db.exec(
+        select(Annotation)
+        .join(Media, Media.media_id == Annotation.media_id)
+        .join(MediaCollection, MediaCollection.media_id == Media.media_id)
+        .where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert annotation.taxon_id == custom.taxon_id
+    assert result.skipped_counts.taxa == 1
+    assert result.created_counts.taxa == 0
+
+
+def test_import_bundle_keeps_target_taxon_values(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    col_id = f"KEEP-{uuid.uuid4().hex[:6]}"
+    existing = Taxon(
+        col_species_id=col_id,
+        cached_scientific_name="Original name",
+        cached_common_name="Target common name",
+        taxonomy_source="CatalogueOfLife-XR",
+    )
+    db.add(existing)
+    db.commit()
+    db.refresh(existing)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        taxon_id=77,
+        taxa=[
+            {
+                "taxon_id": 77,
+                "col_species_id": col_id,
+                "cached_scientific_name": "Bundle name",
+                "cached_common_name": "Bundle common name",
+                "taxonomy_source": "CatalogueOfLife-XR",
+            }
+        ],
+    )
+    _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    db.refresh(existing)
+    assert existing.cached_scientific_name == "Original name"
+    assert existing.cached_common_name == "Target common name"
+
+
+def test_import_bundle_reuses_sensor_by_uuid(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    recorder = Recorder(name="Target Rec")
+    mic = Microphone(name="Target Mic")
+    db.add_all([recorder, mic])
+    db.flush()
+    sensor = Sensor(
+        name="Target Sensor",
+        sensor_type="audio",
+        recorder_id=recorder.recorder_id,
+        microphone_id=mic.microphone_id,
+        description="keep me",
+    )
+    db.add(sensor)
+    db.commit()
+    db.refresh(sensor)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        sensor_id=999,
+        sensors=[
+            {
+                "sensor_id": 999,
+                "uuid": str(sensor.uuid),
+                "name": "Bundle Sensor Name",
+                "sensor_type": "audio",
+                "description": "overwrite attempt",
+                "recorder": {"uuid": str(recorder.uuid), "name": "Target Rec"},
+                "microphone": {"uuid": str(mic.uuid), "name": "Target Mic"},
+                "camera": None,
+                "lens": None,
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    db.refresh(sensor)
+    media = db.exec(
+        select(Media).join(MediaCollection).where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert media.sensor_id == sensor.sensor_id
+    assert sensor.name == "Target Sensor"
+    assert sensor.description == "keep me"
+    assert result.skipped_counts.sensors == 1
+    assert result.created_counts.sensors == 0
+
+
+def test_import_bundle_matches_sensor_by_device_combination(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    recorder = Recorder(name="SM4", version="1", brand="Wildlife")
+    mic = Microphone(name="Built-in")
+    db.add_all([recorder, mic])
+    db.flush()
+    existing_sensor = Sensor(
+        name="Existing Combo",
+        sensor_type="audio",
+        recorder_id=recorder.recorder_id,
+        microphone_id=mic.microphone_id,
+    )
+    db.add(existing_sensor)
+    db.commit()
+    db.refresh(existing_sensor)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        sensor_id=55,
+        sensors=[
+            {
+                "sensor_id": 55,
+                "uuid": str(uuid.uuid4()),
+                "name": "Different UUID Same Devices",
+                "sensor_type": "audio",
+                "recorder": {"uuid": str(recorder.uuid), "name": "SM4"},
+                "microphone": {"uuid": str(mic.uuid), "name": "Built-in"},
+                "camera": None,
+                "lens": None,
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    media = db.exec(
+        select(Media).join(MediaCollection).where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert media.sensor_id == existing_sensor.sensor_id
+    assert result.skipped_counts.sensors == 1
+    assert result.created_counts.sensors == 0
+
+
+def test_import_bundle_matches_sensor_by_device_combination_and_serial_number(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    camera = Camera(name="TrapCam", brand="Bushnell")
+    lens = Lens(name="50mm", focal_length="50mm")
+    db.add_all([camera, lens])
+    db.flush()
+    existing_sensor = Sensor(
+        name="Cam With Lens",
+        sensor_type="photo",
+        camera_id=camera.camera_id,
+        lens_id=lens.lens_id,
+        serial_number="SN-TARGET-01",
+    )
+    db.add(existing_sensor)
+    db.commit()
+    db.refresh(existing_sensor)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        sensor_id=66,
+        sensors=[
+            {
+                "sensor_id": 66,
+                "uuid": str(uuid.uuid4()),
+                "name": "Cam Same Serial",
+                "sensor_type": "photo",
+                "serial_number": "SN-TARGET-01",
+                "recorder": None,
+                "microphone": None,
+                "camera": {"uuid": str(camera.uuid), "name": "TrapCam"},
+                "lens": {"uuid": str(lens.uuid), "name": "50mm"},
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    media = db.exec(
+        select(Media).join(MediaCollection).where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert media.sensor_id == existing_sensor.sensor_id
+    assert result.skipped_counts.sensors == 1
+    assert result.created_counts.sensors == 0
+
+
+def test_import_bundle_creates_sensor_when_serial_number_differs(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    camera = Camera(name="TrapCam", brand="Bushnell")
+    lens = Lens(name="50mm", focal_length="50mm")
+    db.add_all([camera, lens])
+    db.flush()
+    existing_sensor = Sensor(
+        name="Cam With Lens",
+        sensor_type="photo",
+        camera_id=camera.camera_id,
+        lens_id=lens.lens_id,
+        serial_number="SN-TARGET-01",
+    )
+    db.add(existing_sensor)
+    db.commit()
+    db.refresh(existing_sensor)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        sensor_id=66,
+        sensors=[
+            {
+                "sensor_id": 66,
+                "uuid": str(uuid.uuid4()),
+                "name": "Cam Different Serial",
+                "sensor_type": "photo",
+                "serial_number": "SN-BUNDLE-99",
+                "recorder": None,
+                "microphone": None,
+                "camera": {"uuid": str(camera.uuid), "name": "TrapCam"},
+                "lens": {"uuid": str(lens.uuid), "name": "50mm"},
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    db.refresh(existing_sensor)
+    media = db.exec(
+        select(Media).join(MediaCollection).where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    imported_sensor = db.get(Sensor, media.sensor_id)
+    assert imported_sensor is not None
+    assert media.sensor_id != existing_sensor.sensor_id
+    assert existing_sensor.serial_number == "SN-TARGET-01"
+    assert imported_sensor.serial_number == "SN-BUNDLE-99"
+    assert result.created_counts.sensors == 1
+    assert result.skipped_counts.sensors == 0
+
+
+def test_import_bundle_creates_sensor_when_one_serial_number_is_blank(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    recorder = Recorder(name="SM4", version="1", brand="Wildlife")
+    mic = Microphone(name="Built-in")
+    db.add_all([recorder, mic])
+    db.flush()
+    existing_sensor = Sensor(
+        name="Serialized Combo",
+        sensor_type="audio",
+        recorder_id=recorder.recorder_id,
+        microphone_id=mic.microphone_id,
+        serial_number="SN-TARGET-01",
+    )
+    db.add(existing_sensor)
+    db.commit()
+    db.refresh(existing_sensor)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        sensor_id=67,
+        sensors=[
+            {
+                "sensor_id": 67,
+                "uuid": str(uuid.uuid4()),
+                "name": "Model Level Combo",
+                "sensor_type": "audio",
+                "serial_number": None,
+                "recorder": {"uuid": str(recorder.uuid), "name": "SM4"},
+                "microphone": {"uuid": str(mic.uuid), "name": "Built-in"},
+                "camera": None,
+                "lens": None,
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    media = db.exec(
+        select(Media).join(MediaCollection).where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    imported_sensor = db.get(Sensor, media.sensor_id)
+    assert imported_sensor is not None
+    assert media.sensor_id != existing_sensor.sensor_id
+    assert imported_sensor.serial_number is None
+    assert result.created_counts.sensors == 1
+    assert result.skipped_counts.sensors == 0
+
+
+def test_import_bundle_matches_blank_and_whitespace_serial_number_sensors(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    recorder = Recorder(name="SM4", version="1", brand="Wildlife")
+    mic = Microphone(name="Built-in")
+    db.add_all([recorder, mic])
+    db.flush()
+    existing_sensor = Sensor(
+        name="Empty Serial Combo",
+        sensor_type="audio",
+        recorder_id=recorder.recorder_id,
+        microphone_id=mic.microphone_id,
+        serial_number="",
+    )
+    db.add(existing_sensor)
+    db.commit()
+    db.refresh(existing_sensor)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        sensor_id=68,
+        sensors=[
+            {
+                "sensor_id": 68,
+                "uuid": str(uuid.uuid4()),
+                "name": "Whitespace Serial Combo",
+                "sensor_type": "audio",
+                "serial_number": "  ",
+                "recorder": {"uuid": str(recorder.uuid), "name": "SM4"},
+                "microphone": {"uuid": str(mic.uuid), "name": "Built-in"},
+                "camera": None,
+                "lens": None,
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    media = db.exec(
+        select(Media).join(MediaCollection).where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert media.sensor_id == existing_sensor.sensor_id
+    assert result.skipped_counts.sensors == 1
+    assert result.created_counts.sensors == 0
+
+
+def test_import_bundle_creates_sensor_and_devices_by_uuid(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    existing_recorder = Recorder(name="Existing Recorder")
+    db.add(existing_recorder)
+    db.commit()
+    db.refresh(existing_recorder)
+
+    new_mic_uuid = uuid.uuid4()
+    new_sensor_uuid = uuid.uuid4()
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        sensor_id=77,
+        sensors=[
+            {
+                "sensor_id": 77,
+                "uuid": str(new_sensor_uuid),
+                "name": "New Combo Sensor",
+                "sensor_type": "audio",
+                "recorder": {"uuid": str(existing_recorder.uuid), "name": "Ignored"},
+                "microphone": {"uuid": str(new_mic_uuid), "name": "Brand New Mic", "sensitivity": -42},
+                "camera": None,
+                "lens": None,
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    created_mic = db.exec(select(Microphone).where(Microphone.uuid == new_mic_uuid)).one()
+    created_sensor = db.exec(select(Sensor).where(Sensor.uuid == new_sensor_uuid)).one()
+    assert created_sensor.recorder_id == existing_recorder.recorder_id
+    assert created_sensor.microphone_id == created_mic.microphone_id
+    assert created_mic.sensitivity == -42
+    assert result.created_counts.sensors == 1
+    assert result.created_counts.devices == 1
+    assert result.skipped_counts.devices == 1
+
+
+def test_import_bundle_maps_user_by_email(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    target_user = _create_user(db, role_id=uploader.role_id)
+    other_user = _create_user(db, role_id=uploader.role_id)
+
+    # Source user_id belongs to other_user locally, but email belongs to target_user.
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        collection_creator_id=other_user.user_id,
+        site_creator_id=other_user.user_id,
+        media_uploader_id=other_user.user_id,
+        media_creator_id=other_user.user_id,
+        annotation_creator_id=other_user.user_id,
+        reviewer_id=other_user.user_id,
+        users=[
+            {
+                "user_id": other_user.user_id,
+                "username": "remote-name",
+                "email": target_user.email.upper(),
+            }
+        ],
+        label_assignments=[(other_user.user_id, f"lbl-{uuid.uuid4().hex[:6]}")],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    collection = db.get(Collection, result.collection_id)
+    media = db.exec(select(Media).join(MediaCollection).where(MediaCollection.collection_id == result.collection_id)).one()
+    annotation = db.exec(select(Annotation).where(Annotation.media_id == media.media_id)).one()
+    review = db.exec(select(AnnotationReview).where(AnnotationReview.annotation_id == annotation.annotation_id)).one()
+    assert collection is not None and collection.creator_id == target_user.user_id
+    assert media.creator_id == target_user.user_id
+    assert media.uploader_id == target_user.user_id
+    assert annotation.creator_id == target_user.user_id
+    assert review.reviewer_id == target_user.user_id
+
+
+def test_import_bundle_falls_back_to_importer_when_email_ambiguous_or_missing(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    shared_email = f"dup-{uuid.uuid4().hex[:6]}@example.com"
+    u1 = User(username=f"dup1-{uuid.uuid4().hex[:6]}", name="D1", email=shared_email, password="x", role_id=uploader.role_id)
+    u2 = User(username=f"dup2-{uuid.uuid4().hex[:6]}", name="D2", email=shared_email, password="x", role_id=uploader.role_id)
+    db.add_all([u1, u2])
+    db.commit()
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        collection_creator_id=701,
+        annotation_creator_id=702,
+        users=[
+            {"user_id": 1, "username": uploader.username, "email": uploader.email},
+            {"user_id": 701, "username": "dup-user", "email": shared_email},
+            {"user_id": 702, "username": "ghost-user", "email": "nobody@example.invalid"},
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    collection = db.get(Collection, result.collection_id)
+    annotation = db.exec(
+        select(Annotation)
+        .join(Media, Media.media_id == Annotation.media_id)
+        .join(MediaCollection, MediaCollection.media_id == Media.media_id)
+        .where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert collection is not None and collection.creator_id == uploader.user_id
+    assert annotation.creator_id == uploader.user_id
+    user_warnings = [w for w in result.warnings if w.resource_type == "user"]
+    assert len(user_warnings) == 1
+    assert "dup-user" in user_warnings[0].message
+    assert "ghost-user" in user_warnings[0].message
+
+
+def test_import_bundle_maps_sound_classification_by_fields(db: Session) -> None:
+    wrong_sound, status, project, uploader = _seed_import_context(db)
+    target_sound = SoundClassification(
+        soundscape_component="Anthrophony",
+        sound_type=f"Engine-{uuid.uuid4().hex[:4]}",
+    )
+    db.add(target_sound)
+    db.commit()
+    db.refresh(target_sound)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=wrong_sound.sound_id,
+        review_status_name=status.name,
+        sound_classifications=[
+            {
+                "sound_id": wrong_sound.sound_id,
+                "soundscape_component": "anthrophony",
+                "sound_type": target_sound.sound_type.lower(),
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    annotation = db.exec(
+        select(Annotation)
+        .join(Media, Media.media_id == Annotation.media_id)
+        .join(MediaCollection, MediaCollection.media_id == Media.media_id)
+        .where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert annotation.sound_id == target_sound.sound_id
+    assert result.skipped_counts.sound_classifications == 1
+    assert result.created_counts.sound_classifications == 0
+
+
+def test_import_bundle_creates_missing_sound_classification(db: Session) -> None:
+    _sound, status, project, uploader = _seed_import_context(db)
+    unique_type = f"Whale-{uuid.uuid4().hex[:6]}"
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=424242,
+        review_status_name=status.name,
+        sound_classifications=[
+            {
+                "sound_id": 424242,
+                "soundscape_component": "Biophony",
+                "sound_type": unique_type,
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    created_sc = db.exec(select(SoundClassification).where(SoundClassification.sound_type == unique_type)).one()
+    annotation = db.exec(
+        select(Annotation)
+        .join(Media, Media.media_id == Annotation.media_id)
+        .join(MediaCollection, MediaCollection.media_id == Media.media_id)
+        .where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert annotation.sound_id == created_sc.sound_id
+    assert result.created_counts.annotations == 1
+    assert result.created_counts.sound_classifications == 1
+
+
+def test_import_bundle_matches_license_by_name(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    lic = License(name=f"CC0-{uuid.uuid4().hex[:6]}", link="https://creativecommons.org/publicdomain/zero/1.0/")
+    db.add(lic)
+    db.commit()
+    db.refresh(lic)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        license_name=lic.name.lower(),
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    media = db.exec(
+        select(Media).join(MediaCollection).where(MediaCollection.collection_id == result.collection_id)
+    ).one()
+    assert media.license_id == lic.license_id
+
+
+def test_import_bundle_nulls_missing_iucn_get_with_warning(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    realm = IucnGet(pid=0, name=f"Realm-{uuid.uuid4().hex[:6]}", level=1)
+    db.add(realm)
+    db.commit()
+    db.refresh(realm)
+
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        realm_id=realm.iucn_get_id,
+        biome_id=999991,
+        functional_type_id=999992,
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    site = db.exec(
+        select(Site).join(SiteCollection).where(SiteCollection.collection_id == result.collection_id)
+    ).one()
+    assert site.realm_id == realm.iucn_get_id
+    assert site.biome_id is None
+    assert site.functional_type_id is None
+    site_warnings = [w for w in result.warnings if w.resource_type == "site"]
+    assert len(site_warnings) == 2
+    assert any("biome_id=999991" in w.message for w in site_warnings)
+    assert any("functional_type_id=999992" in w.message for w in site_warnings)
+
+
+@pytest.mark.parametrize(
+    ("patch_fn", "error_pattern"),
+    [
+        (
+            lambda data: data["annotations"][0].__setitem__("taxon_id", 9999),
+            "unknown taxon",
+        ),
+        (
+            lambda data: data["media"][0].__setitem__("sensor_id", 9999),
+            "unknown sensor",
+        ),
+        (
+            lambda data: data["collection"].__setitem__("creator_id", 9999),
+            "unknown user",
+        ),
+        (
+            lambda data: data["annotations"][0].__setitem__("sound_id", 9999),
+            "unknown sound_classification",
+        ),
+        (
+            lambda data: (
+                data["taxa"].extend([
+                    {"taxon_id": 1, "col_species_id": "A"},
+                    {"taxon_id": 1, "col_species_id": "B"},
+                ]),
+                data["manifest"]["counts"].__setitem__("taxa", 2),
+            ),
+            "Duplicate taxon_id",
+        ),
+    ],
+)
+def test_validate_bundle_payloads_rejects_unknown_references(patch_fn, error_pattern: str) -> None:
+    content = _build_bundle_bytes(sound_id=1, review_status_name="approved")
+    with zipfile.ZipFile(BytesIO(content)) as archive:
+        data = {
+            "manifest": json.loads(archive.read("manifest.json")),
+            "checksums": json.loads(archive.read("checksums.json")),
+            "collection": json.loads(archive.read("data/collection.json")),
+            "sites": json.loads(archive.read("data/sites.json")),
+            "media": json.loads(archive.read("data/media.json")),
+            "annotations": json.loads(archive.read("data/annotations.json")),
+            "reviews": json.loads(archive.read("data/reviews.json")),
+            "labels": json.loads(archive.read("data/labels.json")),
+            "taxa": json.loads(archive.read("data/taxa.json")),
+            "sensors": json.loads(archive.read("data/sensors.json")),
+            "users": json.loads(archive.read("data/users.json")),
+            "sound_classifications": json.loads(archive.read("data/sound_classifications.json")),
+        }
+
+    patch_fn(data)
+    with pytest.raises(HTTPException, match=error_pattern):
+        offline_bundle_service._validate_bundle_payloads(
+            manifest=data["manifest"],
+            checksums=data["checksums"],
+            collection_payload=data["collection"],
+            sites_payload=data["sites"],
+            media_payload=data["media"],
+            annotations_payload=data["annotations"],
+            reviews_payload=data["reviews"],
+            labels_payload=data["labels"],
+            taxa_payload=data["taxa"],
+            sensors_payload=data["sensors"],
+            users_payload=data["users"],
+            sound_classifications_payload=data["sound_classifications"],
+        )
+
+
+def test_import_bundle_requires_lookup_files(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    content = _build_bundle_bytes(sound_id=sound.sound_id, review_status_name=status.name)
+    with zipfile.ZipFile(BytesIO(content)) as src:
+        files = {n: src.read(n) for n in src.namelist() if n not in {"data/taxa.json", "manifest.json", "checksums.json", "manifest.sig"}}
+        manifest = json.loads(src.read("manifest.json"))
+        checksums = {k: v for k, v in json.loads(src.read("checksums.json")).items() if k != "data/taxa.json"}
+    stream = BytesIO()
+    with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as dst:
+        for name, raw in files.items():
+            dst.writestr(name, raw)
+        dst.writestr("checksums.json", json.dumps(checksums, separators=(",", ":")))
+        dst.writestr("manifest.json", json.dumps(manifest, separators=(",", ":")))
+        dst.writestr("manifest.sig", offline_bundle_service._compute_signature(manifest, checksums))
+
+    with pytest.raises(HTTPException, match="Missing required bundle file: taxa.json"):
+        _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=stream.getvalue())
+
+
+def test_import_bundle_rejects_non_admin_uploader(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    user_role = db.exec(select(Role).where(Role.name == "User")).one()
+    non_admin = _create_user(db, role_id=user_role.role_id)
+    bundle_bytes = _build_bundle_bytes(sound_id=sound.sound_id, review_status_name=status.name)
+
+    with pytest.raises(HTTPException, match="administrator permission"):
+        _import_bundle_bytes(db, project=project, uploader=non_admin, bundle_bytes=bundle_bytes)
+
+
+def test_export_then_import_round_trip_preserves_taxa_and_sensors(tmp_path: Path, db: Session) -> None:
+    taxon = Taxon(
+        col_species_id=f"ROUND-{uuid.uuid4().hex[:6]}",
+        cached_scientific_name="Turdus merula",
+        taxonomy_source="CatalogueOfLife-XR",
+    )
+    recorder = Recorder(name="RoundRec")
+    mic = Microphone(name="RoundMic")
+    sound = SoundClassification(soundscape_component="Biophony", sound_type=f"Call-{uuid.uuid4().hex[:4]}")
+    status = AnnotationReviewStatus(name=f"rt-{uuid.uuid4().hex[:6]}")
+    project = Project(name=f"RT {uuid.uuid4().hex[:6]}", url=f"https://rt-{uuid.uuid4().hex[:6]}.example", creator_id=1)
+    db.add_all([taxon, recorder, mic, sound, status, project])
+    db.flush()
+
+    sensor = Sensor(
+        name="RoundSensor",
+        sensor_type="audio",
+        recorder_id=recorder.recorder_id,
+        microphone_id=mic.microphone_id,
+    )
+    collection = Collection(name=f"RoundCol {uuid.uuid4().hex[:6]}", creator_id=1)
+    db.add_all([sensor, collection])
+    db.flush()
+
+    content = b"round-trip-audio"
+    _write_media_file(collection.collection_id, 2, "rt.wav", content)
+    audio_setting = AudioSetting(sampling_rate_hz=44100, duration_s=1.0, channel_num=1)
+    db.add(audio_setting)
+    db.flush()
+    media = Media(
+        media_type="audio",
+        directory=2,
+        filename="rt.wav",
+        name="rt.wav",
+        size_b=len(content),
+        md5_hash=hashlib.md5(content).hexdigest(),
+        uploader_id=1,
+        creator_id=1,
+        sensor_id=sensor.sensor_id,
+        audio_setting_id=audio_setting.audio_setting_id,
+    )
+    db.add(media)
+    db.flush()
+    db.add(MediaCollection(media_id=media.media_id, collection_id=collection.collection_id, added_by=1))
+    annotation = Annotation(
+        media_id=media.media_id,
+        creator_id=1,
+        sound_id=sound.sound_id,
+        taxon_id=taxon.taxon_id,
+        min_x=0.0,
+        max_x=0.5,
+        min_y=0.0,
+        max_y=500.0,
+    )
+    db.add(annotation)
+    db.commit()
+
+    bundle_path = tmp_path / "round-trip.zip"
+    offline_bundle_service.export_collection_bundle(db, collection.collection_id, output_path=bundle_path)
+
+    uploader = db.get(User, 1)
+    assert uploader is not None
+    result = _import_bundle_bytes(
+        db,
+        project=project,
+        uploader=uploader,
+        bundle_bytes=bundle_path.read_bytes(),
+    )
+
+    assert result.skipped_counts.taxa == 1
+    assert result.skipped_counts.sensors == 1
+    assert result.skipped_counts.sound_classifications == 1
+    assert result.created_counts.taxa == 0
+    assert result.created_counts.sensors == 0
+    assert result.created_counts.sound_classifications == 0
+
+
+def test_import_bundle_aggregates_repeated_missing_license_and_iucn_warnings(
+    db: Session,
+    tmp_path: Path,
+) -> None:
+    sound, _status, project, uploader = _seed_import_context(db)
+    site_1_uuid = str(uuid.uuid4())
+    site_2_uuid = str(uuid.uuid4())
+    m1_uuid = str(uuid.uuid4())
+    m2_uuid = str(uuid.uuid4())
+    col_uuid = str(uuid.uuid4())
+    result = offline_bundle_service._import_bundle_payloads(
+        db,
+        project_id=project.project_id,
+        current_user=uploader,
+        manifest={"collection_uuid": col_uuid},
+        collection_payload={"uuid": col_uuid, "name": "Aggregated Warnings"},
+        sites_payload=[
+            {"uuid": site_1_uuid, "name": "S1", "biome_id": 888881},
+            {"uuid": site_2_uuid, "name": "S2", "biome_id": 888881},
+        ],
+        media_payload=[
+            {
+                "uuid": m1_uuid,
+                "media_type": "audio",
+                "is_metadata": True,
+                "license_name": "Shared-Missing-Lic",
+            },
+            {
+                "uuid": m2_uuid,
+                "media_type": "audio",
+                "is_metadata": True,
+                "license_name": "Shared-Missing-Lic",
+            },
+        ],
+        annotations_payload=[],
+        reviews_payload=[],
+        labels_payload=[],
+        taxa_payload=[],
+        sensors_payload=[],
+        users_payload=[],
+        sound_classifications_payload=[
+            {"sound_id": sound.sound_id, "soundscape_component": sound.soundscape_component, "sound_type": sound.sound_type}
+        ],
+        extracted_root=tmp_path,
+        commit=False,
+    )
+
+    site_warnings = [w for w in result.warnings if w.resource_type == "site"]
+    media_warnings = [w for w in result.warnings if w.resource_type == "media"]
+    assert len(site_warnings) == 1
+    assert "biome_id=888881" in site_warnings[0].message and "2 site(s)" in site_warnings[0].message
+    assert len(media_warnings) == 1
+    assert "Shared-Missing-Lic" in media_warnings[0].message and "2 media item(s)" in media_warnings[0].message
+
+
+def test_import_bundle_deduplicates_shared_device_counts_across_sensors(
+    db: Session,
+    tmp_path: Path,
+) -> None:
+    _sound, _status, project, uploader = _seed_import_context(db)
+    shared_recorder = Recorder(name="SharedRec")
+    db.add(shared_recorder)
+    db.flush()
+    mic_1_uuid = uuid.uuid4()
+    mic_2_uuid = uuid.uuid4()
+    col_uuid = str(uuid.uuid4())
+    result = offline_bundle_service._import_bundle_payloads(
+        db,
+        project_id=project.project_id,
+        current_user=uploader,
+        manifest={"collection_uuid": col_uuid},
+        collection_payload={"uuid": col_uuid, "name": "Dedup Devices"},
+        sites_payload=[],
+        media_payload=[],
+        annotations_payload=[],
+        reviews_payload=[],
+        labels_payload=[],
+        taxa_payload=[],
+        sensors_payload=[
+            {
+                "sensor_id": 1,
+                "uuid": uuid.uuid4(),
+                "name": "S1",
+                "sensor_type": "audio",
+                "recorder": {"uuid": shared_recorder.uuid, "name": "SharedRec"},
+                "microphone": {"uuid": mic_1_uuid, "name": "Mic1"},
+                "camera": None,
+                "lens": None,
+            },
+            {
+                "sensor_id": 2,
+                "uuid": uuid.uuid4(),
+                "name": "S2",
+                "sensor_type": "audio",
+                "recorder": {"uuid": shared_recorder.uuid, "name": "SharedRec"},
+                "microphone": {"uuid": mic_2_uuid, "name": "Mic2"},
+                "camera": None,
+                "lens": None,
+            },
+        ],
+        users_payload=[],
+        sound_classifications_payload=[],
+        extracted_root=tmp_path,
+        commit=False,
+    )
+
+    assert result.created_counts.sensors == 2
+    assert result.created_counts.devices == 2
+    assert result.skipped_counts.devices == 1
+
+
+def test_export_collection_bundle_rejects_unidentifiable_taxon(
+    tmp_path: Path,
+    db: Session,
+) -> None:
+    dirty_taxon = Taxon(cached_scientific_name=None, taxonomy_source="CatalogueOfLife-XR")
+    sound = SoundClassification(soundscape_component="Biophony", sound_type=f"Dirty-{uuid.uuid4().hex[:4]}")
+    collection = Collection(name=f"DirtyTaxon {uuid.uuid4().hex[:6]}", creator_id=1)
+    db.add_all([dirty_taxon, sound, collection])
+    db.flush()
+
+    media = Media(media_type="audio", is_metadata=True, name="meta.wav", uploader_id=1, creator_id=1)
+    db.add(media)
+    db.flush()
+    db.add(MediaCollection(media_id=media.media_id, collection_id=collection.collection_id, added_by=1))
+    db.add(
+        Annotation(
+            media_id=media.media_id,
+            creator_id=1,
+            sound_id=sound.sound_id,
+            taxon_id=dirty_taxon.taxon_id,
+            min_x=0.0,
+            max_x=0.5,
+            min_y=0.0,
+            max_y=500.0,
+        )
+    )
+    db.commit()
+
+    with pytest.raises(HTTPException, match="cannot be exported"):
+        offline_bundle_service.export_collection_bundle(
+            db,
+            collection.collection_id,
+            output_path=tmp_path / "dirty.zip",
+        )
+
+
+def test_import_bundle_treats_no_col_id_taxon_with_scientific_name_as_custom(db: Session) -> None:
+    sound, status, project, uploader = _seed_import_context(db)
+    sci_name = f"Legacy Custom {uuid.uuid4().hex[:6]}"
+    bundle_bytes = _build_bundle_bytes(
+        sound_id=sound.sound_id,
+        review_status_name=status.name,
+        taxon_id=321,
+        taxa=[
+            {
+                "taxon_id": 321,
+                "cached_scientific_name": sci_name,
+                "taxonomy_source": "CatalogueOfLife",
+            }
+        ],
+    )
+    result = _import_bundle_bytes(db, project=project, uploader=uploader, bundle_bytes=bundle_bytes)
+
+    created = db.exec(select(Taxon).where(Taxon.cached_scientific_name == sci_name)).one()
+    assert created.taxonomy_source == "custom"
+    assert result.created_counts.taxa == 1
+
+
 
 
 
