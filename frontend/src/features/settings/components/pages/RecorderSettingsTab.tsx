@@ -1,12 +1,12 @@
 import { CustomScrollArea } from "@/components/ui"
 import { useCallback, useState } from "react"
-import { Button, ConfigProvider, Descriptions, Form, Input, Modal, Select, Space, message } from "@/components/ui"
+import { Button, ConfigProvider, Descriptions, Form, Input, Space, message } from "@/components/ui"
 import { FormDrawer } from "@/components/ui"
 
-import { CassetteTape, FileUp, Link2, Plus } from "lucide-react"
+import { CassetteTape, FileUp, Link2, Mic, Plus } from "lucide-react"
 import { ApiError } from "../../../../api/client"
 import { recordersApi, type RecorderPublic } from "../../../../api/endpoints/recorders"
-import { fetchMicrophoneListAll, microphonesApi, type MicrophoneListItem, type MicrophonePublic } from "../../../../api/endpoints/microphones"
+import { microphonesApi, type MicrophonePublic } from "../../../../api/endpoints/microphones"
 import { DataPageLayout } from "../../../project/components/data/DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../../../project/components/data/DataPageLayout"
 import { collectAllPages } from "../../../project/components/data/headerSelectStep"
@@ -32,7 +32,51 @@ import { buildRecorderWritePayload } from "../../utils/settingsPayload"
 import { useSettingsCsvImport } from "../../utils/useSettingsCsvImport"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
 import { extractBatchTargets } from "../../../project/components/modals/batchEditUtils"
+import { ConfirmDialog } from "../../../project/components/modals/ConfirmDialog"
 import { BatchEditSettingsDrawer, type SettingsBatchFieldSpec } from "../BatchEditSettingsDrawer"
+import {
+    DeviceAssociationDrawer,
+    type DeviceAssociationLoadResult,
+    type DeviceAssociationSavePayload,
+} from "../DeviceAssociationDrawer"
+
+async function loadRecorderMicrophoneOptions(recorderIds: number[]): Promise<{
+    code: number
+    message?: string
+    data?: DeviceAssociationLoadResult
+}> {
+    const res = await recordersApi.getMicrophoneOptions(recorderIds)
+    if (res.code !== 0 && res.code !== 200) {
+        return { code: res.code, message: res.message }
+    }
+    return {
+        code: res.code,
+        message: res.message,
+        data: {
+            options: (res.data?.microphones ?? []).map((mic) => ({
+                id: mic.microphone_id,
+                name: mic.name || `Microphone #${mic.microphone_id}`,
+                meta: mic.microphone_element || null,
+                notes: mic.notes ?? null,
+            })),
+            selectedIds: res.data?.selected_microphone_ids ?? [],
+            partialIds: res.data?.partial_microphone_ids ?? [],
+        },
+    }
+}
+
+async function saveRecorderMicrophoneLinks(payload: DeviceAssociationSavePayload) {
+    return recordersApi.patchMicrophones({
+        recorder_ids: payload.targetIds,
+        add_microphone_ids: payload.addIds,
+        remove_microphone_ids: payload.removeIds,
+        ...(Object.keys(payload.notesById).length > 0 ? { notes_by_microphone_id: payload.notesById } : {}),
+    })
+}
+
+const renderMicrophoneOptionIcon = (color: string) => (
+    <Mic size={15} color={color} style={{ flexShrink: 0 }} />
+)
 
 const RECORDER_BATCH_FIELDS: readonly SettingsBatchFieldSpec[] = [
     { key: "version", label: "Version", kind: "text", maxLength: 100 },
@@ -81,11 +125,6 @@ type RecorderFormValues = {
     brand?: string
 }
 
-type RecorderMicrophoneFormValues = {
-    microphone_id: number
-    notes?: string
-}
-
 export function RecorderSettingsTab() {
     const isDark = useAppStore((s) => s.effectiveTheme === "dark")
     const drawerTheme = useAppDefaultAntdBrandConfig(isDark)
@@ -110,13 +149,9 @@ export function RecorderSettingsTab() {
     const [microphoneDetail, setMicrophoneDetail] = useState<MicrophonePublic | null>(null)
     const [microphoneDetailLoading, setMicrophoneDetailLoading] = useState(false)
     const [viewingMicrophoneId, setViewingMicrophoneId] = useState<number | null>(null)
-    const [relationFormOpen, setRelationFormOpen] = useState(false)
-    const [relationSaving, setRelationSaving] = useState(false)
-    const [relationLoading, setRelationLoading] = useState(false)
+    const [linkRecorderIds, setLinkRecorderIds] = useState<number[]>([])
     const [removingMicrophoneId, setRemovingMicrophoneId] = useState<number | null>(null)
-    const [relationRecorderId, setRelationRecorderId] = useState<number | null>(null)
-    const [availableMicrophones, setAvailableMicrophones] = useState<MicrophoneListItem[]>([])
-    const [relationForm] = Form.useForm<RecorderMicrophoneFormValues>()
+    const [pendingRemoveMicrophone, setPendingRemoveMicrophone] = useState<{ id: number; name?: string | null } | null>(null)
     const csvImport = useSettingsCsvImport("recorders", recordersApi.importCsv, () => tableState && handleTableChange(tableState))
 
     const queryRecorders = useCallback(async (state: TableState) => {
@@ -305,89 +340,40 @@ export function RecorderSettingsTab() {
         }
     }
 
-    const openRelationForm = async (recorderId: number) => {
-        setRelationRecorderId(recorderId)
-        relationForm.resetFields()
-        setRelationFormOpen(true)
-        setRelationLoading(true)
-        try {
-            const [recorderResponse, microphoneResponse] = await Promise.all([
-                recordersApi.get(recorderId),
-                fetchMicrophoneListAll({ order_by: "name", order_dir: "asc" }),
-            ])
-            if (recorderResponse.code !== 0 && recorderResponse.code !== 200) {
-                message.error(recorderResponse.message || "Failed to load recorder")
-                setAvailableMicrophones([])
-                return
-            }
-            if (microphoneResponse.errorMessage) {
-                message.error(microphoneResponse.errorMessage)
-                setAvailableMicrophones([])
-                return
-            }
-            setDetailRecorder(recorderResponse.data!)
-            const linkedIds = new Set(recorderResponse.data?.microphones.map((microphone) => microphone.microphone_id) ?? [])
-            setAvailableMicrophones(microphoneResponse.data.filter((microphone) => !linkedIds.has(microphone.microphone_id)))
-        } catch (e: unknown) {
-            message.error(e instanceof Error ? e.message : "Failed to load microphones")
-            setAvailableMicrophones([])
-        } finally {
-            setRelationLoading(false)
-        }
+    const openRelationDrawer = (recorderIds: number[]) => {
+        const validIds = Array.from(new Set(recorderIds.filter((id) => Number.isFinite(id) && id > 0)))
+        if (validIds.length === 0) return
+        setLinkRecorderIds(validIds)
     }
 
-    const submitRelation = async () => {
-        if (relationRecorderId == null) return
-        try {
-            const values = await relationForm.validateFields()
-            setRelationSaving(true)
-            const response = await recordersApi.addMicrophone(relationRecorderId, {
-                microphone_id: values.microphone_id,
-                notes: values.notes?.trim() || null,
-            })
-            if (response.code !== 0 && response.code !== 200) {
-                message.error(response.message || "Failed to associate microphone")
-                return
-            }
-            message.success("Microphone associated")
-            setRelationFormOpen(false)
-            if (detailRecorder?.recorder_id === relationRecorderId) await reloadDetail()
-            if (tableState) handleTableChange(tableState)
-        } catch (e: unknown) {
-            if (e && typeof e === "object" && "errorFields" in e) return
-            message.error(e instanceof Error ? e.message : "Failed to associate microphone")
-        } finally {
-            setRelationSaving(false)
+    const handleRelationSaved = () => {
+        if (detailOpen && detailRecorder && linkRecorderIds.includes(detailRecorder.recorder_id)) {
+            void reloadDetail()
         }
+        if (tableState) handleTableChange(tableState)
     }
 
     const confirmRemoveMicrophone = (microphoneId: number, microphoneName?: string | null) => {
-        Modal.confirm({
-            title: "Remove microphone association?",
-            content: `Remove ${microphoneName || `Microphone #${microphoneId}`} from this recorder?`,
-            okText: "Remove",
-            cancelText: "Cancel",
-            okButtonProps: { danger: true, className: "settings-form-modal-ok" },
-            cancelButtonProps: { className: "settings-form-modal-cancel" },
-            onOk: async () => {
-                if (!detailRecorder) return
-                setRemovingMicrophoneId(microphoneId)
-                try {
-                    const response = await recordersApi.removeMicrophone(detailRecorder.recorder_id, microphoneId)
-                    if (response.code !== 0 && response.code !== 200) {
-                        message.error(response.message || "Failed to remove association")
-                        return
-                    }
-                    message.success("Microphone association removed")
-                    await reloadDetail()
-                    if (tableState) handleTableChange(tableState)
-                } catch (e: unknown) {
-                    message.error(e instanceof Error ? e.message : "Failed to remove association")
-                } finally {
-                    setRemovingMicrophoneId(null)
-                }
-            },
-        })
+        setPendingRemoveMicrophone({ id: microphoneId, name: microphoneName })
+    }
+
+    const executeRemoveMicrophone = async (microphoneId: number) => {
+        if (!detailRecorder) return
+        setRemovingMicrophoneId(microphoneId)
+        try {
+            const response = await recordersApi.removeMicrophone(detailRecorder.recorder_id, microphoneId)
+            if (response.code !== 0 && response.code !== 200) {
+                message.error(response.message || "Failed to remove association")
+                return
+            }
+            message.success("Microphone association removed")
+            await reloadDetail()
+            if (tableState) handleTableChange(tableState)
+        } catch (e: unknown) {
+            message.error(e instanceof Error ? e.message : "Failed to remove association")
+        } finally {
+            setRemovingMicrophoneId(null)
+        }
     }
 
     const handleDelete = async (selectedKeys: unknown[]) => {
@@ -476,15 +462,17 @@ export function RecorderSettingsTab() {
                 onDeleteCustom={handleDelete}
                 onExportCustom={handleExport}
                 renderCustomActions={(selectedRows) => {
-                    const selectedRecorderId = selectedRows.size === 1 ? Number(Array.from(selectedRows)[0]) : undefined
+                    const selectedIds = Array.from(selectedRows)
+                        .map((key) => Number(key))
+                        .filter((id) => Number.isFinite(id) && id > 0)
                     return (
                         <Button
                             appearance="unstyled"
                             type="button"
                             className="data-btn"
-                            title="Link a microphone to the selected recorder"
-                            disabled={selectedRecorderId == null || !Number.isFinite(selectedRecorderId)}
-                            onClick={() => selectedRecorderId != null && void openRelationForm(selectedRecorderId)}
+                            title="Link microphones to the selected recorder(s)"
+                            disabled={selectedIds.length === 0}
+                            onClick={() => openRelationDrawer(selectedIds)}
                         >
                             <Link2 size={14} /> Link
                         </Button>
@@ -582,6 +570,16 @@ export function RecorderSettingsTab() {
                                     fallbackLabel="Microphone"
                                     emptyMessage="No microphones associated with this recorder."
                                     isDark={isDark}
+                                    action={
+                                        <Button
+                                            appearance="unstyled"
+                                            type="button"
+                                            className="data-btn settings-relation-manage-btn"
+                                            onClick={() => openRelationDrawer([detailRecorder.recorder_id])}
+                                        >
+                                            <Link2 size={13} /> Link
+                                        </Button>
+                                    }
                                     onView={(microphoneId) => void openMicrophoneDetail(microphoneId)}
                                     viewingId={viewingMicrophoneId}
                                     onRemove={(microphoneId) => {
@@ -646,51 +644,18 @@ export function RecorderSettingsTab() {
                 </CustomScrollArea>
             </FormDrawer>
 
-            <FormDrawer
-                closable={false}
-                title={<SettingsDrawerTitle>Associate Microphone</SettingsDrawerTitle>}
-                open={relationFormOpen}
-                maskClosable={false}
-                onClose={() => setRelationFormOpen(false)}
-                destroyOnClose
-                styles={getSettingsStageDrawerStyles(isDark, SETTINGS_DRAWER_WIDTH_COMPACT)}
-                extra={
-                    <SettingsDrawerFormExtra
-                        onClose={() => setRelationFormOpen(false)}
-                        onSave={() => void submitRelation()}
-                        saving={relationSaving}
-                    />
-                }
-            >
-                <CustomScrollArea variant="fill">
-                    <div style={{ padding: SETTINGS_DRAWER_BODY_PADDING }}>
-                        <Form form={relationForm} layout="vertical" requiredMark={false} className="shared-drawer-form">
-                            <Form.Item
-                                name="microphone_id"
-                                label={renderRequiredLabel("Microphone")}
-                                rules={[{ required: true, message: "Select a microphone" }]}
-                            >
-                                <Select
-                                    className="form-drawer-select"
-                                    classNames={{ popup: { root: "form-drawer-select-popup" } }}
-                                    loading={relationLoading}
-                                    showSearch
-                                    optionFilterProp="label"
-                                    placeholder="Select a microphone"
-                                    options={availableMicrophones.map((microphone) => ({
-                                        value: microphone.microphone_id,
-                                        label: microphone.name || `Microphone #${microphone.microphone_id}`,
-                                    }))}
-                                    notFoundContent={relationLoading ? "Loading microphones…" : "No unlinked microphones available"}
-                                />
-                            </Form.Item>
-                            <Form.Item name="notes" label="Notes" rules={[{ max: 500, message: "Notes must be at most 500 characters" }]}>
-                                <Input.TextArea rows={4} maxLength={500} showCount />
-                            </Form.Item>
-                        </Form>
-                    </div>
-                </CustomScrollArea>
-            </FormDrawer>
+            <DeviceAssociationDrawer
+                open={linkRecorderIds.length > 0}
+                targetIds={linkRecorderIds}
+                sourcePluralLabel="Recorders"
+                optionLabel="Microphone"
+                optionPluralLabel="Microphones"
+                renderOptionIcon={renderMicrophoneOptionIcon}
+                loadOptions={loadRecorderMicrophoneOptions}
+                saveLinks={saveRecorderMicrophoneLinks}
+                onClose={() => setLinkRecorderIds([])}
+                onSuccess={handleRelationSaved}
+            />
 
             <BatchEditSettingsDrawer
                 open={batchEditIds.length > 0}
@@ -709,6 +674,24 @@ export function RecorderSettingsTab() {
                 }}
                 onSuccess={() => {
                     if (tableState) handleTableChange(tableState)
+                }}
+            />
+            <ConfirmDialog
+                open={pendingRemoveMicrophone !== null}
+                onClose={() => setPendingRemoveMicrophone(null)}
+                title="Remove microphone association?"
+                message={
+                    pendingRemoveMicrophone
+                        ? `Remove ${pendingRemoveMicrophone.name || `Microphone #${pendingRemoveMicrophone.id}`} from this recorder?`
+                        : ""
+                }
+                confirmLabel="Remove"
+                cancelLabel="Cancel"
+                variant="danger"
+                onConfirm={() => {
+                    if (pendingRemoveMicrophone) {
+                        void executeRemoveMicrophone(pendingRemoveMicrophone.id)
+                    }
                 }}
             />
         </ConfigProvider>

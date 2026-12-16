@@ -23,6 +23,7 @@ from app.models import (
     AnnotationReviewStatus,
     AudioSetting,
     Camera,
+    CameraLens,
     Collection,
     FileUpload,
     IucnGet,
@@ -38,6 +39,7 @@ from app.models import (
     ProjectCollection,
     Queue,
     Recorder,
+    RecorderMicrophone,
     Role,
     Sensor,
     Setting,
@@ -3450,6 +3452,111 @@ def test_import_bundle_deduplicates_shared_device_counts_across_sensors(
     assert result.created_counts.sensors == 2
     assert result.created_counts.devices == 2
     assert result.skipped_counts.devices == 1
+
+
+def test_import_bundle_creates_missing_device_associations_and_preserves_existing_notes(
+    db: Session,
+    tmp_path: Path,
+) -> None:
+    _sound, _status, project, uploader = _seed_import_context(db)
+    existing_rec = Recorder(name=f"AssocExistingRec-{uuid.uuid4().hex[:6]}")
+    existing_mic = Microphone(name=f"AssocExistingMic-{uuid.uuid4().hex[:6]}")
+    db.add_all([existing_rec, existing_mic])
+    db.flush()
+    db.add(
+        RecorderMicrophone(
+            recorder_id=existing_rec.recorder_id,
+            microphone_id=existing_mic.microphone_id,
+            notes="Keep existing bundle note",
+        )
+    )
+    db.flush()
+
+    new_rec_uuid = uuid.uuid4()
+    new_mic_uuid = uuid.uuid4()
+    new_cam_uuid = uuid.uuid4()
+    new_lens_uuid = uuid.uuid4()
+    col_uuid = str(uuid.uuid4())
+
+    result = offline_bundle_service._import_bundle_payloads(
+        db,
+        project_id=project.project_id,
+        current_user=uploader,
+        manifest={"collection_uuid": col_uuid},
+        collection_payload={"uuid": col_uuid, "name": "Device Associations Bundle"},
+        sites_payload=[],
+        media_payload=[],
+        annotations_payload=[],
+        reviews_payload=[],
+        labels_payload=[],
+        taxa_payload=[],
+        sensors_payload=[
+            {
+                "sensor_id": 1,
+                "uuid": uuid.uuid4(),
+                "name": "ExistingPairSensor",
+                "sensor_type": "audio",
+                "recorder": {"uuid": existing_rec.uuid, "name": existing_rec.name},
+                "microphone": {"uuid": existing_mic.uuid, "name": existing_mic.name},
+                "camera": None,
+                "lens": None,
+            },
+            {
+                "sensor_id": 2,
+                "uuid": uuid.uuid4(),
+                "name": "NewAudioSensorA",
+                "sensor_type": "audio",
+                "serial_number": "SN-A",
+                "recorder": {"uuid": new_rec_uuid, "name": f"NewRec-{uuid.uuid4().hex[:6]}"},
+                "microphone": {"uuid": new_mic_uuid, "name": f"NewMic-{uuid.uuid4().hex[:6]}"},
+                "camera": None,
+                "lens": None,
+            },
+            {
+                "sensor_id": 3,
+                "uuid": uuid.uuid4(),
+                "name": "NewAudioSensorB",
+                "sensor_type": "audio",
+                "serial_number": "SN-B",
+                "recorder": {"uuid": new_rec_uuid, "name": f"NewRec-{uuid.uuid4().hex[:6]}"},
+                "microphone": {"uuid": new_mic_uuid, "name": f"NewMic-{uuid.uuid4().hex[:6]}"},
+                "camera": None,
+                "lens": None,
+            },
+            {
+                "sensor_id": 4,
+                "uuid": uuid.uuid4(),
+                "name": "NewPhotoSensor",
+                "sensor_type": "photo",
+                "recorder": None,
+                "microphone": None,
+                "camera": {"uuid": new_cam_uuid, "name": f"NewCam-{uuid.uuid4().hex[:6]}"},
+                "lens": {"uuid": new_lens_uuid, "name": f"NewLens-{uuid.uuid4().hex[:6]}"},
+            },
+        ],
+        users_payload=[],
+        sound_classifications_payload=[],
+        extracted_root=tmp_path,
+        commit=False,
+    )
+
+    assert result.created_counts.sensors == 4
+
+    existing_link = db.get(RecorderMicrophone, (existing_rec.recorder_id, existing_mic.microphone_id))
+    assert existing_link is not None
+    assert existing_link.notes == "Keep existing bundle note"
+
+    new_rec = db.exec(select(Recorder).where(Recorder.uuid == new_rec_uuid)).one()
+    new_mic = db.exec(select(Microphone).where(Microphone.uuid == new_mic_uuid)).one()
+    new_audio_link = db.get(RecorderMicrophone, (new_rec.recorder_id, new_mic.microphone_id))
+    assert new_audio_link is not None
+    assert new_audio_link.notes is None
+
+    new_cam = db.exec(select(Camera).where(Camera.uuid == new_cam_uuid)).one()
+    new_lens = db.exec(select(Lens).where(Lens.uuid == new_lens_uuid)).one()
+    new_photo_link = db.get(CameraLens, (new_cam.camera_id, new_lens.lens_id))
+    assert new_photo_link is not None
+    assert new_photo_link.notes is None
 
 
 def test_export_collection_bundle_rejects_unidentifiable_taxon(

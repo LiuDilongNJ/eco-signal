@@ -12,6 +12,8 @@ from app.schemas.device import (
     RecorderCreate,
     RecorderListItem,
     RecorderMicrophoneCreate,
+    RecorderMicrophoneLinkOptionsResponse,
+    RecorderMicrophoneLinksPatchRequest,
     RecorderOption,
     RecorderPublic,
     RecorderUpdate,
@@ -19,6 +21,7 @@ from app.schemas.device import (
 )
 from app.schemas.response import ApiResponse, PagedApiResponse, api_page, api_success
 from app.services import device_service
+from app.services.batch_helpers import parse_positive_int_csv
 from app.csv_import import attach_import_metadata, parse_import_upload
 from app.utils import parse_uuid
 
@@ -117,6 +120,61 @@ async def import_recorders(session: SessionDep, file: UploadFile = File(...), dr
     parsed = parse_import_upload(file.filename or "", await file.read())
     report = device_service.import_recorders_csv(session, parsed.text, dry_run=dry_run)
     return api_success(message="Import validation completed" if dry_run else "Import completed", data=attach_import_metadata(report, parsed, dry_run=dry_run))
+
+
+@router.get(
+    "/microphone-options",
+    response_model=ApiResponse[RecorderMicrophoneLinkOptionsResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="批量获取录音机关联麦克风选项 / Get Batch Recorder Microphone Link Options",
+)
+def get_recorder_microphone_link_options(
+    session: SessionDep,
+    recorder_ids: str = Query(..., description="录音机 ID 列表（逗号分隔） / Recorder IDs (comma-separated)"),
+    name: Optional[str] = Query(default=None, description="按麦克风名称模糊搜索 / Search by microphone name"),
+) -> Any:
+    """
+    批量获取多个录音机的麦克风关联选项及全量/部分关联状态。
+    Get microphone link options with full and partial membership across selected recorders.
+
+    仅管理员可访问。 / Admin only.
+    """
+    parsed_recorder_ids = parse_positive_int_csv(recorder_ids, "recorder_ids")
+    data = device_service.get_recorder_microphone_link_options(
+        session,
+        parsed_recorder_ids,
+        name=name,
+    )
+    return api_success(data=data)
+
+
+@router.patch(
+    "/microphones",
+    response_model=ApiResponse[BatchUpdateResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="增量更新录音机麦克风关联 / Incrementally Patch Recorder Microphone Links",
+)
+def patch_recorder_microphone_links(
+    session: SessionDep,
+    payload: RecorderMicrophoneLinksPatchRequest,
+) -> Any:
+    """
+    非破坏性增量增删一个或多个录音机的麦克风关联，未提及的已有关联及备注保持不变。
+    Incrementally add or remove microphone links for one or more recorders without disturbing unmentioned links.
+
+    仅管理员可访问。 / Admin only.
+    """
+    updated_count = device_service.patch_recorder_microphone_links(
+        session,
+        payload.recorder_ids,
+        add_microphone_ids=payload.add_microphone_ids,
+        remove_microphone_ids=payload.remove_microphone_ids,
+        notes_by_microphone_id=payload.notes_by_microphone_id,
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated microphone links for {updated_count} recorder(s)",
+    )
 
 
 @router.post(

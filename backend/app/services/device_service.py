@@ -1,3 +1,4 @@
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -31,6 +32,8 @@ from app.schemas.device import (
     CameraCreate,
     CameraLensCreate,
     CameraLensInfo,
+    CameraLensLinkOption,
+    CameraLensLinkOptionsResponse,
     CameraListItem,
     CameraPublic,
     CameraUpdate,
@@ -50,6 +53,8 @@ from app.schemas.device import (
     RecorderListItem,
     RecorderMicrophoneCreate,
     RecorderMicrophoneInfo,
+    RecorderMicrophoneLinkOption,
+    RecorderMicrophoneLinkOptionsResponse,
     RecorderPublic,
     RecorderUpdate,
     SensorBatchUpdateFields,
@@ -348,6 +353,20 @@ _RECORDER_EXPORT_COLUMNS = [
     CsvColumn("microphone_names"),
 ]
 
+def _format_linked_devices(
+    items: Sequence[RecorderMicrophoneInfo] | Sequence[CameraLensInfo],
+    fallback_prefix: str,
+    id_attr: str,
+) -> str:
+    parts: list[str] = []
+    for item in items:
+        label = item.name or f"{fallback_prefix} #{getattr(item, id_attr)}"
+        if item.notes:
+            label = f"{label} ({item.notes})"
+        parts.append(label)
+    return "; ".join(parts)
+
+
 def export_recorders_csv(
     session: Session,
     filters: dict | None = None,
@@ -357,26 +376,30 @@ def export_recorders_csv(
     items, _ = list_recorders(
         session, page=1, page_size=100000, filters=filters, order_by=order_by, order_dir=order_dir
     )
-    export_rows = []
-    for item in items:
-        detail = get_recorder(session, item.recorder_id)
-        export_rows.append(
-            {
-                **item.model_dump(mode="json"),
-                "microphone_names": _format_linked_microphones(detail.microphones),
-            }
+    links = device_repository.get_recorder_microphones_for_recorders(
+        session, [item.recorder_id for item in items]
+    )
+    links_by_recorder: dict[int, list[RecorderMicrophoneInfo]] = defaultdict(list)
+    for link in links:
+        links_by_recorder[link.recorder_id].append(
+            RecorderMicrophoneInfo(
+                microphone_id=link.microphone_id,
+                name=link.microphone.name if link.microphone else None,
+                notes=link.notes,
+            )
         )
+    export_rows = [
+        {
+            **item.model_dump(mode="json"),
+            "microphone_names": _format_linked_devices(
+                links_by_recorder.get(item.recorder_id, ()),
+                "Microphone",
+                "microphone_id",
+            ),
+        }
+        for item in items
+    ]
     return export_columns_csv(_RECORDER_EXPORT_COLUMNS, export_rows)
-
-
-def _format_linked_microphones(microphones: list[RecorderMicrophoneInfo]) -> str:
-    parts: list[str] = []
-    for microphone in microphones:
-        label = microphone.name or f"Microphone #{microphone.microphone_id}"
-        if microphone.notes:
-            label = f"{label} ({microphone.notes})"
-        parts.append(label)
-    return "; ".join(parts)
 
 
 
@@ -440,6 +463,169 @@ def remove_recorder_microphone(session: Session, recorder_id: int, microphone_id
     if not obj:
         raise HTTPException(status_code=404, detail="Association not found")
     device_repository.remove_recorder_microphone(session, obj)
+
+
+def _collect_link_membership(
+    links: Sequence[Any],
+    total_count: int,
+    option_id_getter: Callable[[Any], int],
+) -> tuple[dict[int, int], dict[int, str | None]]:
+    counts_by_option: dict[int, int] = defaultdict(int)
+    notes_by_option: dict[int, str | None] = {}
+    for link in links:
+        option_id = option_id_getter(link)
+        counts_by_option[option_id] += 1
+        if total_count == 1:
+            notes_by_option[option_id] = link.notes
+    return counts_by_option, notes_by_option
+
+
+def _apply_device_link_patch(
+    session: Session,
+    *,
+    target_ids: Sequence[int],
+    fetch_targets: Callable[[list[int]], Sequence[Any]],
+    target_id_getter: Callable[[Any], int | None],
+    target_label: str,
+    target_singular_lower: str,
+    add_option_ids: Sequence[int],
+    remove_option_ids: Sequence[int],
+    notes_by_option_id: dict[int, str | None] | None,
+    fetch_options: Callable[[list[int]], Sequence[Any]],
+    option_id_getter: Callable[[Any], int | None],
+    option_label: str,
+    option_singular_title: str,
+    fetch_existing_links: Callable[[list[int]], Sequence[Any]],
+    link_pair_getter: Callable[[Any], tuple[int, int]],
+    link_factory: Callable[[int, int], Any],
+) -> int:
+    unique_target_ids, _ = resolve_batch_records(
+        target_ids,
+        fetch_targets,
+        target_id_getter,
+        target_label,
+    )
+    add_ids = list(dict.fromkeys(add_option_ids))
+    remove_ids = list(dict.fromkeys(remove_option_ids))
+    notes_map = notes_by_option_id or {}
+    referenced_option_ids = list(dict.fromkeys([*add_ids, *remove_ids, *notes_map.keys()]))
+    if referenced_option_ids:
+        resolve_batch_records(
+            referenced_option_ids,
+            fetch_options,
+            option_id_getter,
+            option_label,
+        )
+
+    existing_by_pair = {
+        link_pair_getter(link): link
+        for link in fetch_existing_links(unique_target_ids)
+    }
+    for target_id in unique_target_ids:
+        for option_id in add_ids:
+            if (target_id, option_id) not in existing_by_pair:
+                link = link_factory(target_id, option_id)
+                session.add(link)
+                existing_by_pair[(target_id, option_id)] = link
+        for option_id in remove_ids:
+            existing = existing_by_pair.pop((target_id, option_id), None)
+            if existing is not None:
+                session.delete(existing)
+
+    if notes_map:
+        single_target_id = unique_target_ids[0]
+        for option_id, note_value in notes_map.items():
+            link = existing_by_pair.get((single_target_id, option_id))
+            if link is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{option_singular_title} {option_id} is not associated with {target_singular_lower} {single_target_id}",
+                )
+            link.notes = note_value
+
+    session.commit()
+    return len(unique_target_ids)
+
+
+def get_recorder_microphone_link_options(
+    session: Session,
+    recorder_ids: Sequence[int],
+    *,
+    name: str | None = None,
+) -> RecorderMicrophoneLinkOptionsResponse:
+    unique_recorder_ids, _ = resolve_batch_records(
+        recorder_ids,
+        lambda ids: device_repository.get_recorders_by_ids(session, ids),
+        lambda recorder: recorder.recorder_id,
+        "Recorder(s)",
+    )
+    total_count = len(unique_recorder_ids)
+    links = device_repository.get_recorder_microphones_for_recorders(session, unique_recorder_ids)
+    counts_by_mic, notes_by_mic = _collect_link_membership(
+        links, total_count, lambda link: link.microphone_id
+    )
+
+    microphones = device_repository.list_microphones_for_link_options(session, name=name)
+    options: list[RecorderMicrophoneLinkOption] = []
+    selected_ids: list[int] = []
+    partial_ids: list[int] = []
+    for mic in microphones:
+        linked_count = counts_by_mic.get(mic.microphone_id, 0)
+        is_selected = linked_count == total_count
+        is_partial = 0 < linked_count < total_count
+        if is_selected:
+            selected_ids.append(mic.microphone_id)
+        elif is_partial:
+            partial_ids.append(mic.microphone_id)
+        options.append(
+            RecorderMicrophoneLinkOption(
+                microphone_id=mic.microphone_id,
+                name=mic.name,
+                microphone_element=mic.microphone_element,
+                notes=notes_by_mic.get(mic.microphone_id) if total_count == 1 else None,
+                selected=is_selected,
+                partial=is_partial,
+            )
+        )
+
+    return RecorderMicrophoneLinkOptionsResponse(
+        total_count=total_count,
+        microphones=options,
+        selected_microphone_ids=selected_ids,
+        partial_microphone_ids=partial_ids,
+    )
+
+
+def patch_recorder_microphone_links(
+    session: Session,
+    recorder_ids: Sequence[int],
+    *,
+    add_microphone_ids: Sequence[int],
+    remove_microphone_ids: Sequence[int],
+    notes_by_microphone_id: dict[int, str | None] | None = None,
+) -> int:
+    return _apply_device_link_patch(
+        session,
+        target_ids=recorder_ids,
+        fetch_targets=lambda ids: device_repository.get_recorders_by_ids(session, ids),
+        target_id_getter=lambda recorder: recorder.recorder_id,
+        target_label="Recorder(s)",
+        target_singular_lower="recorder",
+        add_option_ids=add_microphone_ids,
+        remove_option_ids=remove_microphone_ids,
+        notes_by_option_id=notes_by_microphone_id,
+        fetch_options=lambda ids: device_repository.get_microphones_by_ids(session, ids),
+        option_id_getter=lambda mic: mic.microphone_id,
+        option_label="Microphone(s)",
+        option_singular_title="Microphone",
+        fetch_existing_links=lambda ids: device_repository.get_recorder_microphones_for_recorders(session, ids),
+        link_pair_getter=lambda link: (link.recorder_id, link.microphone_id),
+        link_factory=lambda rec_id, mic_id: RecorderMicrophone(
+            recorder_id=rec_id,
+            microphone_id=mic_id,
+            notes=None,
+        ),
+    )
 
 
 
@@ -580,6 +766,7 @@ def list_cameras(
 _CAMERA_EXPORT_COLUMNS = [
     CsvColumn("camera_id"), CsvColumn("uuid"),
     CsvColumn("name"), CsvColumn("version"), CsvColumn("brand"),
+    CsvColumn("lens_names"),
 ]
 
 def export_cameras_csv(
@@ -591,7 +778,30 @@ def export_cameras_csv(
     items, _ = list_cameras(
         session, page=1, page_size=100000, filters=filters, order_by=order_by, order_dir=order_dir
     )
-    return export_columns_csv(_CAMERA_EXPORT_COLUMNS, items)
+    links = device_repository.get_camera_lenses_for_cameras(
+        session, [item.camera_id for item in items]
+    )
+    links_by_camera: dict[int, list[CameraLensInfo]] = defaultdict(list)
+    for link in links:
+        links_by_camera[link.camera_id].append(
+            CameraLensInfo(
+                lens_id=link.lens_id,
+                name=link.lens.name if link.lens else None,
+                notes=link.notes,
+            )
+        )
+    export_rows = [
+        {
+            **item.model_dump(mode="json"),
+            "lens_names": _format_linked_devices(
+                links_by_camera.get(item.camera_id, ()),
+                "Lens",
+                "lens_id",
+            ),
+        }
+        for item in items
+    ]
+    return export_columns_csv(_CAMERA_EXPORT_COLUMNS, export_rows)
 
 
 def get_camera(session: Session, camera_id: int) -> CameraPublic:
@@ -652,6 +862,88 @@ def remove_camera_lens(session: Session, camera_id: int, lens_id: int) -> None:
     if not obj:
         raise HTTPException(status_code=404, detail="Association not found")
     device_repository.remove_camera_lens(session, obj)
+
+
+def get_camera_lens_link_options(
+    session: Session,
+    camera_ids: Sequence[int],
+    *,
+    name: str | None = None,
+) -> CameraLensLinkOptionsResponse:
+    unique_camera_ids, _ = resolve_batch_records(
+        camera_ids,
+        lambda ids: device_repository.get_cameras_by_ids(session, ids),
+        lambda camera: camera.camera_id,
+        "Camera(s)",
+    )
+    total_count = len(unique_camera_ids)
+    links = device_repository.get_camera_lenses_for_cameras(session, unique_camera_ids)
+    counts_by_lens, notes_by_lens = _collect_link_membership(
+        links, total_count, lambda link: link.lens_id
+    )
+
+    lenses = device_repository.list_lenses_for_link_options(session, name=name)
+    options: list[CameraLensLinkOption] = []
+    selected_ids: list[int] = []
+    partial_ids: list[int] = []
+    for lens in lenses:
+        linked_count = counts_by_lens.get(lens.lens_id, 0)
+        is_selected = linked_count == total_count
+        is_partial = 0 < linked_count < total_count
+        if is_selected:
+            selected_ids.append(lens.lens_id)
+        elif is_partial:
+            partial_ids.append(lens.lens_id)
+        options.append(
+            CameraLensLinkOption(
+                lens_id=lens.lens_id,
+                name=lens.name,
+                brand=lens.brand,
+                focal_length=lens.focal_length,
+                notes=notes_by_lens.get(lens.lens_id) if total_count == 1 else None,
+                selected=is_selected,
+                partial=is_partial,
+            )
+        )
+
+    return CameraLensLinkOptionsResponse(
+        total_count=total_count,
+        lenses=options,
+        selected_lens_ids=selected_ids,
+        partial_lens_ids=partial_ids,
+    )
+
+
+def patch_camera_lens_links(
+    session: Session,
+    camera_ids: Sequence[int],
+    *,
+    add_lens_ids: Sequence[int],
+    remove_lens_ids: Sequence[int],
+    notes_by_lens_id: dict[int, str | None] | None = None,
+) -> int:
+    return _apply_device_link_patch(
+        session,
+        target_ids=camera_ids,
+        fetch_targets=lambda ids: device_repository.get_cameras_by_ids(session, ids),
+        target_id_getter=lambda camera: camera.camera_id,
+        target_label="Camera(s)",
+        target_singular_lower="camera",
+        add_option_ids=add_lens_ids,
+        remove_option_ids=remove_lens_ids,
+        notes_by_option_id=notes_by_lens_id,
+        fetch_options=lambda ids: device_repository.get_lenses_by_ids(session, ids),
+        option_id_getter=lambda lens: lens.lens_id,
+        option_label="Lens(es)",
+        option_singular_title="Lens",
+        fetch_existing_links=lambda ids: device_repository.get_camera_lenses_for_cameras(session, ids),
+        link_pair_getter=lambda link: (link.camera_id, link.lens_id),
+        link_factory=lambda cam_id, lens_id: CameraLens(
+            camera_id=cam_id,
+            lens_id=lens_id,
+            notes=None,
+        ),
+    )
 
 
 

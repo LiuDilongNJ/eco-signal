@@ -168,7 +168,7 @@ class TestExportCameras:
     ) -> None:
         camera = _make_camera(db, "ExportCamera", "ExportBrand")
         lens = _make_lens(db, "ExportLens")
-        db.add(CameraLens(camera_id=camera.camera_id, lens_id=lens.lens_id))
+        db.add(CameraLens(camera_id=camera.camera_id, lens_id=lens.lens_id, notes="Macro rig"))
         db.commit()
 
         r = client.get(
@@ -182,9 +182,10 @@ class TestExportCameras:
             "filename*=UTF-8''cameras.csv"
         )
         rows = read_csv_rows(r.text)
-        assert rows[0] == ["camera_id", "uuid", "name", "version", "brand"]
+        assert rows[0] == ["camera_id", "uuid", "name", "version", "brand", "lens_names"]
         assert len(rows) == 2
         assert rows[1][0] == str(camera.camera_id)
+        assert rows[1][5] == "ExportLens (Macro rig)"
 
     def test_export_defaults_to_camera_id_asc(
         self, client: TestClient, superuser_token_headers: dict, db: Session
@@ -425,3 +426,117 @@ class TestRemoveCameraLens:
             headers=superuser_token_headers,
         )
         assert r.status_code == 404
+
+
+# GET /cameras/lens-options & PATCH /cameras/lenses  (admin)
+
+
+class TestCameraLensLinkOptions:
+    def test_options_requires_admin(
+        self, client: TestClient, normal_user_token_headers: dict, db: Session
+    ) -> None:
+        camera = _make_camera(db, "OptAuthCamera")
+        r = client.get(
+            f"{BASE}/lens-options?camera_ids={camera.camera_id}",
+            headers=normal_user_token_headers,
+        )
+        assert r.status_code == 403
+
+    def test_single_and_batch_options_with_notes_and_partial_state(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        cam1 = _make_camera(db, "OptCam1")
+        cam2 = _make_camera(db, "OptCam2")
+        lens_shared = _make_lens(db, "OptLensShared")
+        lens_partial = _make_lens(db, "OptLensPartial")
+        lens_unlinked = _make_lens(db, "OptLensUnlinked")
+        db.add_all(
+            [
+                CameraLens(camera_id=cam1.camera_id, lens_id=lens_shared.lens_id, notes="Kit lens"),
+                CameraLens(camera_id=cam2.camera_id, lens_id=lens_shared.lens_id, notes="Second kit"),
+                CameraLens(camera_id=cam1.camera_id, lens_id=lens_partial.lens_id, notes="Telephoto"),
+            ]
+        )
+        db.commit()
+
+        single_resp = client.get(
+            f"{BASE}/lens-options?camera_ids={cam1.camera_id}&name=OptLens",
+            headers=superuser_token_headers,
+        )
+        assert single_resp.status_code == 200
+        single_data = single_resp.json()["data"]
+        assert single_data["total_count"] == 1
+        assert set(single_data["selected_lens_ids"]) == {lens_shared.lens_id, lens_partial.lens_id}
+        assert single_data["partial_lens_ids"] == []
+        by_id = {item["lens_id"]: item for item in single_data["lenses"]}
+        assert by_id[lens_shared.lens_id]["notes"] == "Kit lens"
+        assert by_id[lens_unlinked.lens_id]["selected"] is False
+
+        batch_resp = client.get(
+            f"{BASE}/lens-options?camera_ids={cam1.camera_id},{cam2.camera_id}&name=OptLens",
+            headers=superuser_token_headers,
+        )
+        assert batch_resp.status_code == 200
+        batch_data = batch_resp.json()["data"]
+        assert batch_data["total_count"] == 2
+        assert batch_data["selected_lens_ids"] == [lens_shared.lens_id]
+        assert batch_data["partial_lens_ids"] == [lens_partial.lens_id]
+        batch_by_id = {item["lens_id"]: item for item in batch_data["lenses"]}
+        assert batch_by_id[lens_shared.lens_id]["notes"] is None
+        assert batch_by_id[lens_partial.lens_id]["partial"] is True
+
+
+class TestPatchCameraLensLinks:
+    def test_patch_adds_removes_and_updates_notes_atomically(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        cam = _make_camera(db, "PatchCam")
+        lens_keep = _make_lens(db, "PatchLensKeep")
+        lens_remove = _make_lens(db, "PatchLensRemove")
+        lens_add = _make_lens(db, "PatchLensAdd")
+        db.add_all(
+            [
+                CameraLens(camera_id=cam.camera_id, lens_id=lens_keep.lens_id, notes="Original"),
+                CameraLens(camera_id=cam.camera_id, lens_id=lens_remove.lens_id, notes="Old"),
+            ]
+        )
+        db.commit()
+
+        r = client.patch(
+            f"{BASE}/lenses",
+            headers=superuser_token_headers,
+            json={
+                "camera_ids": [cam.camera_id],
+                "add_lens_ids": [lens_add.lens_id],
+                "remove_lens_ids": [lens_remove.lens_id],
+                "notes_by_lens_id": {
+                    str(lens_add.lens_id): "Wide angle",
+                },
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["data"]["updated_count"] == 1
+
+        detail = client.get(f"{BASE}/{cam.camera_id}", headers=superuser_token_headers).json()["data"]
+        lenses_by_id = {item["lens_id"]: item for item in detail["lenses"]}
+        assert set(lenses_by_id.keys()) == {lens_keep.lens_id, lens_add.lens_id}
+        assert lenses_by_id[lens_keep.lens_id]["notes"] == "Original"
+        assert lenses_by_id[lens_add.lens_id]["notes"] == "Wide angle"
+
+    def test_import_tolerates_exported_lens_names_column(
+        self, client: TestClient, superuser_token_headers: dict
+    ) -> None:
+        csv_text = (
+            "camera_id,uuid,name,version,brand,lens_names\n"
+            "1,00000000-0000-0000-0000-000000000001,ExportedCamCSV,v1,Reconyx,LensA (Prime)\n"
+        )
+        r = client.post(
+            f"{BASE}/imports",
+            headers=superuser_token_headers,
+            files={"file": ("cameras.csv", csv_text.encode("utf-8"), "text/csv")},
+            data={"dry_run": "true"},
+        )
+        assert r.status_code == 200
+        report = r.json()["data"]
+        assert report["failed"] == 0
+        assert report["succeeded"] == 1

@@ -78,7 +78,7 @@ The target `project_id` must already exist and the importer must be an administr
 
 Cross-instance reference matching keeps existing target-instance values without overwriting:
 - **Taxa**: matched by lowest Catalogue of Life ID (or scientific name for custom taxa); missing entries are created.
-- **Devices & sensors**: recorders, microphones, cameras, and lenses are matched by UUID; sensors are matched first by UUID, then by device combination plus serial number (blank matches blank); missing entries are created.
+- **Devices & sensors**: recorders, microphones, cameras, and lenses are matched by UUID; sensors are matched first by UUID, then by device combination plus serial number (blank matches blank); missing entries are created. Any recorder–microphone or camera–lens combination referenced by imported sensors is also ensured in the `recorder_microphone` / `camera_lens` association tables without overwriting existing associations or notes.
 - **Users**: matched uniquely by email; unmatched or ambiguous users fall back to the importing administrator with a summary warning.
 - **Sound classifications**: matched by component and type; missing entries are created.
 - **Licenses & IUCN GET**: licenses are matched by name and IUCN GET references by ID; missing entries are imported as null with a warning.

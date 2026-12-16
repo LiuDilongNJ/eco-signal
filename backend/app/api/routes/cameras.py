@@ -9,6 +9,8 @@ from app.schemas.device import (
     CameraBatchUpdateRequest,
     CameraCreate,
     CameraLensCreate,
+    CameraLensLinkOptionsResponse,
+    CameraLensLinksPatchRequest,
     CameraListItem,
     CameraPublic,
     CameraUpdate,
@@ -16,6 +18,7 @@ from app.schemas.device import (
 )
 from app.schemas.response import ApiResponse, PagedApiResponse, api_page, api_success
 from app.services import device_service
+from app.services.batch_helpers import parse_positive_int_csv
 from app.csv_import import attach_import_metadata, parse_import_upload
 from app.utils import parse_uuid
 
@@ -100,6 +103,61 @@ async def import_cameras(session: SessionDep, file: UploadFile = File(...), dry_
     parsed = parse_import_upload(file.filename or "", await file.read())
     report = device_service.import_cameras_csv(session, parsed.text, dry_run=dry_run)
     return api_success(message="Import validation completed" if dry_run else "Import completed", data=attach_import_metadata(report, parsed, dry_run=dry_run))
+
+
+@router.get(
+    "/lens-options",
+    response_model=ApiResponse[CameraLensLinkOptionsResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="批量获取相机关联镜头选项 / Get Batch Camera Lens Link Options",
+)
+def get_camera_lens_link_options(
+    session: SessionDep,
+    camera_ids: str = Query(..., description="相机 ID 列表（逗号分隔） / Camera IDs (comma-separated)"),
+    name: Optional[str] = Query(default=None, description="按镜头名称模糊搜索 / Search by lens name"),
+) -> Any:
+    """
+    批量获取多个相机的镜头关联选项及全量/部分关联状态。
+    Get lens link options with full and partial membership across selected cameras.
+
+    仅管理员可访问。 / Admin only.
+    """
+    parsed_camera_ids = parse_positive_int_csv(camera_ids, "camera_ids")
+    data = device_service.get_camera_lens_link_options(
+        session,
+        parsed_camera_ids,
+        name=name,
+    )
+    return api_success(data=data)
+
+
+@router.patch(
+    "/lenses",
+    response_model=ApiResponse[BatchUpdateResponse],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="增量更新相机镜头关联 / Incrementally Patch Camera Lens Links",
+)
+def patch_camera_lens_links(
+    session: SessionDep,
+    payload: CameraLensLinksPatchRequest,
+) -> Any:
+    """
+    非破坏性增量增删一个或多个相机的镜头关联，未提及的已有关联及备注保持不变。
+    Incrementally add or remove lens links for one or more cameras without disturbing unmentioned links.
+
+    仅管理员可访问。 / Admin only.
+    """
+    updated_count = device_service.patch_camera_lens_links(
+        session,
+        payload.camera_ids,
+        add_lens_ids=payload.add_lens_ids,
+        remove_lens_ids=payload.remove_lens_ids,
+        notes_by_lens_id=payload.notes_by_lens_id,
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated lens links for {updated_count} camera(s)",
+    )
 
 
 @router.post(

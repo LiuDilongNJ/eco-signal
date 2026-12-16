@@ -608,3 +608,221 @@ class TestRemoveRecorderMicrophone:
             headers=superuser_token_headers,
         )
         assert r.status_code == 404
+
+
+# GET /recorders/microphone-options & PATCH /recorders/microphones  (admin)
+
+
+class TestRecorderMicrophoneLinkOptions:
+    def test_options_requires_admin(
+        self, client: TestClient, normal_user_token_headers: dict, db: Session
+    ) -> None:
+        recorder = _make_recorder(db, "OptAuthRecorder")
+        r = client.get(
+            f"{BASE}/microphone-options?recorder_ids={recorder.recorder_id}",
+            headers=normal_user_token_headers,
+        )
+        assert r.status_code == 403
+
+    def test_single_and_batch_options_with_notes_and_partial_state(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        rec1 = _make_recorder(db, "OptRec1")
+        rec2 = _make_recorder(db, "OptRec2")
+        mic_shared = _make_microphone(db, "OptMicShared")
+        mic_partial = _make_microphone(db, "OptMicPartial")
+        mic_unlinked = _make_microphone(db, "OptMicUnlinked")
+        db.add_all(
+            [
+                RecorderMicrophone(
+                    recorder_id=rec1.recorder_id,
+                    microphone_id=mic_shared.microphone_id,
+                    notes="Shared rig",
+                ),
+                RecorderMicrophone(
+                    recorder_id=rec2.recorder_id,
+                    microphone_id=mic_shared.microphone_id,
+                    notes="Other note",
+                ),
+                RecorderMicrophone(
+                    recorder_id=rec1.recorder_id,
+                    microphone_id=mic_partial.microphone_id,
+                    notes="Partial rig",
+                ),
+            ]
+        )
+        db.commit()
+
+        single_resp = client.get(
+            f"{BASE}/microphone-options?recorder_ids={rec1.recorder_id}&name=OptMic",
+            headers=superuser_token_headers,
+        )
+        assert single_resp.status_code == 200
+        single_data = single_resp.json()["data"]
+        assert single_data["total_count"] == 1
+        assert set(single_data["selected_microphone_ids"]) == {
+            mic_shared.microphone_id,
+            mic_partial.microphone_id,
+        }
+        assert single_data["partial_microphone_ids"] == []
+        by_id = {m["microphone_id"]: m for m in single_data["microphones"]}
+        assert by_id[mic_shared.microphone_id]["notes"] == "Shared rig"
+        assert by_id[mic_partial.microphone_id]["notes"] == "Partial rig"
+        assert by_id[mic_unlinked.microphone_id]["selected"] is False
+
+        batch_resp = client.get(
+            f"{BASE}/microphone-options?recorder_ids={rec1.recorder_id},{rec2.recorder_id}&name=OptMic",
+            headers=superuser_token_headers,
+        )
+        assert batch_resp.status_code == 200
+        batch_data = batch_resp.json()["data"]
+        assert batch_data["total_count"] == 2
+        assert batch_data["selected_microphone_ids"] == [mic_shared.microphone_id]
+        assert batch_data["partial_microphone_ids"] == [mic_partial.microphone_id]
+        batch_by_id = {m["microphone_id"]: m for m in batch_data["microphones"]}
+        assert batch_by_id[mic_shared.microphone_id]["notes"] is None
+        assert batch_by_id[mic_partial.microphone_id]["partial"] is True
+
+    def test_options_missing_recorder_returns_404(
+        self, client: TestClient, superuser_token_headers: dict
+    ) -> None:
+        r = client.get(
+            f"{BASE}/microphone-options?recorder_ids=999999",
+            headers=superuser_token_headers,
+        )
+        assert r.status_code == 404
+
+
+class TestPatchRecorderMicrophoneLinks:
+    def test_patch_requires_admin(
+        self, client: TestClient, normal_user_token_headers: dict, db: Session
+    ) -> None:
+        recorder = _make_recorder(db, "PatchAuthRecorder")
+        mic = _make_microphone(db, "PatchAuthMic")
+        r = client.patch(
+            f"{BASE}/microphones",
+            headers=normal_user_token_headers,
+            json={"recorder_ids": [recorder.recorder_id], "add_microphone_ids": [mic.microphone_id]},
+        )
+        assert r.status_code == 403
+
+    def test_patch_adds_removes_updates_notes_and_preserves_untouched(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        rec = _make_recorder(db, "PatchRec")
+        mic_keep = _make_microphone(db, "PatchMicKeep")
+        mic_edit = _make_microphone(db, "PatchMicEdit")
+        mic_remove = _make_microphone(db, "PatchMicRemove")
+        mic_add = _make_microphone(db, "PatchMicAdd")
+        db.add_all(
+            [
+                RecorderMicrophone(recorder_id=rec.recorder_id, microphone_id=mic_keep.microphone_id, notes="Keep me"),
+                RecorderMicrophone(recorder_id=rec.recorder_id, microphone_id=mic_edit.microphone_id, notes="Old note"),
+                RecorderMicrophone(recorder_id=rec.recorder_id, microphone_id=mic_remove.microphone_id, notes="Drop"),
+            ]
+        )
+        db.commit()
+
+        r = client.patch(
+            f"{BASE}/microphones",
+            headers=superuser_token_headers,
+            json={
+                "recorder_ids": [rec.recorder_id],
+                "add_microphone_ids": [mic_add.microphone_id],
+                "remove_microphone_ids": [mic_remove.microphone_id],
+                "notes_by_microphone_id": {
+                    str(mic_edit.microphone_id): "Updated note",
+                    str(mic_add.microphone_id): "New link note",
+                },
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["data"]["updated_count"] == 1
+
+        detail = client.get(f"{BASE}/{rec.recorder_id}", headers=superuser_token_headers).json()["data"]
+        mics_by_id = {m["microphone_id"]: m for m in detail["microphones"]}
+        assert set(mics_by_id.keys()) == {mic_keep.microphone_id, mic_edit.microphone_id, mic_add.microphone_id}
+        assert mics_by_id[mic_keep.microphone_id]["notes"] == "Keep me"
+        assert mics_by_id[mic_edit.microphone_id]["notes"] == "Updated note"
+        assert mics_by_id[mic_add.microphone_id]["notes"] == "New link note"
+
+    def test_patch_batch_preserves_untouched_partial_links(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        rec1 = _make_recorder(db, "BatchRec1")
+        rec2 = _make_recorder(db, "BatchRec2")
+        mic_partial = _make_microphone(db, "BatchMicPartial")
+        mic_add = _make_microphone(db, "BatchMicAdd")
+        db.add(
+            RecorderMicrophone(
+                recorder_id=rec1.recorder_id,
+                microphone_id=mic_partial.microphone_id,
+                notes="Existing",
+            )
+        )
+        db.commit()
+
+        r = client.patch(
+            f"{BASE}/microphones",
+            headers=superuser_token_headers,
+            json={
+                "recorder_ids": [rec1.recorder_id, rec2.recorder_id],
+                "add_microphone_ids": [mic_add.microphone_id],
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["data"]["updated_count"] == 2
+
+        d1 = client.get(f"{BASE}/{rec1.recorder_id}", headers=superuser_token_headers).json()["data"]["microphones"]
+        d2 = client.get(f"{BASE}/{rec2.recorder_id}", headers=superuser_token_headers).json()["data"]["microphones"]
+        assert {m["microphone_id"] for m in d1} == {mic_partial.microphone_id, mic_add.microphone_id}
+        assert {m["microphone_id"] for m in d2} == {mic_add.microphone_id}
+
+    def test_patch_validation_and_missing_ids(
+        self, client: TestClient, superuser_token_headers: dict, db: Session
+    ) -> None:
+        rec1 = _make_recorder(db, "ValRec1")
+        rec2 = _make_recorder(db, "ValRec2")
+        mic = _make_microphone(db, "ValMic")
+
+        overlap = client.patch(
+            f"{BASE}/microphones",
+            headers=superuser_token_headers,
+            json={
+                "recorder_ids": [rec1.recorder_id],
+                "add_microphone_ids": [mic.microphone_id],
+                "remove_microphone_ids": [mic.microphone_id],
+            },
+        )
+        assert overlap.status_code == 422
+
+        multi_notes = client.patch(
+            f"{BASE}/microphones",
+            headers=superuser_token_headers,
+            json={
+                "recorder_ids": [rec1.recorder_id, rec2.recorder_id],
+                "add_microphone_ids": [mic.microphone_id],
+                "notes_by_microphone_id": {str(mic.microphone_id): "Not allowed"},
+            },
+        )
+        assert multi_notes.status_code == 422
+
+        unlinked_note = client.patch(
+            f"{BASE}/microphones",
+            headers=superuser_token_headers,
+            json={
+                "recorder_ids": [rec1.recorder_id],
+                "notes_by_microphone_id": {str(mic.microphone_id): "Not linked yet"},
+            },
+        )
+        assert unlinked_note.status_code == 400
+
+        missing_mic = client.patch(
+            f"{BASE}/microphones",
+            headers=superuser_token_headers,
+            json={
+                "recorder_ids": [rec1.recorder_id],
+                "add_microphone_ids": [999999],
+            },
+        )
+        assert missing_mic.status_code == 404

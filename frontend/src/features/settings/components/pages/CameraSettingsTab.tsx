@@ -1,9 +1,9 @@
 import { CustomScrollArea } from "@/components/ui"
 import { useCallback, useEffect, useState } from "react"
-import { Button, ConfigProvider, Descriptions, Form, Input, Modal, Select, Space, message } from "@/components/ui"
+import { Button, ConfigProvider, Descriptions, Form, Input, Space, message } from "@/components/ui"
 import { FormDrawer } from "@/components/ui"
 
-import { Camera, FileUp, Link2, Plus } from "lucide-react"
+import { Aperture, Camera, FileUp, Link2, Plus } from "lucide-react"
 import { ApiError } from "../../../../api/client"
 import { camerasApi, type CameraListItem, type CameraPublic } from "../../../../api/endpoints/cameras"
 import { useAppDefaultAntdBrandConfig } from "../../../project/hooks/useAntdBrandConfig"
@@ -30,14 +30,52 @@ import { buildCameraWritePayload } from "../../utils/settingsPayload"
 import { useSettingsCsvImport } from "../../utils/useSettingsCsvImport"
 import { renderRequiredLabel } from "../../utils/formValidation"
 import { extractBatchTargets } from "../../../project/components/modals/batchEditUtils"
+import { ConfirmDialog } from "../../../project/components/modals/ConfirmDialog"
 import { BatchEditSettingsDrawer, type SettingsBatchFieldSpec } from "../BatchEditSettingsDrawer"
+import {
+    DeviceAssociationDrawer,
+    type DeviceAssociationLoadResult,
+    type DeviceAssociationSavePayload,
+} from "../DeviceAssociationDrawer"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
-import { fetchLensListAll, type LensListItem } from "../../../../api/endpoints/lenses"
 
-type CameraLensFormValues = {
-    lens_id: number
-    notes?: string
+async function loadCameraLensOptions(cameraIds: number[]): Promise<{
+    code: number
+    message?: string
+    data?: DeviceAssociationLoadResult
+}> {
+    const res = await camerasApi.getLensOptions(cameraIds)
+    if (res.code !== 0 && res.code !== 200) {
+        return { code: res.code, message: res.message }
+    }
+    return {
+        code: res.code,
+        message: res.message,
+        data: {
+            options: (res.data?.lenses ?? []).map((lens) => ({
+                id: lens.lens_id,
+                name: lens.name || `Lens #${lens.lens_id}`,
+                meta: [lens.brand, lens.focal_length].filter(Boolean).join(" · ") || null,
+                notes: lens.notes ?? null,
+            })),
+            selectedIds: res.data?.selected_lens_ids ?? [],
+            partialIds: res.data?.partial_lens_ids ?? [],
+        },
+    }
 }
+
+async function saveCameraLensLinks(payload: DeviceAssociationSavePayload) {
+    return camerasApi.patchLenses({
+        camera_ids: payload.targetIds,
+        add_lens_ids: payload.addIds,
+        remove_lens_ids: payload.removeIds,
+        ...(Object.keys(payload.notesById).length > 0 ? { notes_by_lens_id: payload.notesById } : {}),
+    })
+}
+
+const renderLensOptionIcon = (color: string) => (
+    <Aperture size={15} color={color} style={{ flexShrink: 0 }} />
+)
 
 const COLUMNS: ColumnDef[] = [
     { key: "camera_id", label: "ID", type: "number", width: "80px", sortable: true, filterable: true },
@@ -100,13 +138,9 @@ export function CameraSettingsTab() {
     const [detailOpen, setDetailOpen] = useState(false)
     const [detailCamera, setDetailCamera] = useState<CameraPublic | null>(null)
     const [detailLoading, setDetailLoading] = useState(false)
-    const [relationFormOpen, setRelationFormOpen] = useState(false)
-    const [relationSaving, setRelationSaving] = useState(false)
-    const [relationLoading, setRelationLoading] = useState(false)
+    const [linkCameraIds, setLinkCameraIds] = useState<number[]>([])
     const [removingLensId, setRemovingLensId] = useState<number | null>(null)
-    const [relationCameraId, setRelationCameraId] = useState<number | null>(null)
-    const [availableLenses, setAvailableLenses] = useState<LensListItem[]>([])
-    const [relationForm] = Form.useForm<CameraLensFormValues>()
+    const [pendingRemoveLens, setPendingRemoveLens] = useState<{ id: number; name?: string | null } | null>(null)
     const csvImport = useSettingsCsvImport("cameras", camerasApi.importCsv, () => tableState && handleTableChange(tableState))
 
     const queryCameras = useCallback(async (state: TableState) => {
@@ -276,89 +310,40 @@ export function CameraSettingsTab() {
         if (response.code === 0 || response.code === 200) setDetailCamera(response.data!)
     }
 
-    const openRelationForm = async (cameraId: number) => {
-        setRelationCameraId(cameraId)
-        relationForm.resetFields()
-        setRelationFormOpen(true)
-        setRelationLoading(true)
-        try {
-            const [cameraResponse, lensResponse] = await Promise.all([
-                camerasApi.get(cameraId),
-                fetchLensListAll({ order_by: "name", order_dir: "asc" }),
-            ])
-            if (cameraResponse.code !== 0 && cameraResponse.code !== 200) {
-                message.error(cameraResponse.message || "Failed to load camera")
-                setAvailableLenses([])
-                return
-            }
-            if (lensResponse.errorMessage) {
-                message.error(lensResponse.errorMessage)
-                setAvailableLenses([])
-                return
-            }
-            setDetailCamera(cameraResponse.data!)
-            const linkedIds = new Set(cameraResponse.data?.lenses.map((lens) => lens.lens_id) ?? [])
-            setAvailableLenses(lensResponse.data.filter((lens) => !linkedIds.has(lens.lens_id)))
-        } catch (e: unknown) {
-            message.error(e instanceof Error ? e.message : "Failed to load lenses")
-            setAvailableLenses([])
-        } finally {
-            setRelationLoading(false)
-        }
+    const openRelationDrawer = (cameraIds: number[]) => {
+        const validIds = Array.from(new Set(cameraIds.filter((id) => Number.isFinite(id) && id > 0)))
+        if (validIds.length === 0) return
+        setLinkCameraIds(validIds)
     }
 
-    const submitRelation = async () => {
-        if (relationCameraId == null) return
-        try {
-            const values = await relationForm.validateFields()
-            setRelationSaving(true)
-            const response = await camerasApi.addLens(relationCameraId, {
-                lens_id: values.lens_id,
-                notes: values.notes?.trim() || null,
-            })
-            if (response.code !== 0 && response.code !== 200) {
-                message.error(response.message || "Failed to associate lens")
-                return
-            }
-            message.success("Lens associated")
-            setRelationFormOpen(false)
-            if (detailCamera?.camera_id === relationCameraId) await reloadDetail()
-            if (tableState) handleTableChange(tableState)
-        } catch (e: unknown) {
-            if (e && typeof e === "object" && "errorFields" in e) return
-            message.error(e instanceof Error ? e.message : "Failed to associate lens")
-        } finally {
-            setRelationSaving(false)
+    const handleRelationSaved = () => {
+        if (detailOpen && detailCamera && linkCameraIds.includes(detailCamera.camera_id)) {
+            void reloadDetail()
         }
+        if (tableState) handleTableChange(tableState)
     }
 
     const confirmRemoveLens = (lensId: number, lensName?: string | null) => {
-        Modal.confirm({
-            title: "Remove lens association?",
-            content: `Remove ${lensName || `Lens #${lensId}`} from this camera?`,
-            okText: "Remove",
-            cancelText: "Cancel",
-            okButtonProps: { danger: true, className: "settings-form-modal-ok" },
-            cancelButtonProps: { className: "settings-form-modal-cancel" },
-            onOk: async () => {
-                if (!detailCamera) return
-                setRemovingLensId(lensId)
-                try {
-                    const response = await camerasApi.removeLens(detailCamera.camera_id, lensId)
-                    if (response.code !== 0 && response.code !== 200) {
-                        message.error(response.message || "Failed to remove association")
-                        return
-                    }
-                    message.success("Lens association removed")
-                    await reloadDetail()
-                    if (tableState) handleTableChange(tableState)
-                } catch (e: unknown) {
-                    message.error(e instanceof Error ? e.message : "Failed to remove association")
-                } finally {
-                    setRemovingLensId(null)
-                }
-            },
-        })
+        setPendingRemoveLens({ id: lensId, name: lensName })
+    }
+
+    const executeRemoveLens = async (lensId: number) => {
+        if (!detailCamera) return
+        setRemovingLensId(lensId)
+        try {
+            const response = await camerasApi.removeLens(detailCamera.camera_id, lensId)
+            if (response.code !== 0 && response.code !== 200) {
+                message.error(response.message || "Failed to remove association")
+                return
+            }
+            message.success("Lens association removed")
+            await reloadDetail()
+            if (tableState) handleTableChange(tableState)
+        } catch (e: unknown) {
+            message.error(e instanceof Error ? e.message : "Failed to remove association")
+        } finally {
+            setRemovingLensId(null)
+        }
     }
 
     const handleDelete = async (selectedKeys: unknown[]) => {
@@ -451,15 +436,17 @@ export function CameraSettingsTab() {
                 onDeleteCustom={handleDelete}
                 onExportCustom={handleExport}
                 renderCustomActions={(selectedRows) => {
-                    const selectedCameraId = selectedRows.size === 1 ? Number(Array.from(selectedRows)[0]) : undefined
+                    const selectedIds = Array.from(selectedRows)
+                        .map((key) => Number(key))
+                        .filter((id) => Number.isFinite(id) && id > 0)
                     return (
                         <Button
                             appearance="unstyled"
                             type="button"
                             className="data-btn"
-                            title="Link a lens to the selected camera"
-                            disabled={selectedCameraId == null || !Number.isFinite(selectedCameraId)}
-                            onClick={() => selectedCameraId != null && void openRelationForm(selectedCameraId)}
+                            title="Link lenses to the selected camera(s)"
+                            disabled={selectedIds.length === 0}
+                            onClick={() => openRelationDrawer(selectedIds)}
                         >
                             <Link2 size={14} /> Link
                         </Button>
@@ -551,6 +538,16 @@ export function CameraSettingsTab() {
                                     fallbackLabel="Lens"
                                     emptyMessage="No lenses associated with this camera."
                                     isDark={isDark}
+                                    action={
+                                        <Button
+                                            appearance="unstyled"
+                                            type="button"
+                                            className="data-btn settings-relation-manage-btn"
+                                            onClick={() => openRelationDrawer([detailCamera.camera_id])}
+                                        >
+                                            <Link2 size={13} /> Link
+                                        </Button>
+                                    }
                                     onRemove={(lensId) => {
                                         const lens = detailCamera.lenses.find((item) => item.lens_id === lensId)
                                         confirmRemoveLens(lensId, lens?.name)
@@ -568,51 +565,18 @@ export function CameraSettingsTab() {
                 </CustomScrollArea>
             </FormDrawer>
 
-            <FormDrawer
-                closable={false}
-                title={<SettingsDrawerTitle>Associate Lens</SettingsDrawerTitle>}
-                open={relationFormOpen}
-                maskClosable={false}
-                onClose={() => setRelationFormOpen(false)}
-                destroyOnClose
-                styles={getSettingsStageDrawerStyles(isDark, SETTINGS_DRAWER_WIDTH_COMPACT)}
-                extra={
-                    <SettingsDrawerFormExtra
-                        onClose={() => setRelationFormOpen(false)}
-                        onSave={() => void submitRelation()}
-                        saving={relationSaving}
-                    />
-                }
-            >
-                <CustomScrollArea variant="fill">
-                    <div style={{ padding: SETTINGS_DRAWER_BODY_PADDING }}>
-                        <Form form={relationForm} layout="vertical" requiredMark={false} className="shared-drawer-form">
-                            <Form.Item
-                                name="lens_id"
-                                label={renderRequiredLabel("Lens")}
-                                rules={[{ required: true, message: "Select a lens" }]}
-                            >
-                                <Select
-                                    className="form-drawer-select"
-                                    classNames={{ popup: { root: "form-drawer-select-popup" } }}
-                                    loading={relationLoading}
-                                    showSearch
-                                    optionFilterProp="label"
-                                    placeholder="Select a lens"
-                                    options={availableLenses.map((lens) => ({
-                                        value: lens.lens_id,
-                                        label: [lens.name || `Lens #${lens.lens_id}`, lens.brand].filter(Boolean).join(" · "),
-                                    }))}
-                                    notFoundContent={relationLoading ? "Loading lenses…" : "No unlinked lenses available"}
-                                />
-                            </Form.Item>
-                            <Form.Item name="notes" label="Notes" rules={[{ max: 500, message: "Notes must be at most 500 characters" }]}>
-                                <Input.TextArea rows={4} maxLength={500} showCount />
-                            </Form.Item>
-                        </Form>
-                    </div>
-                </CustomScrollArea>
-            </FormDrawer>
+            <DeviceAssociationDrawer
+                open={linkCameraIds.length > 0}
+                targetIds={linkCameraIds}
+                sourcePluralLabel="Cameras"
+                optionLabel="Lens"
+                optionPluralLabel="Lenses"
+                renderOptionIcon={renderLensOptionIcon}
+                loadOptions={loadCameraLensOptions}
+                saveLinks={saveCameraLensLinks}
+                onClose={() => setLinkCameraIds([])}
+                onSuccess={handleRelationSaved}
+            />
 
             <BatchEditSettingsDrawer
                 open={batchEditIds.length > 0}
@@ -631,6 +595,25 @@ export function CameraSettingsTab() {
                 }}
                 onSuccess={() => {
                     if (tableState) handleTableChange(tableState)
+                }}
+            />
+
+            <ConfirmDialog
+                open={pendingRemoveLens !== null}
+                onClose={() => setPendingRemoveLens(null)}
+                title="Remove lens association?"
+                message={
+                    pendingRemoveLens
+                        ? `Remove ${pendingRemoveLens.name || `Lens #${pendingRemoveLens.id}`} from this camera?`
+                        : ""
+                }
+                confirmLabel="Remove"
+                cancelLabel="Cancel"
+                variant="danger"
+                onConfirm={() => {
+                    if (pendingRemoveLens) {
+                        void executeRemoveLens(pendingRemoveLens.id)
+                    }
                 }}
             />
 

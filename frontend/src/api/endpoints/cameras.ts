@@ -50,9 +50,28 @@ export interface CameraUpdateBody {
     brand?: string | null
 }
 
-export interface CameraLensCreateBody {
+export interface CameraLensLinkOption {
     lens_id: number
+    name?: string | null
+    brand?: string | null
+    focal_length?: string | null
     notes?: string | null
+    selected: boolean
+    partial: boolean
+}
+
+export interface CameraLensLinkOptionsResponse {
+    total_count: number
+    lenses: CameraLensLinkOption[]
+    selected_lens_ids: number[]
+    partial_lens_ids: number[]
+}
+
+export interface CameraLensLinksPatchBody {
+    camera_ids: number[]
+    add_lens_ids?: number[]
+    remove_lens_ids?: number[]
+    notes_by_lens_id?: Record<number, string | null>
 }
 export type ImportResult = TabularImportResult
 
@@ -114,9 +133,22 @@ export const camerasApi = {
         return apiClient.post<{ code: number; message: string; data: ImportResult }>("/v1/cameras/imports", formData)
     },
 
-    addLens(cameraId: number, body: CameraLensCreateBody) {
-        return apiClient.post<{ code: number; message: string; data: null }>(
-            `/v1/cameras/${cameraId}/lenses`,
+    getLensOptions(cameraIds: number[], params?: { name?: string }) {
+        const clean: Record<string, string | number> = {
+            camera_ids: cameraIds.join(","),
+        }
+        if (params?.name?.trim()) {
+            clean.name = params.name.trim()
+        }
+        return apiClient.get<{ code: number; message: string; data: CameraLensLinkOptionsResponse }>(
+            "/v1/cameras/lens-options",
+            { params: clean },
+        )
+    },
+
+    patchLenses(body: CameraLensLinksPatchBody) {
+        return apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/cameras/lenses",
             body,
         )
     },

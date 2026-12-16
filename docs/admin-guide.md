@@ -79,6 +79,13 @@ The Settings area contains profile and preference controls, sensor records, reco
 
 Maintain shared reference data before it is needed in project work. Prefer updating an existing record over creating near-duplicates, and use filters and exports to review the data set. Network settings are operational controls and should be changed only by authorised administrators.
 
+### Device associations (Recorders–Microphones and Cameras–Lenses)
+
+- **Storage**: Compatible device combinations are stored in the PostgreSQL join tables `recorder_microphone` (`recorder_id`, `microphone_id`, `notes`) and `camera_lens` (`camera_id`, `lens_id`, `notes`).
+- **Usage**: When creating or editing an audio or photo sensor, the microphone or lens selector is filtered by these associations; saving a sensor also ensures its recorder–microphone or camera–lens pair is recorded in the corresponding table.
+- **Editing associations**: In **Settings > Recorders** or **Settings > Cameras**, select one or more devices and choose **Link** (or click **Link** inside a device's details drawer) to view all available microphones or lenses with existing associations pre-checked. Check items to add associations, uncheck items to remove them, and in single-device mode edit optional per-association notes directly under each checked item. When multiple devices are selected, partially linked items appear as `(✓)` and remain untouched unless clicked.
+- **CSV export**: `recorders.csv` (`microphone_names`) and `cameras.csv` (`lens_names`) include associated device names (and notes when present) as display columns. Re-importing exported CSV files ignores these display-only columns.
+
 ## Configure federation
 
 Federation links multiple ecoSignal instances to a central **hub** (`HOST`) so their locations and aggregate counts appear on the network map. Configure it under **Settings > Server** (system administrators only).

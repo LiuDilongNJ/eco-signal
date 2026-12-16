@@ -43,9 +43,27 @@ export interface RecorderUpdateBody {
     brand?: string | null
 }
 
-export interface RecorderMicrophoneCreateBody {
+export interface RecorderMicrophoneLinkOption {
     microphone_id: number
+    name?: string | null
+    microphone_element?: string | null
     notes?: string | null
+    selected: boolean
+    partial: boolean
+}
+
+export interface RecorderMicrophoneLinkOptionsResponse {
+    total_count: number
+    microphones: RecorderMicrophoneLinkOption[]
+    selected_microphone_ids: number[]
+    partial_microphone_ids: number[]
+}
+
+export interface RecorderMicrophoneLinksPatchBody {
+    recorder_ids: number[]
+    add_microphone_ids?: number[]
+    remove_microphone_ids?: number[]
+    notes_by_microphone_id?: Record<number, string | null>
 }
 export type ImportResult = TabularImportResult
 
@@ -106,9 +124,21 @@ export const recordersApi = {
         return getApiData(res)
     },
 
-    addMicrophone(recorderId: number, body: RecorderMicrophoneCreateBody) {
-        return apiClient.post<{ code: number; message: string; data: null }>(
-            `/v1/recorders/${recorderId}/microphones`,
+    getMicrophoneOptions(recorderIds: number[], params?: { name?: string }) {
+        return apiClient.get<{ code: number; message: string; data: RecorderMicrophoneLinkOptionsResponse }>(
+            "/v1/recorders/microphone-options",
+            {
+                params: cleanParams({
+                    recorder_ids: recorderIds.join(","),
+                    name: params?.name,
+                }),
+            },
+        )
+    },
+
+    patchMicrophones(body: RecorderMicrophoneLinksPatchBody) {
+        return apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
+            "/v1/recorders/microphones",
             body,
         )
     },

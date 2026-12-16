@@ -305,6 +305,30 @@ def get_recorder_microphones(session: Session, recorder_id: int) -> list[Recorde
     return list(session.exec(stmt).all())
 
 
+def get_recorder_microphones_for_recorders(
+    session: Session, recorder_ids: list[int]
+) -> list[RecorderMicrophone]:
+    if not recorder_ids:
+        return []
+    stmt = (
+        select(RecorderMicrophone)
+        .options(selectinload(RecorderMicrophone.microphone))
+        .where(RecorderMicrophone.recorder_id.in_(recorder_ids))
+        .order_by(RecorderMicrophone.recorder_id, RecorderMicrophone.microphone_id)
+    )
+    return list(session.exec(stmt).all())
+
+
+def list_microphones_for_link_options(
+    session: Session, name: str | None = None
+) -> list[Microphone]:
+    stmt = select(Microphone)
+    if name and name.strip():
+        stmt = stmt.where(Microphone.name.ilike(f"%{name.strip()}%"))
+    stmt = stmt.order_by(Microphone.name.asc(), Microphone.microphone_id.asc())
+    return list(session.exec(stmt).all())
+
+
 def get_recorder_microphone(session: Session, recorder_id: int, microphone_id: int) -> RecorderMicrophone | None:
     return session.get(RecorderMicrophone, (recorder_id, microphone_id))
 
@@ -497,6 +521,30 @@ def get_camera_lenses(session: Session, camera_id: int) -> list[CameraLens]:
         .where(CameraLens.camera_id == camera_id)
         .order_by(CameraLens.lens_id)
     )
+    return list(session.exec(stmt).all())
+
+
+def get_camera_lenses_for_cameras(
+    session: Session, camera_ids: list[int]
+) -> list[CameraLens]:
+    if not camera_ids:
+        return []
+    stmt = (
+        select(CameraLens)
+        .options(selectinload(CameraLens.lens))
+        .where(CameraLens.camera_id.in_(camera_ids))
+        .order_by(CameraLens.camera_id, CameraLens.lens_id)
+    )
+    return list(session.exec(stmt).all())
+
+
+def list_lenses_for_link_options(
+    session: Session, name: str | None = None
+) -> list[Lens]:
+    stmt = select(Lens)
+    if name and name.strip():
+        stmt = stmt.where(Lens.name.ilike(f"%{name.strip()}%"))
+    stmt = stmt.order_by(Lens.name.asc(), Lens.lens_id.asc())
     return list(session.exec(stmt).all())
 
 

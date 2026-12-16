@@ -1416,10 +1416,39 @@ def _resolve_bundle_sensors(
 
     sensor_map: dict[int, int] = {}
     seen_device_keys: set[tuple[str, UUID]] = set()
+    ensured_recorder_mics: set[tuple[int, int]] = set()
+    ensured_camera_lenses: set[tuple[int, int]] = set()
+
+    def _ensure_sensor_device_links(
+        rec_id: int | None,
+        mic_id: int | None,
+        cam_id: int | None,
+        ln_id: int | None,
+    ) -> None:
+        changed = False
+        if rec_id is not None and mic_id is not None and (rec_id, mic_id) not in ensured_recorder_mics:
+            link = device_repository.ensure_recorder_microphone(session, rec_id, mic_id)
+            ensured_recorder_mics.add((rec_id, mic_id))
+            if link in session.new:
+                changed = True
+        if cam_id is not None and ln_id is not None and (cam_id, ln_id) not in ensured_camera_lenses:
+            link = device_repository.ensure_camera_lens(session, cam_id, ln_id)
+            ensured_camera_lenses.add((cam_id, ln_id))
+            if link in session.new:
+                changed = True
+        if changed:
+            session.flush()
+
     for item in sensors_payload:
         sensor_uuid = _as_uuid(item["uuid"])
         existing_by_uuid = sensors_by_uuid.get(sensor_uuid)
         if existing_by_uuid is not None:
+            _ensure_sensor_device_links(
+                existing_by_uuid.recorder_id,
+                existing_by_uuid.microphone_id,
+                existing_by_uuid.camera_id,
+                existing_by_uuid.lens_id,
+            )
             result.skipped_counts.sensors += 1
             sensor_map[item["sensor_id"]] = existing_by_uuid.sensor_id
             continue
@@ -1450,10 +1479,17 @@ def _resolve_bundle_sensors(
             serial_number=serial_number,
         )
         if existing_by_combo is not None:
+            _ensure_sensor_device_links(
+                existing_by_combo.recorder_id,
+                existing_by_combo.microphone_id,
+                existing_by_combo.camera_id,
+                existing_by_combo.lens_id,
+            )
             result.skipped_counts.sensors += 1
             sensor_map[item["sensor_id"]] = existing_by_combo.sensor_id
             continue
 
+        _ensure_sensor_device_links(recorder_id, microphone_id, camera_id, lens_id)
         sensor = Sensor(
             uuid=sensor_uuid,
             name=item["name"],

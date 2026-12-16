@@ -2,7 +2,7 @@ import uuid as uuid_lib
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-from pydantic import ConfigDict, field_serializer, field_validator, model_validator
+from pydantic import ConfigDict, PositiveInt, field_serializer, field_validator, model_validator
 from sqlmodel import Field, SQLModel
 
 from app.utils import validate_required_http_url
@@ -443,3 +443,123 @@ class SensorBatchUpdateRequest(SQLModel):
 
     sensor_ids: list[int] = Field(..., min_length=1)
     updates: SensorBatchUpdateFields
+
+
+class RecorderMicrophoneLinkOption(SQLModel):
+    """Microphone option item for recorder-microphone association drawer."""
+
+    microphone_id: int
+    name: Optional[str] = None
+    microphone_element: Optional[str] = None
+    notes: Optional[str] = None
+    selected: bool = False
+    partial: bool = False
+
+
+class RecorderMicrophoneLinkOptionsResponse(SQLModel):
+    """Response schema for recorder-microphone link options."""
+
+    total_count: int = 1
+    microphones: list[RecorderMicrophoneLinkOption] = Field(default_factory=list)
+    selected_microphone_ids: list[int] = Field(default_factory=list)
+    partial_microphone_ids: list[int] = Field(default_factory=list)
+
+
+def _normalize_notes_map(
+    notes_map: dict[int, Optional[str]],
+    *,
+    field_name: str,
+    target_ids: list[int],
+    remove_ids: list[int],
+) -> dict[int, Optional[str]]:
+    if not notes_map:
+        return {}
+    if len(dict.fromkeys(target_ids)) != 1:
+        raise ValueError(f"{field_name} is only supported when updating a single device")
+    if set(notes_map.keys()) & set(remove_ids):
+        raise ValueError(f"{field_name} cannot reference removed IDs")
+    normalized: dict[int, Optional[str]] = {}
+    for item_id, raw_note in notes_map.items():
+        if raw_note is None:
+            normalized[item_id] = None
+            continue
+        trimmed = raw_note.strip()
+        if len(trimmed) > 500:
+            raise ValueError("Notes must be at most 500 characters")
+        normalized[item_id] = trimmed or None
+    return normalized
+
+
+class RecorderMicrophoneLinksPatchRequest(SQLModel):
+    """Schema for incrementally adding/removing recorder-microphone links and updating notes."""
+
+    recorder_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    add_microphone_ids: list[PositiveInt] = Field(default_factory=list)
+    remove_microphone_ids: list[PositiveInt] = Field(default_factory=list)
+    notes_by_microphone_id: dict[PositiveInt, Optional[str]] = Field(default_factory=dict)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_patch_payload(self) -> "RecorderMicrophoneLinksPatchRequest":
+        if not (self.add_microphone_ids or self.remove_microphone_ids or self.notes_by_microphone_id):
+            raise ValueError(
+                "At least one of add_microphone_ids, remove_microphone_ids, or notes_by_microphone_id must be non-empty"
+            )
+        if set(self.add_microphone_ids) & set(self.remove_microphone_ids):
+            raise ValueError("add_microphone_ids and remove_microphone_ids cannot overlap")
+        self.notes_by_microphone_id = _normalize_notes_map(
+            self.notes_by_microphone_id,
+            field_name="notes_by_microphone_id",
+            target_ids=self.recorder_ids,
+            remove_ids=self.remove_microphone_ids,
+        )
+        return self
+
+
+class CameraLensLinkOption(SQLModel):
+    """Lens option item for camera-lens association drawer."""
+
+    lens_id: int
+    name: Optional[str] = None
+    brand: Optional[str] = None
+    focal_length: Optional[str] = None
+    notes: Optional[str] = None
+    selected: bool = False
+    partial: bool = False
+
+
+class CameraLensLinkOptionsResponse(SQLModel):
+    """Response schema for camera-lens link options."""
+
+    total_count: int = 1
+    lenses: list[CameraLensLinkOption] = Field(default_factory=list)
+    selected_lens_ids: list[int] = Field(default_factory=list)
+    partial_lens_ids: list[int] = Field(default_factory=list)
+
+
+class CameraLensLinksPatchRequest(SQLModel):
+    """Schema for incrementally adding/removing camera-lens links and updating notes."""
+
+    camera_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    add_lens_ids: list[PositiveInt] = Field(default_factory=list)
+    remove_lens_ids: list[PositiveInt] = Field(default_factory=list)
+    notes_by_lens_id: dict[PositiveInt, Optional[str]] = Field(default_factory=dict)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_patch_payload(self) -> "CameraLensLinksPatchRequest":
+        if not (self.add_lens_ids or self.remove_lens_ids or self.notes_by_lens_id):
+            raise ValueError(
+                "At least one of add_lens_ids, remove_lens_ids, or notes_by_lens_id must be non-empty"
+            )
+        if set(self.add_lens_ids) & set(self.remove_lens_ids):
+            raise ValueError("add_lens_ids and remove_lens_ids cannot overlap")
+        self.notes_by_lens_id = _normalize_notes_map(
+            self.notes_by_lens_id,
+            field_name="notes_by_lens_id",
+            target_ids=self.camera_ids,
+            remove_ids=self.remove_lens_ids,
+        )
+        return self
