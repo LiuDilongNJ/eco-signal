@@ -34,6 +34,7 @@ Environment variables:
 
 import argparse
 import base64
+import importlib.util
 import json
 import logging
 import os
@@ -43,6 +44,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -1299,15 +1301,108 @@ def migrate_iucn_get(mysql_conn, pg_conn, dry_run: bool) -> int:
     return count
 
 
+@lru_cache(maxsize=1)
+def _load_pinned_device_catalog():
+    migration_path = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "alembic"
+        / "versions"
+        / "2d4ac1565293_pin_standard_device_uuids.py"
+    )
+    spec = importlib.util.spec_from_file_location("pin_standard_device_uuids", migration_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not load pinned device catalog migration: {migration_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _resolve_pinned_device_uuids(
+    rows: list[dict[str, Any]],
+    *,
+    id_key: str,
+    name_key: str,
+    value_keys: tuple[str, ...],
+    catalog_entries: tuple[tuple[object, ...], ...],
+) -> dict[int, uuid.UUID]:
+    """Assign pinned catalog UUIDs via 3-tier matching, and UUIDv4 to custom rows."""
+    sorted_rows = sorted(rows, key=lambda r: int(r[id_key]))
+    uuid_by_id: dict[int, uuid.UUID] = {}
+    matched_entries: set[str] = set()
+
+    def _assign(row_id: int, target_uuid: str) -> None:
+        uuid_by_id[row_id] = uuid.UUID(target_uuid)
+        matched_entries.add(target_uuid)
+
+    # Tier 1: exact attribute match.
+    for target_uuid, _fixed_id, *match_values in catalog_entries:
+        target_str = str(target_uuid)
+        expected = tuple(match_values)
+        for row in sorted_rows:
+            row_id = int(row[id_key])
+            if row_id in uuid_by_id:
+                continue
+            if tuple(row.get(k) for k in value_keys) == expected:
+                _assign(row_id, target_str)
+                break
+
+    # Tier 2: unique case-insensitive name match for edited catalog rows.
+    for target_uuid, _fixed_id, *match_values in catalog_entries:
+        target_str = str(target_uuid)
+        if target_str in matched_entries or not match_values[0]:
+            continue
+        expected_name = str(match_values[0]).strip().lower()
+        candidates = [
+            int(row[id_key])
+            for row in sorted_rows
+            if int(row[id_key]) not in uuid_by_id
+            and isinstance(row.get(name_key), str)
+            and row[name_key].strip().lower() == expected_name
+        ]
+        if len(candidates) == 1:
+            _assign(candidates[0], target_str)
+
+    # Tier 3: hardcoded legacy data.sql PK fallback.
+    rows_by_id = {int(row[id_key]): row for row in sorted_rows}
+    for target_uuid, fixed_id, *_ in catalog_entries:
+        target_str = str(target_uuid)
+        if target_str in matched_entries or fixed_id is None:
+            continue
+        fixed_row_id = int(fixed_id)
+        if fixed_row_id in rows_by_id and fixed_row_id not in uuid_by_id:
+            _assign(fixed_row_id, target_str)
+
+    for row in sorted_rows:
+        row_id = int(row[id_key])
+        if row_id not in uuid_by_id:
+            uuid_by_id[row_id] = uuid.uuid4()
+
+    return uuid_by_id
+
+
 def migrate_recorders(mysql_conn, pg_conn, dry_run: bool) -> int:
     # Old recorder has a 'microphone' varchar column that doesn't exist in new schema
-    rows = iter_mysql_rows(
-        mysql_conn, "SELECT recorder_id, model, version, brand FROM recorder"
+    rows = list(
+        iter_mysql_rows(
+            mysql_conn, "SELECT recorder_id, model, version, brand FROM recorder"
+        )
+    )
+    uuid_by_id = (
+        _resolve_pinned_device_uuids(
+            rows,
+            id_key="recorder_id",
+            name_key="model",
+            value_keys=("model", "version", "brand"),
+            catalog_entries=_load_pinned_device_catalog()._PINNED_RECORDERS,
+        )
+        if not dry_run
+        else {}
     )
     count = 0
     for r in rows:
         if not dry_run:
-            new_uuid = uuid.uuid4()
+            new_uuid = uuid_by_id[int(r["recorder_id"])]
             pg_exec(
                 pg_conn,
                 "INSERT INTO recorder (recorder_id, uuid, name, version, brand) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
@@ -1322,10 +1417,21 @@ def migrate_microphones(mysql_conn, pg_conn, dry_run: bool) -> int:
         mysql_conn,
         "SELECT microphone_id, name, microphone_element, sensitivity, signal_to_noise_ratio FROM microphone",
     )
+    uuid_by_id = (
+        _resolve_pinned_device_uuids(
+            rows,
+            id_key="microphone_id",
+            name_key="name",
+            value_keys=("name", "microphone_element", "sensitivity", "signal_to_noise_ratio"),
+            catalog_entries=_load_pinned_device_catalog()._PINNED_MICROPHONES,
+        )
+        if not dry_run
+        else {}
+    )
     count = 0
     for r in rows:
         if not dry_run:
-            new_uuid = uuid.uuid4()
+            new_uuid = uuid_by_id[int(r["microphone_id"])]
             pg_exec(
                 pg_conn,
                 """INSERT INTO microphone (microphone_id, uuid, name, microphone_element, sensitivity, signal_to_noise_ratio)

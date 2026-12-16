@@ -2147,3 +2147,99 @@ def test_migrate_news_requires_administrator_user(monkeypatch):
         assert "Administrator user exists" in str(exc)
     else:
         raise AssertionError("Expected migrate_news to fail without an Administrator user")
+
+
+def test_migrate_recorders_pins_catalog_uuids_and_generates_uuid4_for_custom(monkeypatch):
+    import uuid as uuid_lib
+
+    module = _load_script_module()
+    catalog = module._load_pinned_device_catalog()
+    mysql_conn = FakeConnection()
+    pg_conn = FakeConnection()
+
+    source_rows = [
+        # Tier 1 exact match (shifted ID 108 vs 107 in fresh DB)
+        {"recorder_id": 108, "model": "LY-S-01", "version": None, "brand": None},
+        # Tier 1 exact match (shifted ID 111)
+        {"recorder_id": 111, "model": "EcoSnooper", "version": None, "brand": None},
+        # Tier 2 unique CI name match (edited casing/brand)
+        {"recorder_id": 3, "model": "AudioMoth 1.0.0", "version": "1.0.0", "brand": "Custom"},
+        # Tier 3 legacy fixed_id <= 39 renamed row
+        {"recorder_id": 18, "model": "L70", "version": None, "brand": "LG"},
+        # Custom non-catalog recorder
+        {"recorder_id": 999, "model": "Custom Field Recorder", "version": "v2", "brand": "DIY"},
+    ]
+    monkeypatch.setattr(module, "iter_mysql_rows", lambda conn, sql, params=None: iter(source_rows))
+
+    migrated = module.migrate_recorders(mysql_conn, pg_conn, dry_run=False)
+
+    assert migrated == 5
+    inserted = {
+        params[0]: params[1]
+        for sql, params in pg_conn.queries
+        if "INSERT INTO recorder" in sql
+    }
+    assert inserted[108] == catalog.generate_catalog_uuid("recorder", "LY-S-01")
+    assert inserted[111] == catalog.generate_catalog_uuid("recorder", "EcoSnooper")
+    assert inserted[3] == catalog.generate_catalog_uuid("recorder", "Audiomoth 1.0.0")
+    assert inserted[18] == catalog.generate_catalog_uuid("recorder", "LG L70")
+    assert isinstance(inserted[999], uuid_lib.UUID)
+    assert inserted[999].version == 4
+
+
+def test_migrate_microphones_pins_catalog_uuids_and_generates_uuid4_for_custom(monkeypatch):
+    import uuid as uuid_lib
+
+    module = _load_script_module()
+    catalog = module._load_pinned_device_catalog()
+    mysql_conn = FakeConnection()
+    pg_conn = FakeConnection()
+
+    source_rows = [
+        # Tier 1 exact match (id >= 36)
+        {
+            "microphone_id": 88,
+            "name": "LY-S-01 (built-in microphone)",
+            "microphone_element": None,
+            "sensitivity": None,
+            "signal_to_noise_ratio": None,
+        },
+        # Tier 3 legacy fixed_id <= 35 renamed row
+        {
+            "microphone_id": 7,
+            "name": "DR-05 (built-in microphone)",
+            "microphone_element": None,
+            "sensitivity": None,
+            "signal_to_noise_ratio": None,
+        },
+        {
+            "microphone_id": 3,
+            "name": "H2a",
+            "microphone_element": None,
+            "sensitivity": None,
+            "signal_to_noise_ratio": None,
+        },
+        # Custom non-catalog microphone
+        {
+            "microphone_id": 999,
+            "name": "Custom Hydrophone",
+            "microphone_element": "Piezo",
+            "sensitivity": -170,
+            "signal_to_noise_ratio": 70,
+        },
+    ]
+    monkeypatch.setattr(module, "fetch_all", lambda conn, sql, params=None: source_rows)
+
+    migrated = module.migrate_microphones(mysql_conn, pg_conn, dry_run=False)
+
+    assert migrated == 4
+    inserted = {
+        params[0]: params[1]
+        for sql, params in pg_conn.queries
+        if "INSERT INTO microphone" in sql
+    }
+    assert inserted[88] == catalog.generate_catalog_uuid("microphone", "LY-S-01 (built-in microphone)")
+    assert inserted[7] == catalog.generate_catalog_uuid("microphone", "DR-05")
+    assert inserted[3] == catalog.generate_catalog_uuid("microphone", "Audio H2a")
+    assert isinstance(inserted[999], uuid_lib.UUID)
+    assert inserted[999].version == 4
