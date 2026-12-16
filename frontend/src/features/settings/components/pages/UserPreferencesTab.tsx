@@ -15,7 +15,9 @@ const THEME_OPTIONS = [
 
 const LANGUAGE_OPTIONS = [{ value: "en", label: "English (en)" }]
 
-const TIMEZONE_OPTIONS = [{ value: "UTC", label: "UTC" }]
+const DEFAULT_TIMEZONE = "Europe/Paris"
+
+const TIMEZONE_OPTIONS = [{ value: DEFAULT_TIMEZONE, label: DEFAULT_TIMEZONE }]
 const FFT_WINDOW_SIZE_OPTIONS = ["128", "256", "512", "1024", "2048", "4096"].map((value) => ({
     value,
     label: value,
@@ -26,7 +28,7 @@ export function UserPreferencesTab() {
     const [preferences, setPreferences] = useState({
         fftSize: "512",
         language: "en",
-        timezone: "UTC",
+        timezone: DEFAULT_TIMEZONE,
     })
     const [fftError, setFftError] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
@@ -42,7 +44,7 @@ export function UserPreferencesTab() {
                 setPreferences({
                     fftSize: pref.fft != null ? String(pref.fft) : "512",
                     language: pref.language || "en",
-                    timezone: pref.timezone || "UTC",
+                    timezone: pref.timezone || DEFAULT_TIMEZONE,
                 })
 
                 applyAccountTheme(normalizeTheme(pref.theme))

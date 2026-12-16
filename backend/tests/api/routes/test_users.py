@@ -3067,6 +3067,43 @@ def test_update_preference_defaults_theme_to_auto(
     assert created_pref.theme == "auto"
 
 
+def test_update_preference_defaults_timezone_to_europe_paris(
+    client: TestClient, normal_user_token_headers: dict[str, str], db: Session
+) -> None:
+    """Creating a preference without a timezone uses Europe/Paris."""
+    user_id = _normal_test_user_id(db)
+    pref = db.get(UserPreference, user_id)
+    if pref is not None:
+        db.delete(pref)
+        db.commit()
+
+    r = client.patch(
+        f"{settings.API_V1_STR}/current-user/preferences",
+        headers=normal_user_token_headers,
+        json={"fft": 2048},
+    )
+    assert r.status_code == 200
+    created_pref = db.get(UserPreference, user_id)
+    assert created_pref is not None
+    assert created_pref.timezone == "Europe/Paris"
+
+
+def test_update_preference_timezone(
+    client: TestClient, normal_user_token_headers: dict[str, str], db: Session
+) -> None:
+    """User can update their timezone preference."""
+    r = client.patch(
+        f"{settings.API_V1_STR}/current-user/preferences",
+        headers=normal_user_token_headers,
+        json={"timezone": "Europe/Paris"},
+    )
+    assert r.status_code == 200
+    assert r.json()["data"] is None
+    pref = db.get(UserPreference, _normal_test_user_id(db))
+    assert pref is not None
+    assert pref.timezone == "Europe/Paris"
+
+
 def test_update_preference_multiple_fields(
     client: TestClient, normal_user_token_headers: dict[str, str], db: Session
 ) -> None:

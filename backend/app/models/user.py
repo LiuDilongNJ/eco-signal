@@ -159,7 +159,7 @@ class UserPreference(SQLModel, table=True):
     fft: int = Field(default=1024)
     theme: Optional[str] = Field(default="auto", max_length=20)
     language: Optional[str] = Field(default="en", max_length=10)
-    timezone: Optional[str] = Field(default="UTC", max_length=50)
+    timezone: Optional[str] = Field(default="Europe/Paris", max_length=50)
     notifications_enabled: Optional[bool] = Field(default=True)
     updated_date: datetime = Field(default_factory=datetime.utcnow)
     

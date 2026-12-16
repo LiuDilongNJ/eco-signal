@@ -237,7 +237,7 @@ def update_user_preference(
     - `fft`：声谱图默认 FFT 窗口大小，可选值：128 / 256 / 512 / 1024 / 2048 / 4096。 / Default FFT window size for spectrograms.
     - `theme`：界面主题（light / dark / auto）。 / Interface theme.
     - `language`：界面语言代码（如 zh / en）。 / Interface language code.
-    - `timezone`：时区（如 Asia/Shanghai）。 / Timezone.
+    - `timezone`：时区（如 Europe/Paris）。 / Timezone (e.g. Europe/Paris).
     - `notifications_enabled`：是否启用通知。 / Enable notifications.
 
     若用户尚无偏好记录，将自动创建。 / Creates the preference record if it does not exist yet.
