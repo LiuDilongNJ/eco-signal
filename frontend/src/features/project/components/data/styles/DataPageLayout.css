@@ -181,6 +181,14 @@
     flex-direction: column;
 }
 
+.data-content .data-table-shell > .es-data-table > .es-data-table__surface {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
 .data-table-loading-overlay {
     z-index: 30;
     background: color-mix(in srgb, var(--card-bg) 88%, transparent);

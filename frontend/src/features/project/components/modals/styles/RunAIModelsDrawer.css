@@ -106,6 +106,26 @@
     letter-spacing: 0.2px;
 }
 
+.ai-model-section-disabled {
+    opacity: 0.65;
+}
+
+.ai-model-availability-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 18px;
+    height: 18px;
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    border: 1px solid var(--border-color);
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
 .ai-model-header .ant-radio-wrapper,
 .ai-model-header .ant-checkbox-wrapper {
     flex: 1 1 auto;

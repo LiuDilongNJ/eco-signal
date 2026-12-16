@@ -89,7 +89,10 @@ describe("ModelLogsPage", () => {
             page_info: { total: 1, page: 1, page_size: 20, total_pages: 1 },
         })
 
-        render(<ModelLogsPage />)
+        const { container } = render(<ModelLogsPage />)
+
+        expect(container.querySelector("svg.lucide-bot")).not.toBeNull()
+        expect(container.querySelector("svg.lucide-cpu")).toBeNull()
 
         const runLink = await screen.findByRole("button", { name: "#77" })
         await userEvent.click(runLink)
@@ -97,6 +100,9 @@ describe("ModelLogsPage", () => {
         expect(await screen.findByText("Model Run #77")).toBeInTheDocument()
         expect(screen.getByText("min_freq")).toBeInTheDocument()
         expect(screen.getByText("1000")).toBeInTheDocument()
+        const detailDialog = screen.getByRole("dialog")
+        expect(detailDialog.querySelector("svg.lucide-bot")).not.toBeNull()
+        expect(detailDialog.querySelector("svg.lucide-cpu")).toBeNull()
     })
 
     it("previews and deletes annotations for selected model runs", async () => {

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { RoiDetectorDrawer } from "./RoiDetectorDrawer"
+import { AcousticAnalysisDrawer } from "./AcousticAnalysisDrawer"
 import { annotationCreatorTypeBadgeLabel } from "../media/media-detail/mediaDetailSupport"
 
 const { runAcousticIndices, messageSuccess, messageWarning, messageError } = vi.hoisted(() => ({
@@ -79,7 +79,27 @@ beforeEach(() => {
     vi.clearAllMocks()
 })
 
-describe("RoiDetectorDrawer", () => {
+describe("AcousticAnalysisDrawer", () => {
+    it("renders single-item title and disables Player-only options", () => {
+        render(
+            <AcousticAnalysisDrawer
+                open={true}
+                mediaIds={[10]}
+                projectId={5}
+                onClose={vi.fn()}
+            />,
+        )
+
+        expect(screen.getByText("Acoustic Analysis")).toBeInTheDocument()
+        expect(screen.getByRole("radio", { name: "Template Matching" })).toBeDisabled()
+        expect(screen.getByRole("radio", { name: "Frequency of Maximum Energy" })).toBeDisabled()
+        expect(screen.getAllByText("Player only")).toHaveLength(2)
+
+        const roiRadio = screen.getByRole("radio", { name: "ROI Detector" })
+        expect(roiRadio).toBeChecked()
+        expect(roiRadio).toBeEnabled()
+    })
+
     it("renders batch title, clamps default max_freq by Nyquist hint, and submits batch job", async () => {
         const onClose = vi.fn()
         const onSuccess = vi.fn()
@@ -90,7 +110,7 @@ describe("RoiDetectorDrawer", () => {
         })
 
         render(
-            <RoiDetectorDrawer
+            <AcousticAnalysisDrawer
                 open={true}
                 mediaIds={[10, 11]}
                 projectId={5}
@@ -100,7 +120,7 @@ describe("RoiDetectorDrawer", () => {
             />,
         )
 
-        expect(screen.getByText("ROI Detector for 2 Items")).toBeInTheDocument()
+        expect(screen.getByText("Acoustic Analysis for 2 Items")).toBeInTheDocument()
         expect(
             screen.getByText("Find region of interest using known estimates of signal length and frequency limits."),
         ).toBeInTheDocument()
@@ -143,7 +163,7 @@ describe("RoiDetectorDrawer", () => {
         })
 
         render(
-            <RoiDetectorDrawer
+            <AcousticAnalysisDrawer
                 open={true}
                 mediaIds={[10, 11]}
                 projectId={5}

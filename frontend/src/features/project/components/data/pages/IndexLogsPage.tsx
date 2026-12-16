@@ -15,7 +15,7 @@ import {
     type ListIndexLogsParams,
 } from "../../../../../api/endpoints/indexLogs"
 import { useProjectStore } from "../../../stores/useProjectStore"
-import { ScrollText } from "lucide-react"
+import { ANALYSIS_ICONS } from "../../modals/utils/acousticAnalysisOptions"
 import { downloadFile } from "@/utils/download"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
 import { rowCan } from "../rowCapabilities"
@@ -248,7 +248,7 @@ export function IndexLogsPage() {
                 disabled: !currentProjectId || !currentCollectionId || currentCollectionId === "all",
                 disabledReason: "Select a project and collection before importing index logs",
             }}
-            icon={ScrollText}
+            icon={ANALYSIS_ICONS.acousticIndices}
             columns={COLUMNS}
             rows={rows}
             formFields={FORM_FIELDS}

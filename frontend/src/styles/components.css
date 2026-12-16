@@ -311,6 +311,13 @@
   box-shadow: var(--es-shadow-md);
 }
 
+:where(.es-dropdown) .ant-dropdown-menu {
+  border: 1px solid var(--es-color-border);
+  border-radius: var(--es-radius-md);
+  background: var(--es-color-bg-elevated);
+  box-shadow: var(--es-shadow-md);
+}
+
 .es-data-table,
 .es-data-table__table {
   width: 100%;

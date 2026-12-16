@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useMemo, useState } from "react"
-import { Cpu, Trash2 } from "lucide-react"
+import { Trash2 } from "lucide-react"
 import { Button, message } from "@/components/ui"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
 import { downloadFile } from "@/utils/download"
@@ -18,6 +18,7 @@ import {
 import { useProjectStore } from "../../../stores/useProjectStore"
 import { ConfirmDialog } from "../../modals/ConfirmDialog"
 import { ModelRunDetailModal } from "../../modals/ModelRunDetailModal"
+import { ANALYSIS_ICONS } from "../../modals/utils/acousticAnalysisOptions"
 import {
     DataPageLayout,
     type ColumnDef,
@@ -396,7 +397,7 @@ export function ModelLogsPage() {
         <>
             <DataPageLayout
                 title="Model Logs"
-                icon={Cpu}
+                icon={ANALYSIS_ICONS.aiModels}
                 columns={columns}
                 rows={rows}
                 formFields={FORM_FIELDS}

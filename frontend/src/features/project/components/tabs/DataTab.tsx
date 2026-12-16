@@ -18,8 +18,6 @@ import {
     ClipboardCheck,
     ListChecks,
     Activity,
-    Cpu,
-    ScrollText,
     AudioLines,
     Image,
     ChevronDown,
@@ -30,6 +28,7 @@ import { useProjectStore } from "../../stores/useProjectStore"
 import { usersApi } from "@/api/endpoints/users"
 import { getApiData } from "@/api/utils"
 import { MediaIcon } from "../MediaIcon"
+import { ANALYSIS_ICONS } from "../modals/utils/acousticAnalysisOptions"
 
 // ---- 各数据页面组件 ----
 import { ProjectsPage } from "../data/pages/ProjectsPage"
@@ -78,8 +77,8 @@ const ICON_MAP: Record<string, LucideIcon> = {
     "review": ClipboardCheck,
     "task": ListChecks,
     "queue": Activity,
-    "index-log": ScrollText,
-    "model-log": Cpu,
+    "index-log": ANALYSIS_ICONS.acousticIndices,
+    "model-log": ANALYSIS_ICONS.aiModels,
 }
 
 /** 菜单项组件映射 */

@@ -14,14 +14,10 @@ import {
     Link as LinkIcon,
     Tag as TagIcon,
     ListChecks as ListChecksIcon,
-    Bot as BotIcon,
-    Activity as ActivityIcon,
     Info,
     Waves,
     Download,
     ChevronDown,
-    BarChart2,
-    ScanSearch,
 } from "lucide-react"
 import { ConfirmDialog } from "../../modals/ConfirmDialog"
 import { UploadAudioDrawer } from "../../modals/UploadAudioDrawer"
@@ -33,7 +29,8 @@ import { SetLabelsDrawer } from "../../modals/SetLabelsDrawer"
 import { AssignTasksDrawer } from "../../modals/AssignTasksDrawer"
 import { RunAIModelsDrawer } from "../../modals/RunAIModelsDrawer"
 import { AcousticIndicesDrawer } from "../../modals/AcousticIndicesDrawer"
-import { RoiDetectorDrawer } from "../../modals/RoiDetectorDrawer"
+import { AcousticAnalysisDrawer } from "../../modals/AcousticAnalysisDrawer"
+import { ANALYSIS_ICONS } from "../../modals/utils/acousticAnalysisOptions"
 import { AudioMetadataDrawer } from "../../modals/AudioMetadataDrawer"
 import { ResampleAudioDrawer } from "../../modals/ResampleAudioDrawer"
 import { downloadFile } from "@/utils/download"
@@ -50,6 +47,11 @@ import {
     renderLabelPills,
     selectedMediaIds,
 } from "./mediaTablePresentation"
+
+const AnalysisMenuIcon = ANALYSIS_ICONS.menu
+const AiModelsIcon = ANALYSIS_ICONS.aiModels
+const AcousticIndicesIcon = ANALYSIS_ICONS.acousticIndices
+const AcousticAnalysisIcon = ANALYSIS_ICONS.acousticAnalysis
 
 function formatIsMetadataDisplay(isMetadata: unknown): string {
     return isMetadata === true ? "metadata" : "file"
@@ -118,8 +120,8 @@ export function AudiosPage() {
     const [runAIMediaIds, setRunAIMediaIds] = useState<number[]>([])
     const [idxDrawerOpen, setIdxDrawerOpen] = useState(false)
     const [idxMediaIds, setIdxMediaIds] = useState<number[]>([])
-    const [roiDrawerOpen, setRoiDrawerOpen] = useState(false)
-    const [roiMediaIds, setRoiMediaIds] = useState<number[]>([])
+    const [acousticAnalysisDrawerOpen, setAcousticAnalysisDrawerOpen] = useState(false)
+    const [acousticAnalysisMediaIds, setAcousticAnalysisMediaIds] = useState<number[]>([])
     const [metadataMediaId, setMetadataMediaId] = useState<number | null>(null)
     const [resampleMediaIds, setResampleMediaIds] = useState<number[]>([])
     const audioInputRef = useRef<HTMLInputElement>(null)
@@ -469,8 +471,8 @@ export function AudiosPage() {
                                         items={[
                                             {
                                                 key: "ai-models",
-                                                icon: <BotIcon size={14} />,
-                                                label: "AI models",
+                                                icon: <AiModelsIcon size={14} />,
+                                                label: "AI Models",
                                                 disabled: !canRunAiModelsSelection || audioActionDisabled,
                                                 title: !canRunAiModelsSelection
                                                     ? "You do not have permission to run AI models"
@@ -488,7 +490,7 @@ export function AudiosPage() {
                                             },
                                             {
                                                 key: "acoustic-indices",
-                                                icon: <ActivityIcon size={14} />,
+                                                icon: <AcousticIndicesIcon size={14} />,
                                                 label: "Acoustic Indices",
                                                 disabled: !canRunAcousticAnalysisSelection || audioActionDisabled,
                                                 title: !canRunAcousticAnalysisSelection
@@ -506,22 +508,22 @@ export function AudiosPage() {
                                                 },
                                             },
                                             {
-                                                key: "roi-detector",
-                                                icon: <ScanSearch size={14} />,
-                                                label: "ROI Detector",
+                                                key: "acoustic-analysis",
+                                                icon: <AcousticAnalysisIcon size={14} />,
+                                                label: "Acoustic Analysis",
                                                 disabled: !canRunAcousticAnalysisSelection || audioActionDisabled,
                                                 title: !canRunAcousticAnalysisSelection
-                                                    ? "You do not have permission to run ROI detector"
+                                                    ? "You do not have permission to run acoustic analysis"
                                                     : audioActionBlockedByMediaType
-                                                        ? "ROI detector is available for audio files only"
-                                                        : "Detect regions of interest (ROI) for the selected audio files",
+                                                        ? "Acoustic analysis is available for audio files only"
+                                                        : "Run acoustic analysis on the selected audio files",
                                                 onClick: () => {
                                                     if (audioActionBlockedByMediaType) {
-                                                        message.warning("ROI detector is available for audio files only.")
+                                                        message.warning("Acoustic analysis is available for audio files only.")
                                                         return
                                                     }
-                                                    setRoiMediaIds(selectedIds)
-                                                    setRoiDrawerOpen(true)
+                                                    setAcousticAnalysisMediaIds(selectedIds)
+                                                    setAcousticAnalysisDrawerOpen(true)
                                                 },
                                             },
                                         ]}
@@ -533,7 +535,7 @@ export function AudiosPage() {
                                             title={analysisTitle}
                                             disabled={analysisDisabled}
                                         >
-                                            <BarChart2 size={14} /> Analysis
+                                            <AnalysisMenuIcon size={14} /> Analysis
                                             <ChevronDown size={14} className="data-btn__dropdown-icon" aria-hidden />
                                         </ESButton>
                                     </DropdownMenu>
@@ -737,18 +739,19 @@ export function AudiosPage() {
                 onSuccess={refresh}
             />
 
-            <RoiDetectorDrawer
-                open={roiDrawerOpen}
-                mediaIds={roiMediaIds}
+            <AcousticAnalysisDrawer
+                open={acousticAnalysisDrawerOpen}
+                mediaIds={acousticAnalysisMediaIds}
                 projectId={currentProjectId ? Number(currentProjectId) : null}
                 maxFrequencyHint={(() => {
-                    const nyquists = rows
-                        .filter((row) => roiMediaIds.includes(Number(row.media_id)))
+                    const nyquists = acousticAnalysisMediaIds
+                        .map((id) => findKnownRow(id) ?? rows.find((row) => Number(row.media_id) === id))
+                        .filter((row): row is RowData => Boolean(row))
                         .map((row) => Number(row.sampling_rate_hz) / 2)
                         .filter((nyq) => Number.isFinite(nyq) && nyq > 2)
                     return nyquists.length > 0 ? Math.min(...nyquists) : null
                 })()}
-                onClose={() => { setRoiDrawerOpen(false); setRoiMediaIds([]); }}
+                onClose={() => { setAcousticAnalysisDrawerOpen(false); setAcousticAnalysisMediaIds([]); }}
                 onSuccess={refresh}
             />
 

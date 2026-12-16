@@ -48,8 +48,6 @@ import {
     Pencil,
     Trash2,
     MapPin,
-    Cpu,
-    BarChart2,
     AudioLines,
     ArrowLeft,
     Volume2,
@@ -89,6 +87,12 @@ import {
 } from "../../../../api/endpoints/annotations"
 import { tasksApi, type AssignableUserPublic } from "../../../../api/endpoints/tasks"
 import { ModelRunDetailModal } from "../modals/ModelRunDetailModal"
+import { ANALYSIS_ICONS } from "../modals/utils/acousticAnalysisOptions"
+
+const AnalysisMenuIcon = ANALYSIS_ICONS.menu
+const AiModelsIcon = ANALYSIS_ICONS.aiModels
+const AcousticIndicesIcon = ANALYSIS_ICONS.acousticIndices
+const AcousticAnalysisIcon = ANALYSIS_ICONS.acousticAnalysis
 import { BatchEditAnnotationDrawer, type BatchEditAnnotationRecord } from "../modals/BatchEditAnnotationDrawer"
 import { clearBrowserTextSelection, computeNextRowSelection } from "../data/useMultiRowSelection"
 import {
@@ -1890,7 +1894,7 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
     const analysisMenuItems = useMemo<MenuProps["items"]>(() => [
         {
             key: "ai-models",
-            icon: <Cpu size={14} />,
+            icon: <AiModelsIcon size={14} />,
             label: "AI Models",
             disabled: !canRunAiModels,
             title: canRunAiModels ? "Apply AI Models" : "You do not have permission to run AI models",
@@ -1898,7 +1902,7 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
         },
         {
             key: "acoustic-indices",
-            icon: <BarChart2 size={14} />,
+            icon: <AcousticIndicesIcon size={14} />,
             label: "Acoustic Indices",
             disabled: !canRunAcousticAnalysis,
             title: canRunAcousticAnalysis
@@ -1908,7 +1912,7 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
         },
         {
             key: "acoustic-analysis",
-            icon: <AudioLines size={14} />,
+            icon: <AcousticAnalysisIcon size={14} />,
             label: "Acoustic Analysis",
             disabled: !canRunAcousticAnalysis,
             title: canRunAcousticAnalysis
@@ -6831,7 +6835,7 @@ export function MediaDetailView({ mediaId }: MediaDetailViewProps) {
                                             className={`data-btn media-studio-action${analysisToolsActive ? " active" : ""}`}
                                             disabled={!canOpenAnyAnalysisTool}
                                         >
-                                            <BarChart2 size={14} /> Analysis
+                                            <AnalysisMenuIcon size={14} /> Analysis
                                             <ChevronDown size={12} className="data-btn__dropdown-icon" aria-hidden />
                                         </ESButton>
                                     </DropdownMenu>

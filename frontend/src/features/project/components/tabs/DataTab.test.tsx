@@ -50,4 +50,33 @@ describe("DataTab", () => {
         const audioGroup = screen.getByRole("group", { name: "Media" })
         expect(within(audioGroup).getByRole("button", { name: "Audios" }).querySelector("svg.lucide-audio-lines")).not.toBeNull()
     })
+
+    it("uses Sigma for Index Logs and Bot for Model Logs", async () => {
+        vi.spyOn(usersApi, "getMenuItems").mockResolvedValue({
+            code: 0,
+            message: "success",
+            data: [
+                { name: "Index Logs", visible: true },
+                { name: "Model Logs", visible: true },
+            ],
+        })
+        act(() => {
+            useProjectStore.setState({
+                projects: [{ id: 93739, name: "Project One" }],
+                currentProjectId: 93739,
+                currentCollectionId: "all",
+            })
+        })
+
+        render(
+            <MemoryRouter initialEntries={["/dashboard/93739?tab=data&dataNav=index-log"]}>
+                <DataTab />
+            </MemoryRouter>,
+        )
+
+        const indexLogsBtn = await screen.findByRole("button", { name: "Index Logs" })
+        const modelLogsBtn = screen.getByRole("button", { name: "Model Logs" })
+        expect(indexLogsBtn.querySelector("svg.lucide-sigma")).not.toBeNull()
+        expect(modelLogsBtn.querySelector("svg.lucide-bot")).not.toBeNull()
+    })
 })

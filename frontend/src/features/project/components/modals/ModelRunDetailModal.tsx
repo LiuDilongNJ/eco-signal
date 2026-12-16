@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react"
-import { Cpu } from "lucide-react"
 import { Button, CustomScrollArea, Dialog, EmptyState, LoadingState } from "@/components/ui"
 import { formatModelRunDate, modelRunsApi, type ModelRunPublic } from "../../../../api/endpoints/modelRuns"
+import { ANALYSIS_ICONS } from "./utils/acousticAnalysisOptions"
 import "../../modals.css"
 import "./ModelRunDetailModal.css"
+
+const AiModelsIcon = ANALYSIS_ICONS.aiModels
 
 interface ModelRunDetailModalProps {
     open: boolean
@@ -123,7 +125,7 @@ export function ModelRunDetailModal({
                             <div className="model-run-detail-header">
                                 <div className="model-run-detail-title-group">
                                     <div className="model-run-detail-model-name">
-                                        <Cpu size={15} className="model-run-detail-model-icon" />
+                                        <AiModelsIcon size={15} className="model-run-detail-model-icon" />
                                         {run.model_name}
                                     </div>
                                     <div className="model-run-detail-subtitle">

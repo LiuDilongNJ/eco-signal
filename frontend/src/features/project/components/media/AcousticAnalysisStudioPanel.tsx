@@ -7,6 +7,12 @@ import { analysisApi, type AcousticIndexSelection } from "../../../../api/endpoi
 import { CustomScrollArea } from "@/components/ui"
 import { AnalysisResultModal, type AnalysisResultItem } from "../modals/AnalysisResultModal"
 import { isAbortError, pollAnalysisQueues } from "../modals/utils/analysisQueuePolling"
+import { RoiDetectorParamsFields } from "../modals/RoiDetectorParamsFields"
+import {
+    ACOUSTIC_ANALYSIS_OPTIONS,
+    type AcousticAnalysisType,
+    validateRoiDetectorParams,
+} from "../modals/utils/acousticAnalysisOptions"
 import "../modals/styles/RunAIModelsDrawer.css"
 
 interface AcousticAnalysisStudioPanelProps {
@@ -19,40 +25,6 @@ interface AcousticAnalysisStudioPanelProps {
     onSuccess?: () => void
     onProcessingChange?: (processing: boolean) => void
 }
-
-type AcousticAnalysisType = "template_matching" | "max_frequency" | "roi_detector"
-
-interface AcousticAnalysisOption {
-    type: AcousticAnalysisType
-    title: string
-    description: string
-    documentationUrl: string
-    documentationLabel: string
-}
-
-const ACOUSTIC_ANALYSIS_OPTIONS: readonly AcousticAnalysisOption[] = [
-    {
-        type: "template_matching",
-        title: "Template Matching",
-        description: "Use normalized spectrogram cross-correlation to detect the occurrence of a template sound in a target audio.",
-        documentationUrl: "https://scikit-maad.github.io/generated/maad.rois.template_matching.html#",
-        documentationLabel: "Template Matching documentation",
-    },
-    {
-        type: "max_frequency",
-        title: "Frequency of Maximum Energy",
-        description: "Return the maximum of an array or maximum along an axis.",
-        documentationUrl: "https://numpy.org/doc/stable/reference/generated/numpy.max.html",
-        documentationLabel: "Frequency of Maximum Energy documentation",
-    },
-    {
-        type: "roi_detector",
-        title: "ROI Detector",
-        description: "Find region of interest using known estimates of signal length and frequency limits.",
-        documentationUrl: "https://scikit-maad.github.io/generated/maad.rois.find_rois_cwt.html",
-        documentationLabel: "ROI Detector documentation",
-    },
-]
 
 function formatContextNumber(value: number): string {
     if (!Number.isFinite(value)) return ""
@@ -180,20 +152,14 @@ export function AcousticAnalysisStudioPanel({
             return
         }
         if (analysisType === "roi_detector") {
-            if (roiMinFreq == null || roiMinFreq < 1) {
-                message.warning("Min frequency must be at least 1 Hz")
-                return
-            }
-            if (roiMaxFreq == null || roiMaxFreq <= roiMinFreq) {
-                message.warning("Max frequency must be greater than min frequency")
-                return
-            }
-            if (roiTlen == null || roiTlen < 0.01) {
-                message.warning("tlen must be at least 0.01 seconds")
-                return
-            }
-            if (roiTh != null && roiTh < 0) {
-                message.warning("th must be greater than or equal to 0")
+            const validationError = validateRoiDetectorParams({
+                minFreq: roiMinFreq,
+                maxFreq: roiMaxFreq,
+                tlen: roiTlen,
+                th: roiTh,
+            })
+            if (validationError) {
+                message.warning(validationError)
                 return
             }
         }
@@ -347,63 +313,23 @@ export function AcousticAnalysisStudioPanel({
                                                 </div>
                                             ) : null}
                                             {option.type === "roi_detector" && analysisType === option.type ? (
-                                                <div className="ai-model-params">
-                                                    <div className="ai-model-param-row">
-                                                        <div className="ai-model-param-label">flims (min)<span className="ai-model-param-sub">Lower frequency limit in Hz</span></div>
-                                                        <InputNumber
-                                                            disabled={running}
-                                                            aria-label="ROI flims min (Hz)"
-                                                            className="ai-model-param-input"
-                                                            min={1}
-                                                            step={100}
-                                                            value={roiMinFreq}
-                                                            onChange={(value) => {
-                                                                roiFreqEditedRef.current = true
-                                                                setRoiMinFreq(value)
-                                                            }}
-                                                        />
-                                                    </div>
-                                                    <div className="ai-model-param-row">
-                                                        <div className="ai-model-param-label">flims (max)<span className="ai-model-param-sub">Upper frequency limit in Hz</span></div>
-                                                        <InputNumber
-                                                            disabled={running}
-                                                            aria-label="ROI flims max (Hz)"
-                                                            className="ai-model-param-input"
-                                                            min={2}
-                                                            step={100}
-                                                            value={roiMaxFreq}
-                                                            onChange={(value) => {
-                                                                roiFreqEditedRef.current = true
-                                                                setRoiMaxFreq(value)
-                                                            }}
-                                                        />
-                                                    </div>
-                                                    <div className="ai-model-param-row">
-                                                        <div className="ai-model-param-label">tlen<span className="ai-model-param-sub">Temporal length of signal searched (in s). Default: 2</span></div>
-                                                        <InputNumber
-                                                            disabled={running}
-                                                            aria-label="ROI tlen"
-                                                            className="ai-model-param-input"
-                                                            min={0.01}
-                                                            max={600}
-                                                            step={0.1}
-                                                            value={roiTlen}
-                                                            onChange={setRoiTlen}
-                                                        />
-                                                    </div>
-                                                    <div className="ai-model-param-row">
-                                                        <div className="ai-model-param-label">th<span className="ai-model-param-sub">Threshold to binarize the output. Default: 0</span></div>
-                                                        <InputNumber
-                                                            disabled={running}
-                                                            aria-label="ROI th"
-                                                            className="ai-model-param-input"
-                                                            min={0}
-                                                            step={0.05}
-                                                            value={roiTh}
-                                                            onChange={setRoiTh}
-                                                        />
-                                                    </div>
-                                                </div>
+                                                <RoiDetectorParamsFields
+                                                    disabled={running}
+                                                    minFreq={roiMinFreq}
+                                                    maxFreq={roiMaxFreq}
+                                                    tlen={roiTlen}
+                                                    th={roiTh}
+                                                    onMinFreqChange={(value) => {
+                                                        roiFreqEditedRef.current = true
+                                                        setRoiMinFreq(value)
+                                                    }}
+                                                    onMaxFreqChange={(value) => {
+                                                        roiFreqEditedRef.current = true
+                                                        setRoiMaxFreq(value)
+                                                    }}
+                                                    onTlenChange={setRoiTlen}
+                                                    onThChange={setRoiTh}
+                                                />
                                             ) : null}
                                         </div>
                                     </div>

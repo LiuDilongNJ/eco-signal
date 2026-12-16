@@ -15,7 +15,7 @@ export function DropdownMenu({ items, onItemClick, children, overlayClassName, r
         <AntDropdown
             menu={{ items, onClick: onItemClick }}
             trigger={["click"]}
-            rootClassName={cn(rootClassName, overlayClassName)}
+            rootClassName={cn("es-dropdown", rootClassName, overlayClassName)}
             {...props}
         >
             {children}
@@ -35,12 +35,15 @@ export function DropdownMenuButton({
     onItemClick,
     selectedKeys,
     selectable,
+    overlayClassName,
+    rootClassName,
     ...props
 }: DropdownMenuButtonProps) {
     return (
         <AntDropdown.Button
             menu={{ items, onClick: onItemClick, selectedKeys, selectable }}
             trigger={["click"]}
+            rootClassName={cn("es-dropdown", rootClassName, overlayClassName)}
             {...props}
         />
     )

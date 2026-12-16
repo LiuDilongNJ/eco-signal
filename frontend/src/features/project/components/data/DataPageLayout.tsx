@@ -604,12 +604,19 @@ export function DataPageLayout({
             // 避免切回时从 0 重排导致列宽闪烁
             if (w === 0) return
             setTableContainerWidth((prev) => (prev !== w ? w : prev))
-            const thead = wrap.querySelector(".ant-table-thead")
-            const th = thead?.getBoundingClientRect().height ?? 88
-            const ph = paginationRef.current?.getBoundingClientRect().height ?? 48
-            const gap = 12
-            const safety = 16
-            setTableScrollY(Math.max(120, Math.floor(h - th - ph - gap - safety)))
+            const headerEl = wrap.querySelector(".ant-table-header") ?? wrap.querySelector(".ant-table-thead")
+            const th = headerEl?.getBoundingClientRect().height || 88
+            const pagEl = paginationRef.current
+            let ph = 48
+            if (pagEl) {
+                const rect = pagEl.getBoundingClientRect()
+                const cs = window.getComputedStyle(pagEl)
+                const marginY = (Number.parseFloat(cs.marginTop) || 0) + (Number.parseFloat(cs.marginBottom) || 0)
+                const measured = rect.height + marginY
+                if (measured > 0) ph = measured
+            }
+            const safety = 8
+            setTableScrollY(Math.max(120, Math.floor(h - th - ph - safety)))
         }
 
         // useLayoutEffect 在绘制前执行：可见时同步测量，保证首帧列宽一次到位（不再先挤压后撑开）
@@ -619,6 +626,10 @@ export function DataPageLayout({
             requestAnimationFrame(measure)
         })
         ro.observe(wrap)
+        const headerEl = wrap.querySelector(".ant-table-header") ?? wrap.querySelector(".ant-table-thead")
+        if (headerEl) {
+            ro.observe(headerEl)
+        }
 
         let pagObs: ResizeObserver | null = null
         if (paginationRef.current) {
