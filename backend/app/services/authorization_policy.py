@@ -5,9 +5,9 @@ from enum import StrEnum
 class AuthorizationAction(StrEnum):
     PROJECT_EDIT = "project.edit"
     PROJECT_DELETE = "project.delete"
-    PROJECT_LINK = "project.link"
     COLLECTION_EDIT = "collection.edit"
     COLLECTION_VIEW = "collection.view"
+    COLLECTION_LINK = "collection.link"
     COLLECTION_DELETE = "collection.delete"
     COLLECTION_SET_TAXONS = "collection.set_taxons"
     COLLECTION_EXPORT_BUNDLE = "collection.export_bundle"
@@ -48,9 +48,9 @@ class AuthorizationPolicy:
 AUTHORIZATION_POLICIES: dict[AuthorizationAction, AuthorizationPolicy] = {
     AuthorizationAction.PROJECT_EDIT: AuthorizationPolicy("project", "write", project_scoped=True),
     AuthorizationAction.PROJECT_DELETE: AuthorizationPolicy(admin_only=True),
-    AuthorizationAction.PROJECT_LINK: AuthorizationPolicy("project", "write", project_scoped=True),
     AuthorizationAction.COLLECTION_EDIT: AuthorizationPolicy("collection", "write"),
     AuthorizationAction.COLLECTION_VIEW: AuthorizationPolicy("collection", "read"),
+    AuthorizationAction.COLLECTION_LINK: AuthorizationPolicy("collection", "write"),
     AuthorizationAction.COLLECTION_DELETE: AuthorizationPolicy("project", "write", project_scoped=True),
     AuthorizationAction.COLLECTION_SET_TAXONS: AuthorizationPolicy("collection", "write"),
     AuthorizationAction.COLLECTION_EXPORT_BUNDLE: AuthorizationPolicy(admin_only=True),

@@ -22,6 +22,8 @@ from app.schemas.collection import (
     CollectionCreate,
     CollectionCreateResponse,
     CollectionDetail,
+    CollectionProjectLinkOptionsResponse,
+    CollectionProjectLinksPatchRequest,
     CollectionPublic,
     CollectionTaxonResponse,
     CollectionTaxonsSet,
@@ -37,6 +39,7 @@ from app.services import (
     tabular_import_service,
 )
 from app.services.authorization_policy import AuthorizationAction
+from app.services.batch_helpers import parse_positive_int_csv
 from app.utils import parse_uuid
 
 router = APIRouter(prefix="/collections", tags=["集合 / collections"])
@@ -219,6 +222,60 @@ def get_collection_view(
 
     data = collection_service.build_collection_view_data(project, collection)
     return api_success(data=data)
+
+
+@router.get(
+    "/project-options",
+    response_model=ApiResponse[CollectionProjectLinkOptionsResponse],
+    summary="批量获取集合关联项目选项 / Get Batch Collection Project Link Options",
+)
+def get_collection_project_link_options(
+    session: SessionDep,
+    current_user: CurrentUser,
+    collection_ids: str = Query(..., description="集合 ID 列表（逗号分隔） / Collection IDs (comma-separated)"),
+    project_id: Optional[int] = Query(default=None, gt=0, description="当前项目 ID（可选，若可管理则置顶） / Current project ID (optional, pinned first if manageable)"),
+    name: Optional[str] = Query(default=None, description="按项目名称搜索 / Search by project name"),
+) -> Any:
+    """
+    批量获取多个集合的关联项目选项及全量/部分关联状态。
+    Get manageable project-link options with full and partial membership across selected collections.
+    """
+    parsed_collection_ids = parse_positive_int_csv(collection_ids, "collection_ids")
+    data = collection_service.get_collection_project_link_options(
+        session,
+        parsed_collection_ids,
+        current_user,
+        project_id=project_id,
+        name=name,
+    )
+    return api_success(data=data)
+
+
+@router.patch(
+    "/projects",
+    response_model=ApiResponse[BatchUpdateResponse],
+    summary="增量更新集合项目关联 / Incrementally Patch Collection Project Links",
+)
+def patch_collection_project_links(
+    session: SessionDep,
+    current_user: CurrentUser,
+    payload: CollectionProjectLinksPatchRequest,
+) -> Any:
+    """
+    非破坏性增量增删多个集合的项目关联，未提及的已有项目关联保持不变。
+    Incrementally add or remove project links for one or more collections without disturbing unmentioned links.
+    """
+    updated_count = collection_service.patch_collection_project_links(
+        session,
+        payload.collection_ids,
+        current_user,
+        add_project_ids=payload.add_project_ids,
+        remove_project_ids=payload.remove_project_ids,
+    )
+    return api_success(
+        data=BatchUpdateResponse(updated_count=updated_count),
+        message=f"Successfully updated project links for {updated_count} collection(s)",
+    )
 
 
 @router.get("/{collection_id}", response_model=ApiResponse[CollectionDetail], summary="获取集合 / Get Collection")

@@ -1,6 +1,8 @@
+import logging
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, delete, select
 
 from app.csv_export import CsvColumn, export_columns_csv
@@ -21,10 +23,13 @@ from app.models import (
     UserPermission,
     UserScopeRole,
 )
-from app.repositories import collection_repository, permission_repository
+from app.repositories import collection_repository, permission_repository, project_repository
+from app.repositories.site_repository import site_repository
 from app.schemas.collection import (
     CollectionBatchUpdateFields,
     CollectionCreate,
+    CollectionLinkProjectItem,
+    CollectionProjectLinkOptionsResponse,
     CollectionPublic,
     CollectionTaxonResponse,
     CollectionTaxonsSet,
@@ -43,6 +48,8 @@ from app.services.batch_helpers import (
     reject_null_fields,
     resolve_batch_records,
 )
+
+logger = logging.getLogger(__name__)
 
 _COLLECTION_EXPORT_COLUMNS = [
     CsvColumn("collection_id"), CsvColumn("uuid"),
@@ -164,10 +171,12 @@ def get_collections(
         item.creator_name = c.creator.name if c.creator else None
         writable = admin or c.collection_id in writable_ids
         project_writable = admin or bool(set(item.project_ids) & writable_project_ids)
+        can_link = admin or (writable and bool(writable_project_ids))
         item.capabilities = authorization_service.collection_capabilities(
             admin=admin,
             writable=writable,
             project_writable=project_writable,
+            can_link=can_link,
         )
         data.append(item)
     return api_page(data=data, total=count, page=page, page_size=page_size)
@@ -712,3 +721,201 @@ def update_collection_taxons(
         
     session.commit()
     session.refresh(collection)
+
+
+def _require_collections_link_permission(
+    session: Session,
+    user: User,
+    collection_ids: list[int],
+) -> None:
+    """Require collection:write permission on every selected collection for non-admins."""
+    if permission_service.is_admin(user):
+        return
+    authz = authorization_service.evaluator(session, user, None)
+    for cid in collection_ids:
+        authz.require(
+            AuthorizationAction.COLLECTION_LINK,
+            authorization_service.AuthorizationSubject(frozenset({cid})),
+            detail="No write permission on one or more selected collections",
+        )
+
+
+def get_collection_project_link_options(
+    session: Session,
+    collection_ids: list[int],
+    user: User,
+    *,
+    project_id: int | None = None,
+    name: str | None = None,
+) -> CollectionProjectLinkOptionsResponse:
+    """Get manageable project link options with full/partial membership across selected collections."""
+    unique_collection_ids, _ = resolve_batch_records(
+        collection_ids,
+        lambda ids: collection_repository.get_by_ids(session, ids),
+        lambda c: c.collection_id,
+        "Collection(s)",
+    )
+
+    _require_collections_link_permission(session, user, unique_collection_ids)
+
+    manageable_project_ids: list[int] | None = None
+    if not permission_service.is_admin(user):
+        manageable_project_ids = permission_repository.get_project_ids_with_write_permission(
+            session, user.user_id
+        )
+
+    candidate_projects = project_repository.list_link_candidates(
+        session,
+        project_ids=manageable_project_ids,
+        name=name,
+    )
+
+    if project_id is not None:
+        candidate_projects.sort(key=lambda p: (0 if p.project_id == project_id else 1))
+
+    links_by_collection = collection_repository.get_project_links_by_collection_ids(
+        session, unique_collection_ids
+    )
+    project_counts: dict[int, int] = {}
+    for cid in unique_collection_ids:
+        for pid in links_by_collection.get(cid, set()):
+            project_counts[pid] = project_counts.get(pid, 0) + 1
+
+    total_count = len(unique_collection_ids)
+    items: list[CollectionLinkProjectItem] = []
+    for proj in candidate_projects:
+        cnt = project_counts.get(proj.project_id, 0)
+        items.append(
+            CollectionLinkProjectItem(
+                project_id=proj.project_id,
+                name=proj.name,
+                public=proj.public,
+                is_current=project_id is not None and proj.project_id == project_id,
+                selected=cnt >= total_count,
+                partial=0 < cnt < total_count,
+            )
+        )
+
+    return CollectionProjectLinkOptionsResponse(
+        total_count=total_count,
+        projects=items,
+        selected_project_ids=sorted(item.project_id for item in items if item.selected),
+        partial_project_ids=sorted(item.project_id for item in items if item.partial),
+    )
+
+
+def patch_collection_project_links(
+    session: Session,
+    collection_ids: list[int],
+    user: User,
+    *,
+    add_project_ids: list[int],
+    remove_project_ids: list[int],
+) -> int:
+    """Incrementally add/remove project links across one or more collections."""
+    norm_add = sorted(set(add_project_ids))
+    norm_remove = sorted(set(remove_project_ids))
+    target_project_ids = sorted(set(norm_add) | set(norm_remove))
+    if not target_project_ids:
+        raise HTTPException(
+            status_code=422,
+            detail="At least one of add_project_ids or remove_project_ids must be non-empty",
+        )
+
+    unique_collection_ids, col_by_id = resolve_batch_records(
+        collection_ids,
+        lambda ids: collection_repository.get_by_ids(session, ids),
+        lambda c: c.collection_id,
+        "Collection(s)",
+    )
+
+    projects = project_repository.get_by_ids(session, target_project_ids)
+    proj_by_id = {p.project_id: p for p in projects}
+    missing_project_ids = sorted(set(target_project_ids) - set(proj_by_id.keys()))
+    if missing_project_ids:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Project(s) not found: {missing_project_ids}",
+        )
+
+    _require_collections_link_permission(session, user, unique_collection_ids)
+
+    if not permission_service.is_admin(user):
+        writable_project_ids = set(
+            permission_repository.get_project_ids_with_write_permission(session, user.user_id)
+        )
+        disallowed_project_ids = [
+            pid for pid in target_project_ids if pid not in writable_project_ids
+        ]
+        if disallowed_project_ids:
+            raise HTTPException(
+                status_code=403,
+                detail=f"No write permission on project(s): {disallowed_project_ids}",
+            )
+
+    existing_links = collection_repository.get_project_links_by_collection_ids(
+        session, unique_collection_ids
+    )
+    pairs_to_add: list[tuple[int, int]] = []
+    for pid in norm_add:
+        for cid in unique_collection_ids:
+            if pid not in existing_links.get(cid, set()):
+                pairs_to_add.append((pid, cid))
+
+    pairs_to_remove: list[tuple[int, int]] = []
+    for pid in norm_remove:
+        for cid in unique_collection_ids:
+            if pid in existing_links.get(cid, set()):
+                pairs_to_remove.append((pid, cid))
+
+    if not pairs_to_add and not pairs_to_remove:
+        return len(unique_collection_ids)
+
+    public_conflicts = sorted(
+        {
+            cid
+            for pid, cid in pairs_to_add
+            if not proj_by_id[pid].public and col_by_id[cid].public_access
+        }
+    )
+    if public_conflicts:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot add public collection(s) to a private project: {public_conflicts}",
+        )
+
+    if pairs_to_add:
+        collection_repository.add_project_links(session, pairs_to_add)
+        added_by_project: dict[int, list[int]] = {}
+        for pid, cid in pairs_to_add:
+            added_by_project.setdefault(pid, []).append(cid)
+        for pid, added_cids in added_by_project.items():
+            site_repository.add_project_linked_sites_to_collections(
+                session,
+                project_id=pid,
+                collection_ids=added_cids,
+            )
+
+    if pairs_to_remove:
+        removed_by_project: dict[int, list[int]] = {}
+        for pid, cid in pairs_to_remove:
+            removed_by_project.setdefault(pid, []).append(cid)
+        for pid, removed_cids in removed_by_project.items():
+            permission_repository.delete_project_collection_permissions(
+                session,
+                project_id=pid,
+                collection_ids=removed_cids,
+            )
+        collection_repository.remove_project_links(session, pairs_to_remove)
+
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        logger.error("Failed to patch collection project links: %s", exc.orig)
+        raise HTTPException(
+            status_code=400,
+            detail="Failed to update collection project links due to a data conflict",
+        ) from exc
+
+    return len(unique_collection_ids)

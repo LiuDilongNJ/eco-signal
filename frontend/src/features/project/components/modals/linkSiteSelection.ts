@@ -15,6 +15,7 @@ export interface LinkPatchDelta {
 export interface ProjectTreeItem {
     id: number
     name: string
+    isCurrent?: boolean
     collections: {
         id: number
         name: string
@@ -81,7 +82,8 @@ export function buildCollectionLinkTree(data: RawLinkOptionsData): {
         const projectName = String(currentProject.project_name ?? currentProject.name ?? "")
         treeData.push({
             id: Number(currentProject.project_id ?? currentProject.id ?? -1),
-            name: `Current Project: ${projectName}`,
+            name: projectName,
+            isCurrent: true,
             collections: mapCollections(currentProject.collections),
         })
     }
@@ -90,6 +92,7 @@ export function buildCollectionLinkTree(data: RawLinkOptionsData): {
         treeData.push({
             id: Number(project.project_id ?? project.id),
             name: String(project.project_name ?? project.name ?? ""),
+            isCurrent: false,
             collections: mapCollections(project.collections),
         })
     }
@@ -98,6 +101,7 @@ export function buildCollectionLinkTree(data: RawLinkOptionsData): {
         treeData.push({
             id: -2,
             name: "Unassigned Collections",
+            isCurrent: false,
             collections: mapCollections(options.unassigned_collections),
         })
     }

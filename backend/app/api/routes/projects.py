@@ -21,8 +21,6 @@ from app.schemas.option import ProjectOption
 from app.schemas.project import (
     ProjectBatchUpdateRequest,
     ProjectCardPublic,
-    ProjectCollectionLinkOptionsResponse,
-    ProjectCollectionSyncRequest,
     ProjectCreate,
     ProjectDetail,
     ProjectPublic,
@@ -213,62 +211,6 @@ def get_project_summary(
         session, project_id, collection_id, current_user=current_user
     )
     return api_success(data=data)
-
-
-@router.get(
-    "/{project_id}/collection-options",
-    response_model=ApiResponse[ProjectCollectionLinkOptionsResponse],
-    summary="获取项目关联集合弹窗数据 / Get Project Collection Link Options",
-)
-def get_project_collection_link_options(
-    session: SessionDep,
-    project_id: int,
-    current_user: User = CanWriteProject,
-    name: Optional[str] = Query(default=None, description="按集合名称搜索 / Search by collection name"),
-    other_project_name: Optional[str] = Query(default=None, description="按其他项目名称搜索 / Search by other project name"),
-) -> Any:
-    """
-    获取“关联集合”弹窗数据。 / Get grouped data for project-collection link dialog.
-
-    分组规则 / Grouping rules:
-    - 当前项目集合（默认 selected=true） / Current project collections (selected=true)
-    - 其他可管理项目集合（剔除当前项目已有集合） / Other manageable projects (excluding current project's collections)
-    - 不属于任何项目的集合 / Collections not linked to any project
-    """
-    data = project_service.get_project_collection_link_options(
-        session,
-        project_id,
-        current_user,
-        name=name,
-        other_project_name=other_project_name,
-    )
-    return api_success(data=data)
-
-
-@router.put(
-    "/{project_id}/collections",
-    response_model=ApiResponse[None],
-    summary="全量同步项目集合关联 / Sync Project Collections",
-)
-def sync_project_collections(
-    session: SessionDep,
-    project_id: int,
-    payload: ProjectCollectionSyncRequest,
-    current_user: User = CanWriteProject,
-) -> Any:
-    """
-    全量同步项目与集合关系。 / Fully sync project-collection links.
-
-    以请求中的 collection_ids 作为最终状态：新增缺失关联，移除未勾选关联。
-    / Treat request collection_ids as final state: add missing links and remove unchecked links.
-    """
-    project_service.sync_project_collections(
-        session,
-        project_id,
-        current_user,
-        payload.collection_ids,
-    )
-    return api_success()
 
 
 @router.get("/{project_id}", response_model=ApiResponse[ProjectDetail], summary="获取项目 / Get Project")

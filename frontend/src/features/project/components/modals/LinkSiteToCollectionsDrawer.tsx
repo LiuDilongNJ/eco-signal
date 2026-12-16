@@ -87,7 +87,18 @@ export function LinkSiteToCollectionsDrawer({
     const isBatch = targetSiteIds.length > 1
 
     useEffect(() => {
-        if (!open || !siteKey || !projectId) return
+        if (!open || !siteKey || !projectId) {
+            if (!open) {
+                setTreeData([])
+                setCollectionChoices({})
+                setProjectChoices({})
+                setInitialCollectionChoices({})
+                setInitialProjectChoices({})
+                setActiveKeys([])
+                setLoading(false)
+            }
+            return
+        }
         let cancelled = false
         const requestIds = siteKey.split(",").map(Number)
 
@@ -250,32 +261,39 @@ export function LinkSiteToCollectionsDrawer({
             message.success(isBatch ? `Links updated for ${targetSiteIds.length} sites` : "Links updated")
             onSuccess?.()
             onClose()
-        } catch (error) {
+        } catch (error: any) {
             console.error("Save link collections error:", error)
-            message.error("Save failed")
+            message.error(error?.message || "Save failed")
         } finally {
             setSaving(false)
         }
     }
 
+    const handleClose = () => {
+        if (!saving) onClose()
+    }
+
     return (
         <ConfigProvider theme={drawerTheme}>
             <FormDrawer
+                rootClassName="link-collections-drawer"
                 maskClosable={false}
                 closable={false}
                 title={isBatch ? `Link ${targetSiteIds.length} Sites to Projects & Collections` : "Link Site to Projects & Collections"}
                 placement="right"
                 open={open}
-                onClose={onClose}
+                onClose={handleClose}
                 styles={{
                     wrapper: {
-                        width: 640,
+                        width: 480,
                     },
                     header: {
-                        borderBottom: "none",
+                        background: isDark ? "var(--bg-surface)" : undefined,
+                        borderBottomColor: isDark ? "var(--border-color)" : undefined,
                         color: "var(--text-main)",
                     },
                     body: {
+                        background: isDark ? "var(--bg-surface)" : undefined,
                         padding: 0,
                         overflow: "hidden",
                     },
@@ -283,7 +301,7 @@ export function LinkSiteToCollectionsDrawer({
                 }}
                 extra={
                     <Space>
-                        <Button onClick={onClose}>Cancel</Button>
+                        <Button onClick={handleClose} disabled={saving}>Cancel</Button>
                         <Button
                             type="primary"
                             loading={saving}
@@ -299,6 +317,8 @@ export function LinkSiteToCollectionsDrawer({
                     <div style={{ padding: "16px" }}>
                         {loading ? (
                             <LoadingState label="Loading collections..." variant="inline" className="link-collections-loading" />
+                        ) : treeData.length === 0 ? (
+                            <div className="project-link-empty">No manageable collections available</div>
                         ) : (
                             <Collapse
                                 ghost
@@ -321,42 +341,60 @@ export function LinkSiteToCollectionsDrawer({
                                     return (
                                         <Panel
                                             header={
-                                                <div
-                                                    style={{
-                                                        display: "flex",
-                                                        alignItems: "center",
-                                                        gap: 12,
-                                                        flexWrap: "wrap",
-                                                    }}
-                                                    onClick={(e) => e.stopPropagation()}
-                                                >
+                                                <div className="link-collapse-header-row">
                                                     {hasProjectToggle ? (
-                                                        <LinkChoiceControl
-                                                            choice={projectChoices[project.id] ?? "none"}
-                                                            label={project.name}
-                                                            entityLabel="sites"
-                                                            onCycle={() => cycleProject(project.id)}
-                                                        />
+                                                        <span
+                                                            className="project-link-control"
+                                                            onClick={(e) => e.stopPropagation()}
+                                                        >
+                                                            <LinkChoiceControl
+                                                                choice={projectChoices[project.id] ?? "none"}
+                                                                label={project.name}
+                                                                entityLabel="sites"
+                                                                onCycle={() => cycleProject(project.id)}
+                                                            />
+                                                        </span>
                                                     ) : (
-                                                        <span style={{ width: 16 }} />
+                                                        <span style={{ width: 16, flexShrink: 0 }} />
                                                     )}
-                                                    <Space size={8} style={{ marginLeft: 0 }}>
-                                                        <Folder size={16} color="var(--brand)" style={{ opacity: 0.9 }} />
-                                                        <span>{project.name}</span>
-                                                    </Space>
+                                                    <Folder
+                                                        size={16}
+                                                        color={drawerTheme.token?.colorPrimary as string}
+                                                        fill={`${drawerTheme.token?.colorPrimary}44`}
+                                                        style={{ flexShrink: 0 }}
+                                                    />
+                                                    <span className="link-collapse-header-name" title={project.name}>
+                                                        {project.name}
+                                                    </span>
+                                                    {project.isCurrent ? (
+                                                        <span className="project-link-badge project-link-badge--current">
+                                                            Current
+                                                        </span>
+                                                    ) : null}
                                                 </div>
                                             }
                                             key={project.id}
                                         >
                                             {project.collections.map((col) => (
-                                                <div key={col.id} className="collection-item">
-                                                    <LinkChoiceControl
-                                                        choice={collectionChoices[col.id] ?? "none"}
-                                                        label={col.name}
-                                                        entityLabel="sites"
-                                                        onCycle={() => cycleCollection(col.id)}
-                                                    />
-                                                    <span className="collection-name">{col.name}</span>
+                                                <div
+                                                    key={col.id}
+                                                    className="collection-item"
+                                                    onClick={() => cycleCollection(col.id)}
+                                                >
+                                                    <span
+                                                        className="project-link-control"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                    >
+                                                        <LinkChoiceControl
+                                                            choice={collectionChoices[col.id] ?? "none"}
+                                                            label={col.name}
+                                                            entityLabel="sites"
+                                                            onCycle={() => cycleCollection(col.id)}
+                                                        />
+                                                    </span>
+                                                    <span className="collection-name" title={col.name}>
+                                                        {col.name}
+                                                    </span>
                                                 </div>
                                             ))}
                                         </Panel>

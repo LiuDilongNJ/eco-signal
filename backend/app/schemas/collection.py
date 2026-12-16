@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Optional, Any
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, PositiveInt, field_serializer, field_validator
+from pydantic import ConfigDict, Field, PositiveInt, field_serializer, field_validator, model_validator
 from sqlmodel import SQLModel
 
 from app.enums.collection import CollectionSphere
@@ -206,3 +206,41 @@ class CollectionTaxonResponse(SQLModel):
         return dt.strftime("%Y-%m-%d %H:%M:%S")
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CollectionLinkProjectItem(SQLModel):
+    """Project option item used by collection-project link dialog."""
+
+    project_id: int
+    name: str
+    public: bool
+    is_current: bool = False
+    selected: bool = False
+    partial: bool = False
+
+
+class CollectionProjectLinkOptionsResponse(SQLModel):
+    """Response schema for collection-project link dialog options."""
+
+    total_count: int = 1
+    projects: list[CollectionLinkProjectItem] = Field(default_factory=list)
+    selected_project_ids: list[int] = Field(default_factory=list)
+    partial_project_ids: list[int] = Field(default_factory=list)
+
+
+class CollectionProjectLinksPatchRequest(SQLModel):
+    """Schema for incrementally adding/removing collection-project links."""
+
+    collection_ids: list[PositiveInt] = Field(min_length=1, max_length=500)
+    add_project_ids: list[PositiveInt] = Field(default_factory=list)
+    remove_project_ids: list[PositiveInt] = Field(default_factory=list)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_patch_payload(self) -> "CollectionProjectLinksPatchRequest":
+        if not (self.add_project_ids or self.remove_project_ids):
+            raise ValueError("At least one of add_project_ids or remove_project_ids must be non-empty")
+        if set(self.add_project_ids) & set(self.remove_project_ids):
+            raise ValueError("add_project_ids and remove_project_ids cannot overlap")
+        return self

@@ -287,7 +287,7 @@ def evaluator(session: Session, user: User | None, project_id: int | None) -> Au
 
 
 def project_capabilities(*, admin: bool, writable: bool) -> ProjectCapabilities:
-    return ProjectCapabilities(edit=admin or writable, delete=admin, link=admin or writable)
+    return ProjectCapabilities(edit=admin or writable, delete=admin)
 
 
 def collection_capabilities(
@@ -295,10 +295,12 @@ def collection_capabilities(
     admin: bool,
     writable: bool,
     project_writable: bool,
+    can_link: bool = False,
 ) -> CollectionCapabilities:
     return CollectionCapabilities(
         edit=admin or writable,
         delete=admin or project_writable,
+        link=admin or can_link,
         set_taxons=admin or writable,
         export_bundle=admin,
     )

@@ -1,12 +1,12 @@
 export interface ProjectCapabilities {
     edit: boolean
     delete: boolean
-    link: boolean
 }
 
 export interface CollectionCapabilities {
     edit: boolean
     delete: boolean
+    link: boolean
     set_taxons: boolean
     export_bundle: boolean
 }

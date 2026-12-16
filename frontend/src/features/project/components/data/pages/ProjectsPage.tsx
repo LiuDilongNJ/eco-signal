@@ -1,4 +1,3 @@
-import { Button as ESButton } from "@/components/ui"
 /**
  * ProjectsPage - Projects 数据页面
  */
@@ -9,13 +8,12 @@ import { DataPageLayout } from "../DataPageLayout"
 import { AddProjectDrawer } from "../../modals/AddProjectDrawer"
 import { BatchEditProjectDrawer, type BatchEditProjectRecord } from "../../modals/BatchEditProjectDrawer"
 import { extractBatchTargets } from "../../modals/batchEditUtils"
-import { LinkCollectionsDrawer } from "../../modals/LinkCollectionsDrawer"
 import { projectsApi } from "../../../../../api/endpoints/projects"
 import { filesApi } from "../../../../../api/endpoints/files"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { collectAllPages } from "../headerSelectStep"
 import { createUuidColumn } from "../uuidColumn"
-import { FolderKanban, Link2 } from "lucide-react"
+import { FolderKanban } from "lucide-react"
 import { message } from "@/components/ui"
 import { useProjectStore } from "../../../stores/useProjectStore"
 import { useTabStore } from "../../../stores/useTabStore"
@@ -23,7 +21,7 @@ import { downloadFile } from "@/utils/download"
 import { useNavigate } from "react-router-dom"
 import { useTableFetchScheduler } from "@/hooks/useTableFetchScheduler"
 import { usePermissions } from "@/hooks/usePermissions"
-import { rowCan, selectionCan } from "../rowCapabilities"
+import { rowCan } from "../rowCapabilities"
 
 const COLUMNS: ColumnDef[] = [
     { key: "project_id", label: "ID", type: "number", width: "120px", sortable: true, filterable: true },
@@ -55,7 +53,6 @@ export function ProjectsPage() {
     const upsertProjectOption = useProjectStore((s) => s.upsertProjectOption)
     const setProjectSearch = useProjectStore((s) => s.setProjectSearch)
     const fetchProjectOptions = useProjectStore((s) => s.fetchProjectOptions)
-    const fetchCollectionOptions = useProjectStore((s) => s.fetchCollectionOptions)
     const setActiveTab = useTabStore((s) => s.setActiveTab)
     const navigate = useNavigate()
 
@@ -63,9 +60,7 @@ export function ProjectsPage() {
     const [totalRows, setTotalRows] = useState(0)
     const [loading, setLoading] = useState(true)
     const [addDrawerOpen, setAddDrawerOpen] = useState(false)
-    const [linkDrawerOpen, setLinkDrawerOpen] = useState(false)
     const [editProjectId, setEditProjectId] = useState<number | null>(null)
-    const [linkProjectId, setLinkProjectId] = useState<number | null>(null)
 
     const [tableState, setTableState] = useState<TableState | null>(null)
     const navFilter = useProjectStore((s) => s.dataPageNavFilters.project ?? "current")
@@ -360,27 +355,6 @@ export function ProjectsPage() {
                 hideAdd={!meIsAdmin}
                 hideDelete={!meIsAdmin}
                 canEditRecord={(record) => rowCan(record, "edit")}
-                renderCustomActions={(selectedRows, selectedRecords) => (
-                    <>
-                        {(
-                            <ESButton
-                                appearance="unstyled"
-                                className="data-btn"
-                                title={selectionCan(selectedRows, selectedRecords ?? rows, "project_id", "link")
-                                    ? "Link the selected project to collections"
-                                    : "You do not have permission to link collections"}
-                                disabled={!selectionCan(selectedRows, selectedRecords ?? rows, "project_id", "link") || selectedRows.size !== 1}
-                                onClick={() => {
-                                    const projectId = Array.from(selectedRows)[0] as number
-                                    setLinkProjectId(projectId)
-                                    setLinkDrawerOpen(true)
-                                }}
-                            >
-                                <Link2 size={14} /> Link
-                            </ESButton>
-                        )}
-                    </>
-                )}
             />
             <AddProjectDrawer
                 open={addDrawerOpen}
@@ -400,21 +374,6 @@ export function ProjectsPage() {
                     setBatchEditRecords([])
                 }}
                 onSuccess={() => {
-                    if (tableState) handleTableChange(tableState)
-                }}
-            />
-            <LinkCollectionsDrawer
-                open={linkDrawerOpen}
-                projectId={linkProjectId}
-                onClose={() => {
-                    setLinkDrawerOpen(false)
-                    setLinkProjectId(null)
-                }}
-                onSuccess={() => {
-                    if (linkProjectId != null) {
-                        void fetchCollectionOptions(linkProjectId)
-                    }
-                    void fetchProjectOptions(true)
                     if (tableState) handleTableChange(tableState)
                 }}
             />

@@ -70,7 +70,8 @@ describe("link site selection", () => {
         expect(parsed.treeData).toEqual([
             {
                 id: 7,
-                name: "Current Project: Wetlands",
+                name: "Wetlands",
+                isCurrent: true,
                 collections: [
                     { id: 10, name: "Wetland" },
                     { id: 11, name: "Forest" },

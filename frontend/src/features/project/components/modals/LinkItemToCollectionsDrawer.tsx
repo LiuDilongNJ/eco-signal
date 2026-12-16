@@ -62,7 +62,16 @@ export function LinkItemToCollectionsDrawer({
     const isBatch = targetMediaIds.length > 1
 
     useEffect(() => {
-        if (!open || !mediaKey || !projectId) return
+        if (!open || !mediaKey || !projectId) {
+            if (!open) {
+                setTreeData([])
+                setCollectionChoices({})
+                setInitialCollectionChoices({})
+                setActiveKeys([])
+                setLoading(false)
+            }
+            return
+        }
         let cancelled = false
         const requestIds = mediaKey.split(",").map(Number)
 
@@ -153,12 +162,16 @@ export function LinkItemToCollectionsDrawer({
             )
             onSuccess?.()
             onClose()
-        } catch (error) {
+        } catch (error: any) {
             console.error("Save link collections error:", error)
-            message.error("Update failed")
+            message.error(error?.message || "Update failed")
         } finally {
             setSaving(false)
         }
+    }
+
+    const handleClose = () => {
+        if (!saving) onClose()
     }
 
     return (
@@ -170,7 +183,7 @@ export function LinkItemToCollectionsDrawer({
                 title={<span>{isBatch ? `Link ${targetMediaIds.length} Items to Collections` : "Link Item to Collections"}</span>}
                 placement="right"
                 open={open}
-                onClose={onClose}
+                onClose={handleClose}
                 styles={{
                     wrapper: {
                         width: 480,
@@ -191,7 +204,7 @@ export function LinkItemToCollectionsDrawer({
                 }}
                 extra={
                     <Space>
-                        <Button onClick={onClose}>Cancel</Button>
+                        <Button onClick={handleClose} disabled={saving}>Cancel</Button>
                         <Button
                             type="primary"
                             loading={saving}
@@ -207,6 +220,8 @@ export function LinkItemToCollectionsDrawer({
                     <div style={{ padding: "16px" }}>
                         {loading ? (
                             <LoadingState label="Loading collections..." variant="inline" className="link-collections-loading" />
+                        ) : treeData.length === 0 ? (
+                            <div className="project-link-empty">No manageable collections available</div>
                         ) : (
                             <Collapse
                                 ghost
@@ -226,26 +241,45 @@ export function LinkItemToCollectionsDrawer({
                                 {treeData.map((project) => (
                                     <Panel
                                         header={
-                                            <Space size={8}>
+                                            <div className="link-collapse-header-row">
                                                 <Folder
                                                     size={16}
                                                     color={antdAppTheme.token?.colorPrimary as string}
                                                     fill={`${antdAppTheme.token?.colorPrimary}44`}
+                                                    style={{ flexShrink: 0 }}
                                                 />
-                                                <span>{project.name}</span>
-                                            </Space>
+                                                <span className="link-collapse-header-name" title={project.name}>
+                                                    {project.name}
+                                                </span>
+                                                {project.isCurrent ? (
+                                                    <span className="project-link-badge project-link-badge--current">
+                                                        Current
+                                                    </span>
+                                                ) : null}
+                                            </div>
                                         }
                                         key={project.id}
                                     >
                                         {project.collections.map((col) => (
-                                            <div key={col.id} className="collection-item">
-                                                <LinkChoiceControl
-                                                    choice={collectionChoices[col.id] ?? "none"}
-                                                    label={col.name}
-                                                    entityLabel="items"
-                                                    onCycle={() => cycleCollection(col.id)}
-                                                />
-                                                <span className="collection-name">{col.name}</span>
+                                            <div
+                                                key={col.id}
+                                                className="collection-item"
+                                                onClick={() => cycleCollection(col.id)}
+                                            >
+                                                <span
+                                                    className="project-link-control"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                >
+                                                    <LinkChoiceControl
+                                                        choice={collectionChoices[col.id] ?? "none"}
+                                                        label={col.name}
+                                                        entityLabel="items"
+                                                        onCycle={() => cycleCollection(col.id)}
+                                                    />
+                                                </span>
+                                                <span className="collection-name" title={col.name}>
+                                                    {col.name}
+                                                </span>
                                             </div>
                                         ))}
                                     </Panel>

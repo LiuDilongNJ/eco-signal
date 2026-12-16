@@ -2,7 +2,7 @@ from typing import Any, Sequence
 
 from sqlalchemy import union
 from sqlalchemy.orm import selectinload
-from sqlmodel import Session, func, select
+from sqlmodel import Session, delete, func, select
 
 from app.models import Collection, CollectionTaxon, User
 from app.models.effective_permission import UserEffectivePermission
@@ -325,6 +325,57 @@ class CollectionRepository(BaseRepository[Collection, CollectionCreate, Collecti
             return []
         statement = select(Collection).where(Collection.collection_id.in_(collection_ids))
         return list(session.exec(statement).all())
+
+    def get_project_links_by_collection_ids(
+        self,
+        session: Session,
+        collection_ids: list[int],
+    ) -> dict[int, set[int]]:
+        """Return existing project ID sets keyed by collection ID."""
+        links: dict[int, set[int]] = {cid: set() for cid in collection_ids}
+        if not collection_ids:
+            return links
+        rows = session.exec(
+            select(ProjectCollection.collection_id, ProjectCollection.project_id).where(
+                ProjectCollection.collection_id.in_(collection_ids)
+            )
+        ).all()
+        for collection_id, project_id in rows:
+            links.setdefault(collection_id, set()).add(project_id)
+        return links
+
+    def add_project_links(
+        self,
+        session: Session,
+        pairs: list[tuple[int, int]],
+    ) -> None:
+        """Add (project_id, collection_id) links in batch."""
+        for project_id, collection_id in pairs:
+            session.add(
+                ProjectCollection(
+                    project_id=project_id,
+                    collection_id=collection_id,
+                )
+            )
+
+    def remove_project_links(
+        self,
+        session: Session,
+        pairs: list[tuple[int, int]],
+    ) -> None:
+        """Remove (project_id, collection_id) links in batch."""
+        if not pairs:
+            return
+        by_project: dict[int, list[int]] = {}
+        for project_id, collection_id in pairs:
+            by_project.setdefault(project_id, []).append(collection_id)
+        for project_id, collection_ids in by_project.items():
+            session.exec(
+                delete(ProjectCollection).where(
+                    ProjectCollection.project_id == project_id,
+                    ProjectCollection.collection_id.in_(collection_ids),
+                )
+            )
 
 
 # Singleton instance

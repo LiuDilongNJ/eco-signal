@@ -8,11 +8,12 @@ import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { collectAllPages } from "../headerSelectStep"
 import { createUuidColumn } from "../uuidColumn"
-import { FileArchive, Library, PackageOpen } from "lucide-react"
+import { FileArchive, Library, Link as LinkIcon, PackageOpen } from "lucide-react"
 import { collectionsApi } from "../../../../../api/endpoints/collections"
 import { AddCollectionDrawer } from "../../modals/AddCollectionDrawer"
 import { BatchEditCollectionDrawer, type BatchEditCollectionRecord } from "../../modals/BatchEditCollectionDrawer"
 import { extractBatchTargets } from "../../modals/batchEditUtils"
+import { LinkCollectionToProjectsDrawer } from "../../modals/LinkCollectionToProjectsDrawer"
 import type { CollectionTaxonDraft } from "../../modals/SetTaxonsDrawer"
 import {
     ExportBundleDrawer,
@@ -84,6 +85,7 @@ export function CollectionsPage() {
     const [exportBundleOpen, setExportBundleOpen] = useState(false)
     const [batchEditCollectionIds, setBatchEditCollectionIds] = useState<number[]>([])
     const [batchEditRecords, setBatchEditRecords] = useState<BatchEditCollectionRecord[]>([])
+    const [linkCollectionIds, setLinkCollectionIds] = useState<number[]>([])
     const [exportBundleCollection, setExportBundleCollection] = useState<{
         collection_id: number
         name?: string
@@ -95,6 +97,7 @@ export function CollectionsPage() {
     const setActiveTab = useTabStore(s => s.setActiveTab)
     const collectionOptions = useProjectStore(s => s.collectionOptions)
     const fetchCollectionOptions = useProjectStore((s) => s.fetchCollectionOptions)
+    const fetchProjectOptions = useProjectStore((s) => s.fetchProjectOptions)
     const requestDataMenuRefresh = useProjectStore((s) => s.requestDataMenuRefresh)
     const navFilter = useProjectStore((s) => s.dataPageNavFilters.collection ?? "current")
     const setDataPageNavFilter = useProjectStore((s) => s.setDataPageNavFilter)
@@ -393,6 +396,27 @@ export function CollectionsPage() {
                 onDeleteCustom={handleDeleteSubmit}
                 deleteConfirmation={{ entityLabel: "collection", nameField: "name" }}
                 onExportCustom={handleExport}
+                renderCustomActions={(selectedRows, selectedRecords) => {
+                    const ids = Array.from(selectedRows)
+                        .map((id) => Number(id))
+                        .filter((id) => Number.isFinite(id) && id > 0)
+                    const canLinkSelection = selectionCan(selectedRows, selectedRecords ?? rows, "collection_id", "link")
+                    return (
+                        <ESButton
+                            appearance="unstyled"
+                            className="data-btn"
+                            title={
+                                canLinkSelection
+                                    ? "Link the selected collections to projects"
+                                    : "You do not have permission to link collections"
+                            }
+                            disabled={!canLinkSelection || ids.length === 0}
+                            onClick={() => setLinkCollectionIds(ids)}
+                        >
+                            <LinkIcon size={14} /> Link
+                        </ESButton>
+                    )
+                }}
                 renderAfterExportActions={
                     isAdmin
                         ? (selectedRows) => (
@@ -470,6 +494,20 @@ export function CollectionsPage() {
                 onSuccess={() => {
                     if (currentProjectId != null) void fetchCollectionOptions(currentProjectId)
                     requestDataMenuRefresh()
+                    if (tableState) handleTableChange(tableState)
+                }}
+            />
+            <LinkCollectionToProjectsDrawer
+                open={linkCollectionIds.length > 0}
+                collectionIds={linkCollectionIds}
+                projectId={currentProjectId ? Number(currentProjectId) : null}
+                onClose={() => setLinkCollectionIds([])}
+                onSuccess={() => {
+                    if (currentProjectId != null && String(currentProjectId).trim() !== "") {
+                        void fetchCollectionOptions(currentProjectId)
+                        requestDataMenuRefresh()
+                    }
+                    void fetchProjectOptions(true)
                     if (tableState) handleTableChange(tableState)
                 }}
             />

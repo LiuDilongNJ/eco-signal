@@ -171,18 +171,19 @@ describe("LinkSiteToCollectionsDrawer", () => {
         const childPartial = await screen.findByRole("checkbox", {
             name: "Dawn Chorus Wiesen. Some selected sites are linked",
         })
+        expect(screen.getByText("Current")).toBeInTheDocument()
         fireEvent.click(childPartial)
-        expect(screen.getByRole("checkbox", { name: "Current Project: Bio-O-Ton" })).toBeChecked()
+        expect(screen.getByRole("checkbox", { name: "Bio-O-Ton" })).toBeChecked()
 
         fireEvent.click(screen.getByRole("checkbox", { name: "Dawn Chorus Wiesen" }))
-        expect(screen.getByRole("checkbox", { name: "Current Project: Bio-O-Ton" })).not.toBeChecked()
+        expect(screen.getByRole("checkbox", { name: "Bio-O-Ton" })).not.toBeChecked()
 
         fireEvent.click(screen.getByRole("checkbox", { name: "Dawn Chorus Wiesen" }))
         expect(
             screen.getByRole("checkbox", { name: "Dawn Chorus Wiesen. Some selected sites are linked" }),
         ).toHaveTextContent("(✓)")
         expect(
-            screen.getByRole("checkbox", { name: "Current Project: Bio-O-Ton. Some selected sites are linked" }),
+            screen.getByRole("checkbox", { name: "Bio-O-Ton. Some selected sites are linked" }),
         ).toHaveTextContent("(✓)")
 
         fireEvent.click(screen.getByRole("button", { name: "Save" }))
@@ -190,5 +191,80 @@ describe("LinkSiteToCollectionsDrawer", () => {
             expect(onClose).toHaveBeenCalledTimes(1)
         })
         expect(sitesApi.patchSiteCollections).not.toHaveBeenCalled()
+    })
+
+    it("toggles once when clicking collection name or checkbox and resets state on close while disabling Cancel during save", async () => {
+        let resolvePatch!: (value: { code: number; message: string; data: { updated_count: number } }) => void
+        vi.mocked(sitesApi.patchSiteCollections).mockImplementation(
+            () => new Promise((resolve) => {
+                resolvePatch = resolve
+            }),
+        )
+
+        const onClose = vi.fn()
+        const { rerender } = render(
+            <MemoryRouter>
+                <LinkSiteToCollectionsDrawer
+                    open
+                    siteIds={[1, 2]}
+                    projectId={7}
+                    onClose={onClose}
+                    onSuccess={vi.fn()}
+                />
+            </MemoryRouter>,
+        )
+
+        const desertLabel = await screen.findByText("Desert")
+        const desertCheckbox = screen.getByRole("checkbox", { name: "Desert" })
+        expect(desertCheckbox).not.toBeChecked()
+
+        fireEvent.click(desertLabel)
+        expect(desertCheckbox).toBeChecked()
+
+        fireEvent.click(desertCheckbox)
+        expect(desertCheckbox).not.toBeChecked()
+
+        fireEvent.click(desertLabel)
+        fireEvent.click(screen.getByRole("button", { name: "Save" }))
+
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled()
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+        expect(onClose).not.toHaveBeenCalled()
+
+        resolvePatch({ code: 0, message: "ok", data: { updated_count: 2 } })
+        await waitFor(() => {
+            expect(onClose).toHaveBeenCalledTimes(1)
+        })
+
+        rerender(
+            <MemoryRouter>
+                <LinkSiteToCollectionsDrawer
+                    open={false}
+                    siteIds={[1, 2]}
+                    projectId={7}
+                    onClose={onClose}
+                    onSuccess={vi.fn()}
+                />
+            </MemoryRouter>,
+        )
+        vi.mocked(sitesApi.getBatchLinkOptions).mockResolvedValueOnce({
+            code: 0,
+            message: "ok",
+            data: { total_count: 1, selected_collection_ids: [], partial_collection_ids: [] },
+        })
+        rerender(
+            <MemoryRouter>
+                <LinkSiteToCollectionsDrawer
+                    open
+                    siteIds={[3]}
+                    projectId={7}
+                    onClose={onClose}
+                    onSuccess={vi.fn()}
+                />
+            </MemoryRouter>,
+        )
+
+        expect(await screen.findByText("No manageable collections available")).toBeInTheDocument()
+        expect(screen.queryByText("Desert")).not.toBeInTheDocument()
     })
 })

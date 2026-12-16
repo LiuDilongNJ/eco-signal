@@ -127,37 +127,3 @@ class ProjectCardPublic(SQLModel):
 
 class ProjectDetail(ProjectPublic):
     """Schema for project detail response."""
-
-
-class ProjectLinkCollectionItem(SQLModel):
-    """Collection item used by project-collection link dialog."""
-    collection_id: int
-    name: str
-    selected: bool = False
-    duplicate_project_ids: list[int] = Field(default_factory=list)
-
-
-class ProjectLinkCurrentProject(SQLModel):
-    """Current project block for project-collection link dialog."""
-    project_id: int
-    project_name: str
-    collections: list[ProjectLinkCollectionItem] = Field(default_factory=list)
-
-
-class ProjectLinkOtherProject(SQLModel):
-    """Other project block for project-collection link dialog."""
-    project_id: int
-    project_name: str
-    collections: list[ProjectLinkCollectionItem] = Field(default_factory=list)
-
-
-class ProjectCollectionLinkOptionsResponse(SQLModel):
-    """Response schema for project-collection link dialog options."""
-    current_project: ProjectLinkCurrentProject
-    other_projects: list[ProjectLinkOtherProject] = Field(default_factory=list)
-    unassigned_collections: list[ProjectLinkCollectionItem] = Field(default_factory=list)
-
-
-class ProjectCollectionSyncRequest(SQLModel):
-    """Request schema for full sync of project collections."""
-    collection_ids: list[int] = Field(default_factory=list)

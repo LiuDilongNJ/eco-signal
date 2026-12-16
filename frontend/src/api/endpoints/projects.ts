@@ -155,17 +155,6 @@ export const projectsApi = {
         return apiClient.get<{ code: number; message: string; data: any[] }>("/v1/project-hierarchies")
     },
 
-    /** 获取项目关联集合弹窗数据 */
-    getCollectionLinkOptions(projectId: number) {
-        return apiClient.get<{ code: number; message: string; data: any }>(`/v1/projects/${projectId}/collection-options`)
-    },
-
-    /** 更新项目的集合关联关系 */
-    updateProjectCollections(projectId: number, collectionIds: number[]) {
-        // 假设后端接受这种格式，或者根据需要调整
-        return apiClient.put<{ code: number; message: string; data: any }>(`/v1/projects/${projectId}/collections`, { collection_ids: collectionIds })
-    },
-
     /** 获取项目/集合统计信息 */
     getSummary(
         params: ProjectOverviewParams,

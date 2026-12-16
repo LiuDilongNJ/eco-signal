@@ -97,6 +97,27 @@ export interface CollectionTimelineResponse {
     has_more?: boolean
 }
 
+export interface CollectionLinkProjectOption {
+    project_id: number
+    name: string
+    public: boolean
+    is_current: boolean
+    selected: boolean
+    partial: boolean
+}
+
+export interface CollectionProjectLinkOptionsData {
+    total_count: number
+    projects: CollectionLinkProjectOption[]
+    selected_project_ids: number[]
+    partial_project_ids: number[]
+}
+
+export interface PatchCollectionProjectLinksPayload {
+    add_project_ids: number[]
+    remove_project_ids: number[]
+}
+
 export const collectionsApi = {
     /** 获取 Collections 列表 */
     getCollections(params?: GetCollectionsParams) {
@@ -231,5 +252,41 @@ export const collectionsApi = {
             "/v1/media-timeline-items",
             { params: clean as any, ignoreUnauthorized },
         )
+    },
+
+    /** 批量获取集合关联项目选项 */
+    getProjectLinkOptions(
+        collectionIds: number[],
+        params?: { project_id?: number; name?: string },
+    ) {
+        const cleanParams = Object.fromEntries(
+            Object.entries({
+                collection_ids: collectionIds.join(","),
+                ...params,
+            }).filter(([, value]) => value !== undefined && value !== ""),
+        )
+        return apiClient.get<{
+            code: number
+            message: string
+            data: CollectionProjectLinkOptionsData
+        }>("/v1/collections/project-options", {
+            params: cleanParams as Record<string, string | number>,
+        })
+    },
+
+    /** 增量更新集合与项目关联 */
+    patchCollectionProjects(
+        collectionIds: number[],
+        payload: PatchCollectionProjectLinksPayload,
+    ) {
+        return apiClient.patch<{
+            code: number
+            message: string
+            data: BatchUpdateResponse
+        }>("/v1/collections/projects", {
+            collection_ids: collectionIds,
+            add_project_ids: payload.add_project_ids,
+            remove_project_ids: payload.remove_project_ids,
+        })
     },
 }

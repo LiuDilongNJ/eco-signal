@@ -2,7 +2,7 @@ from typing import Any, Sequence
 
 from sqlalchemy import union
 from sqlalchemy.orm import load_only, selectinload
-from sqlmodel import Session, delete, func, select
+from sqlmodel import Session, func, select
 
 from app.models import (
     Collection,
@@ -392,47 +392,29 @@ class ProjectRepository(BaseRepository[Project, ProjectCreate, ProjectUpdate]):
         statement = statement.order_by(Collection.name.asc())
         return session.exec(statement).all()
 
-    def add_project_collections(
-        self,
-        session: Session,
-        *,
-        project_id: int,
-        collection_ids: list[int],
-    ) -> None:
-        """
-        Add project-collection links in batch.
-        """
-        for collection_id in collection_ids:
-            session.add(
-                ProjectCollection(
-                    project_id=project_id,
-                    collection_id=collection_id,
-                )
-            )
-
-    def remove_project_collections(
-        self,
-        session: Session,
-        *,
-        project_id: int,
-        collection_ids: list[int],
-    ) -> None:
-        """
-        Remove project-collection links in batch.
-        """
-        if not collection_ids:
-            return
-        statement = delete(ProjectCollection).where(
-            ProjectCollection.project_id == project_id,
-            ProjectCollection.collection_id.in_(collection_ids),
-        )
-        session.exec(statement)
-
     def get_by_ids(self, session: Session, project_ids: list[int]) -> list[Project]:
         """Return Project records matching the given IDs."""
         if not project_ids:
             return []
         statement = select(Project).where(Project.project_id.in_(project_ids))
+        return list(session.exec(statement).all())
+
+    def list_link_candidates(
+        self,
+        session: Session,
+        *,
+        project_ids: list[int] | None = None,
+        name: str | None = None,
+    ) -> list[Project]:
+        """Return candidate projects for link dialogs ordered by name and ID."""
+        if project_ids is not None and not project_ids:
+            return []
+        statement = select(Project)
+        if project_ids is not None:
+            statement = statement.where(Project.project_id.in_(project_ids))
+        if name:
+            statement = statement.where(Project.name.ilike(f"%{name}%"))
+        statement = statement.order_by(Project.name.asc(), Project.project_id.asc())
         return list(session.exec(statement).all())
 
 

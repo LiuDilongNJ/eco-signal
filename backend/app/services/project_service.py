@@ -1,11 +1,8 @@
-import logging
 from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, delete, select
-
-logger = logging.getLogger(__name__)
 
 from app.csv_export import CsvColumn, export_columns_csv
 from app.media_paths import build_media_public_url, logical_project_media_path
@@ -21,7 +18,6 @@ from app.models import (
 from app.models.project import ProjectCollection
 from app.models.site import SiteProject
 from app.repositories import permission_repository, project_repository
-from app.repositories.site_repository import site_repository
 from app.schemas.project import (
     ProjectBatchUpdateFields,
     ProjectCardPublic,
@@ -46,30 +42,6 @@ _PROJECT_EXPORT_COLUMNS = [
     CsvColumn("creator_id"), CsvColumn("creation_date"),
     CsvColumn("public"), CsvColumn("active"),
 ]
-
-
-def _ensure_private_project_can_link_collections(
-    session: Session,
-    project: Project,
-    collection_ids: list[int],
-) -> None:
-    """Ensure private projects do not link public collections."""
-    if project.public or not collection_ids:
-        return
-
-    public_collection_ids = sorted(
-        session.exec(
-            select(Collection.collection_id).where(
-                Collection.collection_id.in_(collection_ids),
-                Collection.public_access.is_(True),
-            )
-        ).all()
-    )
-    if public_collection_ids:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot add public collection(s) to a private project: {public_collection_ids}",
-        )
 
 
 def _normalize_project_name(name: str) -> str:
@@ -576,203 +548,3 @@ def get_active_project_cards(
         )
 
     return data
-
-
-def get_project_collection_link_options(
-    session: Session,
-    project_id: int,
-    user: User,
-    *,
-    name: str | None = None,
-    other_project_name: str | None = None,
-) -> dict:
-    """
-    Get grouped collection-link options for a project.
-
-    Grouping:
-    1. Current project's collections (selected=true)
-    2. Other manageable projects' collections excluding current project collections
-    3. Unassigned collections (no project links)
-    """
-    project = project_repository.get(session, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    current_collection_ids = set(project_repository.get_project_collection_ids(session, project_id))
-
-    manageable_user_id = None if permission_service.is_admin(user) else user.user_id
-
-    # Current project block
-    current_rows = project_repository.get_manageable_project_collection_rows(
-        session,
-        user_id=manageable_user_id,
-        exclude_project_id=None,
-        collection_name=name,
-        project_name=None,
-    )
-    current_collections: list[dict] = []
-    for pid, _pname, cid, cname in current_rows:
-        if pid != project_id:
-            continue
-        current_collections.append(
-            {
-                "collection_id": cid,
-                "name": cname,
-                "selected": True,
-            }
-        )
-
-    # Other projects block
-    other_rows = project_repository.get_manageable_project_collection_rows(
-        session,
-        user_id=manageable_user_id,
-        exclude_project_id=project_id,
-        collection_name=name,
-        project_name=other_project_name,
-    )
-
-    duplicates_map: dict[int, set[int]] = {}
-    for pid, _pname, cid, _cname in other_rows:
-        if cid in current_collection_ids:
-            continue
-        duplicates_map.setdefault(cid, set()).add(pid)
-
-    other_projects_map: dict[int, dict] = {}
-    for pid, pname, cid, cname in other_rows:
-        if cid in current_collection_ids:
-            continue
-        if pid not in other_projects_map:
-            other_projects_map[pid] = {
-                "project_id": pid,
-                "project_name": pname,
-                "collections": [],
-            }
-        other_projects_map[pid]["collections"].append(
-            {
-                "collection_id": cid,
-                "name": cname,
-                "selected": False,
-                "duplicate_project_ids": sorted(duplicates_map.get(cid, set())),
-            }
-        )
-
-    other_projects = list(other_projects_map.values())
-
-    # Unassigned block (not linked to any project), still constrained to manageable scope
-    manageable_collection_ids: list[int] | None = None
-    if not permission_service.is_admin(user):
-        manageable_collection_ids = permission_repository.get_accessible_collection_ids(
-            session,
-            user.user_id,
-            resource_type="collection",
-            action="write",
-        )
-
-    unassigned = project_repository.get_unassigned_collections(
-        session,
-        collection_ids=manageable_collection_ids,
-        name=name,
-    )
-    unassigned_collections = [
-        {
-            "collection_id": c.collection_id,
-            "name": c.name,
-            "selected": False,
-        }
-        for c in unassigned
-        if c.collection_id not in current_collection_ids
-    ]
-
-    return {
-        "current_project": {
-            "project_id": project.project_id,
-            "project_name": project.name,
-            "collections": current_collections,
-        },
-        "other_projects": other_projects,
-        "unassigned_collections": unassigned_collections,
-    }
-
-
-def sync_project_collections(
-    session: Session,
-    project_id: int,
-    user: User,
-    collection_ids: list[int],
-) -> None:
-    """
-    Fully sync project-collection links for a project.
-    """
-    project = project_repository.get(session, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    requested_ids = sorted(set(collection_ids))
-
-    # Validate collection existence up-front for clearer error messages.
-    existing_collections = session.exec(
-        select(Collection.collection_id).where(Collection.collection_id.in_(requested_ids))
-    ).all()
-    existing_collection_ids = set(existing_collections)
-    missing_ids = sorted(set(requested_ids) - existing_collection_ids)
-    if missing_ids:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Collection(s) not found: {missing_ids}",
-        )
-
-    if not permission_service.is_admin(user):
-        manageable_ids = set(
-            permission_repository.get_accessible_collection_ids(
-                session,
-                user.user_id,
-                resource_type="collection",
-                action="write",
-            )
-        )
-        disallowed_ids = sorted(set(requested_ids) - manageable_ids)
-        if disallowed_ids:
-            raise HTTPException(
-                status_code=403,
-                detail=f"No write permission on collection(s): {disallowed_ids}",
-            )
-
-    existing_ids = set(project_repository.get_project_collection_ids(session, project_id))
-    requested_set = set(requested_ids)
-    to_add = sorted(requested_set - existing_ids)
-    to_remove = sorted(existing_ids - requested_set)
-
-    _ensure_private_project_can_link_collections(session, project, to_add)
-
-    if to_add:
-        project_repository.add_project_collections(
-            session,
-            project_id=project_id,
-            collection_ids=to_add,
-        )
-        site_repository.add_project_linked_sites_to_collections(
-            session,
-            project_id=project_id,
-            collection_ids=to_add,
-        )
-    if to_remove:
-        permission_repository.delete_project_collection_permissions(
-            session,
-            project_id=project_id,
-            collection_ids=to_remove,
-        )
-        project_repository.remove_project_collections(
-            session,
-            project_id=project_id,
-            collection_ids=to_remove,
-        )
-
-    try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-        logger.error("Failed to sync project collections: %s", exc.orig)
-        raise HTTPException(
-            status_code=400,
-            detail="Failed to sync project collections due to a data conflict",
-        ) from exc

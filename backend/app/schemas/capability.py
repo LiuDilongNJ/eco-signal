@@ -4,12 +4,12 @@ from sqlmodel import SQLModel
 class ProjectCapabilities(SQLModel):
     edit: bool = False
     delete: bool = False
-    link: bool = False
 
 
 class CollectionCapabilities(SQLModel):
     edit: bool = False
     delete: bool = False
+    link: bool = False
     set_taxons: bool = False
     export_bundle: bool = False
 
