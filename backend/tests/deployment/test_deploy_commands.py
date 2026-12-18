@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -95,6 +96,7 @@ def entrypoint(request, tmp_path):
         assert (tmp_path / 'commands.jsonl').exists(), result.stdout + result.stderr
         commands = [json.loads(line) for line in (tmp_path / 'commands.jsonl').read_text().splitlines()]
         return result, commands
+    run.shell = request.param
     return tmp_path, run
 
 
@@ -203,8 +205,84 @@ def test_reload_cannot_race_an_active_deployment(entrypoint):
     (path / '.deploy/deploy.lock').mkdir(parents=True)
     result, commands = run()
     assert result.returncode != 0
+    assert 'Another deployment may be running' in (result.stdout + result.stderr)
     assert not any('install' in command for command in commands)
     assert (path / '.deploy/deploy.lock').exists()
+
+
+def test_lock_creation_fails_clearly_when_lock_path_is_a_file(entrypoint):
+    path, run = entrypoint
+    (path / '.deploy').mkdir()
+    (path / '.deploy/deploy.lock').write_text('not a dir')
+    result, _ = run('dry')
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert 'Failed to create deployment lock directory' in output
+    assert 'Another deployment may be running' not in output
+    assert '--force-unlock' not in output
+    assert '-ForceUnlock' not in output
+
+
+def test_lock_creation_permission_error_is_not_reported_as_active_deployment(entrypoint):
+    path, run = entrypoint
+    if os.geteuid() == 0:
+        # Container tests run as root, which bypasses 0555 directory permissions; drop to nobody under /tmp.
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmpdir:
+            workdir = Path(tmpdir)
+            shutil.copytree(path, workdir, dirs_exist_ok=True)
+            for root_dir, dirs, files in os.walk(workdir):
+                for d in dirs:
+                    (Path(root_dir) / d).chmod(0o755)
+                for f in files:
+                    (Path(root_dir) / f).chmod(0o644)
+            (workdir / 'bin/docker').chmod(0o755)
+            home = workdir / 'home'
+            home.mkdir()
+            workdir.chmod(0o777)
+            home.chmod(0o777)
+
+            state = workdir / '.deploy'
+            state.mkdir()
+            state.chmod(0o555)
+
+            command = (
+                ['bash', str(workdir / 'deploy.sh'), '--dry-run']
+                if run.shell == 'bash'
+                else ['pwsh', '-NoProfile', '-File', str(workdir / 'test-entry.ps1'), '-DryRun']
+            )
+            env = {
+                **os.environ,
+                'HOME': str(home),
+                'XDG_CONFIG_HOME': str(home),
+                'XDG_DATA_HOME': str(home),
+                'PATH': str(workdir / 'bin') + ':' + os.environ['PATH'],
+                'STACK_NAME': 'tls-test',
+                'DOMAIN': 'app.test',
+                'ENABLE_HTTPS': 'true',
+                'HTTPS_MODE': 'static',
+                'TLS_CERT_FILE': str(workdir / 'cert.pem'),
+                'TLS_KEY_FILE': str(workdir / 'key.pem'),
+                'MEDIA_STORAGE_MODE': 'managed',
+            }
+            result = subprocess.run(command, cwd=workdir, env=env, user='nobody', capture_output=True, text=True)
+            assert not (state / 'deploy.lock').exists()
+    else:
+        state = path / '.deploy'
+        state.mkdir()
+        state.chmod(0o555)
+        try:
+            result, _ = run('dry')
+        finally:
+            state.chmod(0o755)
+        assert not (state / 'deploy.lock').exists()
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert 'Another deployment may be running' not in output
+    assert '--force-unlock' not in output
+    assert '-ForceUnlock' not in output
+    assert 'Failed to create deployment lock directory' in output
+    assert 'denied' in output.lower()
 
 
 def test_dry_run_does_not_install_or_start_services(entrypoint):

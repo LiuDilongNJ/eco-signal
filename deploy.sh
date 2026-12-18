@@ -186,8 +186,13 @@ mkdir -p "$state_dir"
 if [[ "$force_unlock" == true ]]; then
     rm -rf "$lock_dir"
 fi
-if ! mkdir "$lock_dir" 2>/dev/null; then
-    echo "Another deployment may be running. Inspect ${lock_dir}/owner, then use --force-unlock only for a stale lock." >&2
+if ! lock_error="$(mkdir "$lock_dir" 2>&1)"; then
+    if [[ -d "$lock_dir" ]]; then
+        echo "Another deployment may be running. Inspect ${lock_dir}/owner, then use --force-unlock only for a stale lock." >&2
+    else
+        echo "ERROR: Failed to create deployment lock directory '${lock_dir}': ${lock_error}" >&2
+        echo "Check permissions and ownership of '${state_dir}'." >&2
+    fi
     exit 1
 fi
 printf 'pid=%s\nhost=%s\nstarted_at=%s\n' "$$" "$(hostname)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${lock_dir}/owner"

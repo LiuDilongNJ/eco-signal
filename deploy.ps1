@@ -135,7 +135,10 @@ if ($ForceUnlock -and (Test-Path $lockDir)) {
 try {
     New-Item -ItemType Directory -Path $lockDir -ErrorAction Stop | Out-Null
 } catch {
-    throw "Another deployment may be running. Inspect $lockDir\owner, then use -ForceUnlock only for a stale lock."
+    if (Test-Path -LiteralPath $lockDir -PathType Container) {
+        throw "Another deployment may be running. Inspect $lockDir\owner, then use -ForceUnlock only for a stale lock."
+    }
+    throw "ERROR: Failed to create deployment lock directory '$lockDir': $($_.Exception.Message)`nCheck permissions and ownership of '$stateDir'."
 }
 Set-Content -LiteralPath (Join-Path $lockDir 'owner') -Value "pid=$PID`nhost=$env:COMPUTERNAME`nstarted_at=$([DateTime]::UtcNow.ToString('o'))" -NoNewline
 
