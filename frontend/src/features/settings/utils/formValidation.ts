@@ -120,12 +120,6 @@ export function validateFederationUrl(value: string, label: string): string | nu
     return validateOptionalHttpUrl(value, label)
 }
 
-export function validateRequiredFederationUrl(value: string, label: string): string | null {
-    const trimmed = value.trim()
-    if (!trimmed) return `${label} is required`
-    return validateOptionalHttpUrl(trimmed, label)
-}
-
 export function validateOptionalCoord(value: string, label: string): string | null {
     const trimmed = value.trim()
     if (!trimmed) return null

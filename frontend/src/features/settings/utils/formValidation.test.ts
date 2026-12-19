@@ -7,7 +7,6 @@ import {
     validateCustomScientificName,
     validateOptionalOrcid,
     validateRequiredCoordRange,
-    validateRequiredFederationUrl,
 } from "./formValidation"
 
 describe("taxon hierarchy validation", () => {
@@ -92,18 +91,6 @@ describe("optional ORCID validation", () => {
         await expect(validate({}, "")).resolves.toBeUndefined()
         await expect(validate({}, "0000-0002-1825-0097")).resolves.toBeUndefined()
         await expect(validate({}, "bad")).rejects.toThrow("Enter a valid ORCID")
-    })
-})
-
-describe("required federation URL validation", () => {
-    it("rejects empty values", () => {
-        expect(validateRequiredFederationUrl("", "App URL")).toBe("App URL is required")
-        expect(validateRequiredFederationUrl("   ", "App URL")).toBe("App URL is required")
-    })
-
-    it("accepts HTTP(S) URLs and rejects other schemes", () => {
-        expect(validateRequiredFederationUrl(" https://node.example ", "App URL")).toBeNull()
-        expect(validateRequiredFederationUrl("file:///tmp/node", "App URL")).toBe("App URL must be a valid URL")
     })
 })
 

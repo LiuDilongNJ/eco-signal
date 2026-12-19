@@ -13,6 +13,7 @@ from app.workers.tasks.maintenance import (
     cleanup_expired_chunks,
     cleanup_expired_offline_imports,
     startup_sync_network_nodes,
+    sync_network_nodes,
 )
 
 
@@ -75,6 +76,12 @@ class TestMaintenanceTasks:
         # Assert on the mock instance method instead of the class patch
         mock_batch_2.rmdir.assert_called_once()
         mock_batch_1.rmdir.assert_not_called()
+
+    @patch("app.services.network_service.sync_from_host")
+    async def test_daily_network_sync_skips_previous_address(self, mock_sync):
+        mock_sync.return_value = MagicMock(synced=1, message="ok")
+        assert await sync_network_nodes(ctx={}) == {"synced": 1, "message": "ok"}
+        assert mock_sync.call_args.kwargs == {"hide_previous": False}
 
     @patch("app.services.network_service.sync_from_host")
     @patch("app.workers.tasks.maintenance.logger")

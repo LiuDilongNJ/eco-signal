@@ -1,12 +1,11 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import field_serializer, field_validator
+from pydantic import ConfigDict, field_serializer, field_validator
 from sqlmodel import SQLModel
 
-from app.utils import validate_optional_http_url, validate_required_http_url
-
 from app.schemas.coordinates import Latitude, Longitude
+from app.utils import validate_optional_http_url, validate_required_http_url
 
 
 class NodeStats(SQLModel):
@@ -58,15 +57,16 @@ class NetworkSettingsSaveResponse(NetworkSettings):
 
 
 class NetworkSettingsUpdate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
     server_name: str | None = None
-    app_url: str | None = None
     host_url: str | None = None
     latitude: Latitude | None = None
     longitude: Longitude | None = None
     shared: bool | None = None
     federation_secret: str | None = None
 
-    @field_validator("app_url", "host_url")
+    @field_validator("host_url")
     @classmethod
     def validate_urls(cls, value: str | None) -> str | None:
         return validate_optional_http_url(value)

@@ -94,7 +94,7 @@ Settings 区域包含个人资料和偏好、传感器记录、记录器、麦�
 
 | 配置项 | 含义与作用 |
 | --- | --- |
-| `App URL` | **本实例**对外访问的基础地址，不含尾部路径或 `/api`（例如 `https://node-a.example.org`）。它是本节点在联邦中的唯一标识，也是网络地图跳转的链接地址。 |
+| `App URL` | 只读。由部署配置中的 `DOMAIN`、`ENABLE_HTTPS` 和 `FRONTEND_PORT` 自动生成，用于标识节点和打开地图链接。默认端口省略。 |
 | `Host URL` | **中心 HUB 实例**的基础地址，不含 `/api`（例如 `https://hub.example.org`）。若本实例**本身就是 HUB**，请留空（或与 `App URL` 相同）；填写其他实例的地址则表示本实例作为**子节点**向该 HUB 上报。 |
 | `Public`（后端字段 `shared`） | 控制本节点是否出现在网络地图和 `GET /api/v1/network-nodes` 公开列表中。开启时必须填写 `Latitude` 和 `Longitude`。仅共享服务器名称、`App URL`、经纬度和汇总数量（用户、项目、集合、音频、照片、视频、标注、站点），不会共享媒体文件、标注或用户账号。关闭后，本节点会在本机与 HUB 上标记为隐藏（`shared = false`，HUB 保留记录但不再公开），而子节点自身的地图仍会显示其他公开联邦节点。 |
 
@@ -106,15 +106,9 @@ Settings 区域包含个人资料和偏好、传感器记录、记录器、麦�
 
 ### 节点注册、移除传播与同步时机
 
-- **子节点保存设置**：会先在本地立即落库，随后向 `<Host URL>/api/v1/network-nodes` 发送 `POST` 注册请求。成功后，HUB 会写入/更新该节点并返回最新公开节点列表，子节点地图随之刷新。若注册失败（如端口被拦截、超时、TLS 异常或 HTTP 401 签名校验失败），本地配置仍会保存，但 **Settings > Server** 页面会直接弹出错误提示并显示持久警告横幅。
-- **关闭 `Public` 移除节点**：保存后本机与 HUB 会立即隐藏该节点（HUB 将其 `shared` 置为 `false`，在 HUB 地图上立即消失，但保留数据库记录）。
-- **其他子节点何时看到变化**：HUB **不会**向其他子节点主动推送变更。其他子节点通过 `GET <Host URL>/api/v1/network-nodes` 拉取最新列表时才会同步到新增、修改或移除：
-  - **每天 02:00 UTC 定时同步**（由 interactive worker 执行）；
-  - **worker 启动时**自动同步一次；
-  - 管理员在 **Settings > Server** 点击 **Sync now**（调用 `POST /api/v1/network-node-sync-jobs`）**手动触发同步**；或
-  - 该子节点管理员保存一次 **Settings > Server**。
+保存设置、启动 interactive worker、每日 02:00 UTC 定时同步，以及管理员点击 **Sync now**（`POST /api/v1/network-node-sync-jobs`）都会触发注册。**Sync now** 使用已保存的配置，不提交表单中尚未保存的修改。
 
-  因此，下线或更新某个节点后，若未手动同步或重启 worker，其余子节点最长可能需要 **24 小时**才会看到变化。管理员也可通过 `DELETE /api/v1/network-nodes/{node_id}` 删除本机缓存中的陈旧远程节点记录（不可删除本地节点）。
+子节点向 HUB 发送 `POST /api/v1/network-nodes`，使用响应中的公开节点列表刷新地图。关闭 `Public` 并保存后，HUB 收到 `shared=false` 即隐藏该节点。注册失败时本地保留设置，页面显示错误，下次同步重试。HUB 不主动推送，其他子节点在下次成功同步后看到变化。
 
 ### `Federation secret` 与轮换影响
 
@@ -122,18 +116,15 @@ Settings 区域包含个人资料和偏好、传感器记录、记录器、麦�
 - 子节点注册请求（`POST /api/v1/network-nodes`）会通过请求头 `X-Federation-Timestamp` 和 `X-Federation-Signature` 发送 `HMAC-SHA256(secret, "{timestamp}:{app_url}")` 签名，密钥本身不会在网络中传输。时间戳须在 HUB 服务器时间的 **±5 分钟（300 秒）**内，请保持各节点时钟已通过 NTP 同步。
 - 若 HUB 未配置密钥，则会带警告地放行未签名注册请求（生产环境建议务必配置密钥）。公开的 `GET /api/v1/network-nodes` 拉取同步不校验密钥。
 - 同一个联邦密钥还用于离线集合包的签名与验签。
-- **轮换密钥的影响**：在 HUB 点击 **Generate new secret**（`POST /api/v1/network-secret-rotations`）后，旧密钥会立即失效。已注册节点仍留在 HUB 列表中，每日 `GET` 同步也不会中断；但子节点使用旧密钥发起的后续注册、资料更新或关闭 `Public` 等 `POST` 请求都会返回 **HTTP 401**，直到为该子节点同步更新新密钥并保存。使用旧密钥导出的离线集合包，在切换新密钥后也会验签失败，除非提供旧密钥或重新导出。
+- 在 HUB 点击 **Generate new secret** 后，旧密钥立即失效。子节点使用旧密钥注册会收到 **HTTP 401**。常规同步仍会尝试读取公开列表，但不会将注册标记为成功。请在各子节点更新密钥并保存。切换前导出的离线集合包需要原密钥验签或重新导出。
 
 ### 修改 `App URL` 的影响
 
-- 本机与 HUB 均以 `app_url` 作为节点唯一标识。
-- 在子节点本机修改 `App URL` 会直接更新本地节点记录。
-- 但在 HUB 侧，由于注册接口按 `app_url` 执行 upsert，直接修改子节点的 `App URL` 会在 HUB 上**创建第二条新节点记录**，旧 `App URL` 记录会继续残留，导致地图和节点列表出现重复条目。
-- 推荐的 `App URL` 变更步骤：
-  1. 在仍保留旧 `App URL` 时，先关闭 **Public** 并保存，使旧记录在 HUB 上隐藏（或由 HUB 管理员调用 `DELETE /api/v1/network-nodes/{node_id}` 删除旧记录）；
-  2. 将 `App URL` 修改为新地址，按需重新开启 **Public** 并保存；
-  3. 其余子节点将在下次 02:00 UTC 定时同步或手动同步后清除旧条目。
-- 若修改 **HUB 自身**的 `App URL`，需要同步更新所有子节点上的 `Host URL`。
+修改部署配置后，使用相同的配置重新部署 backend 和 worker。检查 **Settings > Server** 中的只读地址是否与用户实际访问的地址一致，尤其是在外部网关终止 HTTPS 时。
+
+- 保存设置、启动 worker 或点击 **Sync now** 时，如果发现地址变更，子节点会向原 HUB 发送一次带旧地址的 `shared=false` 请求。无论结果如何，系统都不提示隐藏结果，直接更新本地地址并按当前 `Public` 设置注册新地址。
+- 每日定时任务只注册当前地址，不尝试隐藏旧地址。新地址注册失败仍会报告错误。若旧地址未能隐藏，原 HUB 的公开列表可能仍有旧记录，管理员可在原 HUB 删除该记录。
+- HUB 自身变更地址时，仍需在每个子节点更新 `Host URL`。
 
 ## 使用批量数据导入
 

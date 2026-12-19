@@ -27,11 +27,13 @@ class NetworkRepository:
         )
         return list(session.exec(stmt).all())
 
-    def get_local_node(self, session: Session) -> NetworkNode | None:
-        """Return the local instance row when it exists."""
-        return session.exec(
-            select(NetworkNode).where(NetworkNode.is_local == True)  # noqa: E712
-        ).first()
+    def get_local_node(
+        self, session: Session, *, for_update: bool = False
+    ) -> NetworkNode | None:
+        stmt = select(NetworkNode).where(NetworkNode.is_local == True)  # noqa: E712
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return session.exec(stmt).first()
 
     def get_by_url(self, session: Session, app_url: str) -> NetworkNode | None:
         """Look up a node by its canonical app_url."""
@@ -43,6 +45,15 @@ class NetworkRepository:
         return session.get(NetworkNode, node_id)
 
     # Writes
+
+    def move_local_node(self, session: Session, local: NetworkNode, app_url: str) -> None:
+        # A prior sync may have cached the new address as a peer.
+        cached = self.get_by_url(session, app_url)
+        if cached:
+            session.delete(cached)
+            session.flush()
+        local.app_url = app_url
+        session.flush()
 
     def upsert(
         self,
@@ -98,8 +109,7 @@ class NetworkRepository:
             node.last_synced_at = now
 
         session.add(node)
-        session.commit()
-        session.refresh(node)
+        session.flush()
         return node
 
     def delete_remote_nodes(self, session: Session) -> int:
@@ -110,7 +120,6 @@ class NetworkRepository:
         result = session.exec(
             delete(NetworkNode).where(NetworkNode.is_local == False)  # noqa: E712
         )
-        session.commit()
         return result.rowcount  # type: ignore[attr-defined]
 
     def delete_by_id(self, session: Session, node_id: int) -> NetworkNode | None:

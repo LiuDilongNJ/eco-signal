@@ -6,7 +6,7 @@ import time
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, select
 
 from app.core.config import settings
 from app.models.network import NetworkNode
@@ -32,8 +32,7 @@ def test_get_nodes_returns_shared_local_row_after_settings_save(
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Local Test Node",
-            app_url="https://local.example",
-            host_url="https://local.example",
+            host_url="",
             latitude=10.123,
             longitude=20.456,
             shared=True,
@@ -50,19 +49,22 @@ def test_get_nodes_returns_shared_local_row_after_settings_save(
 
     local = local_nodes[0]
     assert local["name"] == "Local Test Node"
-    assert local["app_url"] == "https://local.example"
+    assert local["app_url"] == settings.public_origin
     assert local["latitude"] == 10.123
     assert local["longitude"] == 20.456
     assert local["shared"] is True
 
 
 def test_network_urls_are_validated_and_private_http_is_supported(
-    client: TestClient, superuser_token_headers: dict[str, str]
+    client: TestClient, superuser_token_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(settings, "DOMAIN", "192.168.1.20")
+    monkeypatch.setattr(settings, "ENABLE_HTTPS", False)
+    monkeypatch.setattr(settings, "FRONTEND_PORT", 8080)
     invalid_settings = client.put(
         f"{settings.API_V1_STR}/network-settings",
         headers=superuser_token_headers,
-        json={"app_url": "file:///tmp/app", "host_url": "https://host.example"},
+        json={"server_name": "Node", "host_url": "file:///tmp/host"},
     )
     assert invalid_settings.status_code == 422
 
@@ -77,7 +79,6 @@ def test_network_urls_are_validated_and_private_http_is_supported(
         headers=superuser_token_headers,
         json={
             "server_name": "Private Node",
-            "app_url": "  http://192.168.1.20:8080  ",
             "host_url": "",
         },
     )
@@ -232,8 +233,7 @@ def test_admin_settings_and_sync_endpoints(
         headers=superuser_token_headers,
         json={
             "server_name": "Admin Updated Node",
-            "app_url": "https://local-admin.example",
-            "host_url": "https://local-admin.example",
+            "host_url": "",
             "latitude": 30.0,
             "longitude": 120.0,
             "shared": True,
@@ -261,17 +261,17 @@ def test_admin_settings_and_sync_endpoints(
 @pytest.mark.parametrize(
     "payload",
     [
-        {"server_name": "Only Name"},
-        {"app_url": "https://only-url.example"},
-        {"server_name": "", "app_url": ""},
+        {},
+        {"server_name": "  "},
+        {"server_name": ""},
     ],
 )
-def test_initial_network_settings_require_server_name_and_app_url(
+def test_initial_network_settings_require_server_name(
     client: TestClient,
     superuser_token_headers: dict[str, str],
     payload: dict[str, str],
 ) -> None:
-    """Initial local node creation requires both identity fields."""
+    """Initial local node creation requires a non-empty server name."""
     response = client.put(
         f"{settings.API_V1_STR}/network-settings",
         headers=superuser_token_headers,
@@ -291,14 +291,14 @@ def test_initial_network_settings_create_local_node_with_identity_fields(
     response = client.put(
         f"{settings.API_V1_STR}/network-settings",
         headers=superuser_token_headers,
-        json={"server_name": "Initial Node", "app_url": "https://initial.example"},
+        json={"server_name": "Initial Node"},
     )
 
     assert response.status_code == 200
     node = db.exec(select(NetworkNode).where(NetworkNode.is_local == True)).first()  # noqa: E712
     assert node is not None
     assert node.name == "Initial Node"
-    assert node.app_url == "https://initial.example"
+    assert node.app_url == settings.public_origin
 
 
 def test_existing_local_node_allows_partial_server_name_update(
@@ -310,7 +310,7 @@ def test_existing_local_node_allows_partial_server_name_update(
     network_service.update_network_settings(
         db,
         network_service.NetworkSettingsUpdate(
-            server_name="Before Update", app_url="https://partial.example"
+            server_name="Before Update"
         ),
     )
 
@@ -323,7 +323,7 @@ def test_existing_local_node_allows_partial_server_name_update(
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["server_name"] == "After Update"
-    assert data["app_url"] == "https://partial.example"
+    assert data["app_url"] == settings.public_origin
 
 
 @pytest.mark.parametrize(
@@ -367,8 +367,7 @@ def test_update_network_settings_accepts_coordinate_boundaries(
         headers=superuser_token_headers,
         json={
             "server_name": "Boundary Node",
-            "app_url": f"https://local-boundary-{latitude}.example",
-            "host_url": f"https://local-boundary-{latitude}.example",
+            "host_url": "",
             "longitude": longitude,
             "latitude": latitude,
         },
@@ -398,7 +397,6 @@ def test_public_network_settings_require_both_coordinates(
         headers=superuser_token_headers,
         json={
             "server_name": "Public Node",
-            "app_url": "https://public-node.example",
             **payload,
         },
     )
@@ -417,7 +415,6 @@ def test_public_network_settings_reject_coordinate_removal(
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Public Node",
-            app_url="https://public-node.example",
             latitude=30.0,
             longitude=120.0,
             shared=True,
@@ -482,8 +479,7 @@ def test_get_nodes_hides_local_node_when_shared_disabled(client: TestClient, db:
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Private Local Node",
-            app_url="https://private-local.example",
-            host_url="https://private-local.example",
+            host_url="",
             shared=False,
         ),
     )
@@ -561,7 +557,6 @@ def test_update_network_settings_reports_registration_status_variants(
         headers=superuser_token_headers,
         json={
             "server_name": "Hub Route Node",
-            "app_url": "https://hub-route.example",
             "host_url": "",
             "shared": False,
         },
@@ -582,7 +577,6 @@ def test_update_network_settings_reports_registration_status_variants(
         headers=superuser_token_headers,
         json={
             "server_name": "Child Route Ok",
-            "app_url": "https://child-route.example",
             "host_url": "https://hub-route.example",
             "latitude": 12.0,
             "longitude": 34.0,
@@ -626,19 +620,12 @@ def test_manual_sync_reports_hub_failure_details(
     superuser_token_headers: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    network_service.update_network_settings(
-        db,
-        network_service.NetworkSettingsUpdate(
-            server_name="Child Sync Route",
-            app_url="https://child-sync-route.example",
-            host_url="https://hub-sync-route.example",
-        ),
-    )
-
-    request = httpx.Request("GET", "https://hub-sync-route.example/api/v1/network-nodes")
+    db.add(NetworkNode(name="Child", is_local=True, app_url=settings.public_origin))
+    _upsert_setting(db, "network_host_url", "https://hub-sync-route.example")
+    request = httpx.Request("POST", "https://hub-sync-route.example/api/v1/network-nodes")
     monkeypatch.setattr(
         network_service.httpx,
-        "get",
+        "post",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             httpx.ConnectError("connection refused", request=request)
         ),
@@ -655,3 +642,99 @@ def test_manual_sync_reports_hub_failure_details(
     assert body["data"]["ok"] is False
     assert body["data"]["synced"] == 0
     assert "unreachable" in body["data"]["message"]
+
+
+def test_settings_reject_manual_app_url(
+    client: TestClient, superuser_token_headers: dict[str, str]
+) -> None:
+    response = client.put(
+        f"{settings.API_V1_STR}/network-settings",
+        headers=superuser_token_headers,
+        json={"server_name": "Child", "app_url": "https://other.example"},
+    )
+    assert response.status_code == 422
+
+
+def test_manual_sync_moves_child_and_refreshes_map(
+    client: TestClient, db: Session, superuser_token_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "DOMAIN", "new.example")
+    monkeypatch.setattr(settings, "ENABLE_HTTPS", True)
+    monkeypatch.setattr(settings, "FRONTEND_PORT", 443)
+    old = NetworkNode(
+        name="Child", is_local=True, app_url="https://old.example",
+        shared=True, latitude=1, longitude=2,
+    )
+    db.add(old)
+    _upsert_setting(db, "network_host_url", "https://hub.example")
+    node_id = old.node_id
+    calls = []
+
+    def post(url, *, json, **_kwargs):
+        calls.append((url, json["app_url"], json["shared"]))
+        nodes = [{"app_url": "https://peer.example", "name": "Peer"}]
+        if json["shared"]:
+            nodes.append(json)
+        return httpx.Response(200, json={"code": 0, "data": nodes}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(network_service.httpx, "post", post)
+    cfg = client.get(f"{settings.API_V1_STR}/network-settings", headers=superuser_token_headers)
+    assert cfg.json()["data"]["app_url"] == "https://new.example"
+    assert old.app_url == "https://old.example"
+    response = client.post(f"{settings.API_V1_STR}/network-node-sync-jobs", headers=superuser_token_headers)
+    assert response.json()["data"] == {"ok": True, "synced": 1, "message": "ok"}
+    endpoint = "https://hub.example/api/v1/network-nodes"
+    assert calls == [(endpoint, "https://old.example", False), (endpoint, "https://new.example", True)]
+    assert db.get(NetworkNode, node_id).app_url == "https://new.example"
+    nodes = client.get(f"{settings.API_V1_STR}/network-nodes").json()["data"]
+    assert {node["app_url"] for node in nodes} == {"https://new.example", "https://peer.example"}
+
+
+def test_hub_rejects_registration_using_its_own_address(client: TestClient) -> None:
+    response = client.post(
+        f"{settings.API_V1_STR}/network-nodes",
+        json={"name": "Child", "app_url": settings.public_origin, "shared": False},
+    )
+    assert response.status_code == 409
+
+
+def test_manual_registration_requires_admin(
+    client: TestClient, normal_user_token_headers: dict[str, str]
+) -> None:
+    response = client.post(
+        f"{settings.API_V1_STR}/network-node-sync-jobs", headers=normal_user_token_headers
+    )
+    assert response.status_code == 403
+
+
+def test_move_registers_with_new_hub_even_if_previous_hub_is_unreachable(
+    client: TestClient, db: Session, superuser_token_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = NetworkNode(name="Child", is_local=True, app_url="https://old.example")
+    db.add(old)
+    _upsert_setting(db, "network_host_url", "https://hub.example")
+    urls = []
+
+    def post(url, **_kwargs):
+        urls.append(url)
+        if len(urls) == 1:
+            raise httpx.ReadTimeout("down")
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(network_service.httpx, "post", post)
+    response = client.put(
+        f"{settings.API_V1_STR}/network-settings",
+        headers=superuser_token_headers,
+        json={"host_url": "https://next-hub.example"},
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["registration"] == {"status": "succeeded", "error": None}
+    assert "old.example" not in response.text
+    assert urls == [
+        "https://hub.example/api/v1/network-nodes",
+        "https://next-hub.example/api/v1/network-nodes",
+    ]
+    assert network_service.get_network_settings(db).host_url == "https://next-hub.example"
+    assert old.app_url == settings.public_origin

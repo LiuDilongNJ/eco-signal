@@ -64,6 +64,18 @@ describe("FederationSettingsTab", () => {
         getSettings.mockResolvedValue({ code: 0, message: "success", data: baseSettings })
     })
 
+    it("displays the deployment address as read-only and omits it from saves", async () => {
+        updateSettings.mockResolvedValueOnce({ code: 0, data: baseSettings })
+        render(<FederationSettingsTab />)
+        const address = await screen.findByDisplayValue(baseSettings.app_url)
+        expect(address).toHaveAttribute("readonly")
+        expect(address).not.toHaveAttribute("aria-required")
+        fireEvent.click(screen.getByRole("button", { name: "Save" }))
+        await waitFor(() => expect(updateSettings).toHaveBeenCalledOnce())
+        const { app_url: _address, ...editable } = baseSettings
+        expect(updateSettings).toHaveBeenCalledWith(editable)
+    })
+
     it("explains child registration on Save focus", async () => {
         render(<FederationSettingsTab />)
         await screen.findByDisplayValue(baseSettings.host_url)
@@ -85,7 +97,7 @@ describe("FederationSettingsTab", () => {
         render(<FederationSettingsTab />)
         fireEvent.mouseEnter(await screen.findByRole("button", { name: "Sync now" }))
         expect(await screen.findByRole("tooltip", {}, { timeout: 2500 })).toHaveTextContent(
-            "Refresh the map with the latest public node list from the hub without saving changes.",
+            "Register this node with the hub and refresh the map using saved settings. Unsaved edits are ignored.",
         )
         expect(syncNodes).not.toHaveBeenCalled()
         expect(updateSettings).not.toHaveBeenCalled()

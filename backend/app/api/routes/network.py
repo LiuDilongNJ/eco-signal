@@ -74,10 +74,10 @@ def register_node(
     ),
 ) -> Any:
     """
-    子节点保存设置时调用此接口，向本实例（HOST）上报自身信息。
+    子节点保存设置或同步时调用此接口，向本实例（HOST）上报自身信息。
     HOST 会把子节点 upsert 到 network_node 表，并按 shared 字段控制是否对外公开。
 
-    Called by a child node when it saves its settings.
+    Called by a child node when it saves settings or synchronizes.
     The HOST upserts the child row in network_node and uses the shared flag to
     control whether it appears in the public node list.
 
@@ -129,14 +129,13 @@ def update_settings(
     session: SessionDep, data: NetworkSettingsUpdate, _admin: ActiveAdmin
 ) -> Any:
     """
-    更新网络配置。首次初始化本实例节点时，server_name 和 app_url 必填；
+    更新网络配置。首次初始化时必须提供 server_name，app_url 从部署配置自动获取且只读。
     节点创建后支持部分更新，并（若已配置 host_url）向 HOST 同步注册/隐藏状态。
-    本地配置会立即保存，响应中的 registration 字段会返回向 HOST 注册的结果
+    响应中的 registration 字段会返回向 HOST 注册的结果
     （skipped / succeeded / failed）。
 
-    Update federation settings. server_name and app_url are required when the
-    local node is initialized; partial updates are supported afterward. Local
-    settings are persisted immediately, and the response registration field
+    The first save requires server_name. The deployment supplies the read-only
+    app_url. Subsequent saves support partial updates. The registration field
     reports whether syncing with HOST was skipped, succeeded, or failed.
 
     仅管理员可访问。 / Admin only.
@@ -157,10 +156,10 @@ def update_settings(
 )
 def sync_nodes(session: SessionDep, _admin: ActiveAdmin) -> Any:
     """
-    手动触发从 HOST 同步节点列表（子节点使用）。
+    使用已保存的配置注册子节点并同步节点列表，不保存表单修改。
     若本实例是 HOST（未配置 host_url），直接返回成功（无操作）；
-    若向 HOST 拉取失败，返回 ok=false 与错误详情。
-    Manually trigger a sync of the node list from HOST (child node use).
+    若注册或同步失败，返回 ok=false 与错误详情。
+    Register the child with its saved settings and refresh the node list.
     If this instance is the HOST (no host_url), returns api_success immediately;
     when reaching HOST fails, returns ok=false with diagnostic details.
 

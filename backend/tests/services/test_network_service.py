@@ -6,6 +6,7 @@ import httpx
 import pytest
 from sqlmodel import Session, select
 
+from app.core.config import settings
 from app.models.network import NetworkNode
 from app.models.system import Setting
 from app.services import network_service
@@ -94,21 +95,23 @@ def test_verify_federation_request_rejects_invalid_timestamp(db: Session) -> Non
     assert ok is False
 
 
-def test_get_network_settings_warns_and_returns_defaults_without_local_node(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    warnings: list[str] = []
+@pytest.fixture(autouse=True)
+def deployment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "DOMAIN", "child.example")
+    monkeypatch.setattr(settings, "ENABLE_HTTPS", True)
+    monkeypatch.setattr(settings, "FRONTEND_PORT", 443)
     monkeypatch.setattr(
-        network_service.logger,
-        "warning",
-        lambda message, *_args: warnings.append(message),
+        network_service.httpx,
+        "post",
+        lambda url, **_kwargs: httpx.Response(200, json={"data": []}, request=httpx.Request("POST", url)),
     )
 
-    result = network_service.get_network_settings(db)
 
-    assert result.app_url == ""
+def test_get_network_settings_uses_deployment_before_initialization(db: Session) -> None:
+    result = network_service.get_network_settings(db)
+    assert result.app_url == "https://child.example"
     assert result.server_name == ""
-    assert any("no local network_node row" in message for message in warnings)
+    assert network_service.network_repository.get_local_node(db) is None
 
 
 def test_update_network_settings_explicit_null_clears_coordinate_and_omission_preserves_other_values(
@@ -118,8 +121,7 @@ def test_update_network_settings_explicit_null_clears_coordinate_and_omission_pr
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Settings node",
-            app_url="https://settings-node.example",
-            host_url="https://settings-node.example",
+            host_url="https://child.example",
             latitude=10.5,
             longitude=20.5,
             federation_secret="secret-to-clear",
@@ -137,20 +139,19 @@ def test_update_network_settings_explicit_null_clears_coordinate_and_omission_pr
     assert result.federation_secret == ""
 
 def test_get_public_nodes_uses_local_stats_when_local_row_exists(db: Session) -> None:
-    _upsert_setting(db, "network_host_url", "https://local-existing.example")
+    _upsert_setting(db, "network_host_url", "https://child.example")
     network_service.update_network_settings(
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Local Existing",
-            app_url="https://local-existing.example",
-            host_url="https://local-existing.example",
+            host_url="https://child.example",
             latitude=30.0,
             longitude=120.0,
             shared=True,
         ),
     )
     result = network_service.get_public_nodes(db)
-    assert any(n.is_local and n.app_url == "https://local-existing.example" for n in result)
+    assert any(n.is_local and n.app_url == "https://child.example" for n in result)
 
 
 def test_sync_from_host_returns_early_for_host_mode(db: Session) -> None:
@@ -158,8 +159,7 @@ def test_sync_from_host_returns_early_for_host_mode(db: Session) -> None:
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Host Self",
-            app_url="https://host-self.example",
-            host_url="https://host-self.example",
+            host_url="https://child.example",
         ),
     )
     result = network_service.sync_from_host(db)
@@ -171,7 +171,6 @@ def test_sync_from_host_handles_unreachable_host(monkeypatch: pytest.MonkeyPatch
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Unreachable Child",
-            app_url="https://child-unreachable.example",
             host_url="https://host-unreachable.example",
         ),
     )
@@ -179,7 +178,7 @@ def test_sync_from_host_handles_unreachable_host(monkeypatch: pytest.MonkeyPatch
     def _boom(*_args, **_kwargs):
         raise RuntimeError("down")
 
-    monkeypatch.setattr(network_service.httpx, "get", _boom)
+    monkeypatch.setattr(network_service.httpx, "post", _boom)
     result = network_service.sync_from_host(db)
     assert result.synced == 0
     assert "unreachable" in result.message
@@ -190,7 +189,6 @@ def test_sync_from_host_success(monkeypatch: pytest.MonkeyPatch, db: Session) ->
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Sync Child",
-            app_url="https://child-sync.example",
             host_url="https://host-sync.example",
         ),
     )
@@ -211,7 +209,7 @@ def test_sync_from_host_success(monkeypatch: pytest.MonkeyPatch, db: Session) ->
         def json(self):
             return {
                 "data": [
-                    {"app_url": "https://child-sync.example", "name": "Self"},
+                    {"app_url": "https://child.example", "name": "Self"},
                     {
                         "app_url": "https://new-remote.example",
                         "name": "New Remote",
@@ -220,7 +218,7 @@ def test_sync_from_host_success(monkeypatch: pytest.MonkeyPatch, db: Session) ->
                 ]
             }
 
-    monkeypatch.setattr(network_service.httpx, "get", lambda *args, **kwargs: _Resp())
+    monkeypatch.setattr(network_service.httpx, "post", lambda *args, **kwargs: _Resp())
     result = network_service.sync_from_host(db)
     assert result.synced == 1
     assert db.exec(
@@ -338,7 +336,6 @@ def test_get_public_nodes_hides_local_node_when_not_shared(db: Session) -> None:
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Private Local",
-            app_url="https://private-local.example",
             host_url="https://private-local.example",
             shared=False,
         ),
@@ -385,7 +382,6 @@ def test_update_network_settings_syncs_hidden_registration_when_shared_switched_
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Child Shared",
-            app_url="https://child-shared.example",
             host_url="https://host-shared.example",
             latitude=30.0,
             longitude=120.0,
@@ -395,7 +391,7 @@ def test_update_network_settings_syncs_hidden_registration_when_shared_switched_
 
     calls: list[bool] = []
 
-    def _fake_register(_session: Session, cfg=None):
+    def _fake_register(_session: Session, cfg=None, **_kwargs):
         calls.append(cfg.shared)
         return network_service.SyncResult(synced=0, message="ok")
 
@@ -536,8 +532,7 @@ def test_update_network_settings_returns_skipped_for_hub_with_trailing_slash(
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Hub Node",
-            app_url="https://hub-slash.example",
-            host_url="https://hub-slash.example/",
+            host_url="https://child.example/",
         ),
     )
 
@@ -551,7 +546,7 @@ def test_update_network_settings_persists_locally_when_registration_fails(
     monkeypatch.setattr(
         network_service,
         "register_to_host",
-        lambda _session, _cfg=None: network_service.SyncResult(
+        lambda _session, _cfg=None, **_kwargs: network_service.SyncResult(
             synced=0,
             message="Hub unreachable at https://down-hub.example/api/v1/network-nodes: refused",
             ok=False,
@@ -562,7 +557,6 @@ def test_update_network_settings_persists_locally_when_registration_fails(
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Child Local Saved",
-            app_url="https://child-local-saved.example",
             host_url="https://down-hub.example",
             latitude=31.2,
             longitude=121.4,
@@ -587,7 +581,6 @@ def test_sync_from_host_skips_local_node_with_trailing_slash(
         db,
         network_service.NetworkSettingsUpdate(
             server_name="Slash Child",
-            app_url="https://child-sync-slash.example",
             host_url="https://host-sync-slash.example",
         ),
     )
@@ -599,19 +592,164 @@ def test_sync_from_host_skips_local_node_with_trailing_slash(
         def json(self):
             return {
                 "data": [
-                    {"app_url": "https://child-sync-slash.example/", "name": "Self With Slash"},
+                    {"app_url": "https://child.example/", "name": "Self With Slash"},
                     {"app_url": "https://peer-sync-slash.example", "name": "Peer Node"},
                 ]
             }
 
-    monkeypatch.setattr(network_service.httpx, "get", lambda *_args, **_kwargs: _Resp())
+    monkeypatch.setattr(network_service.httpx, "post", lambda *_args, **_kwargs: _Resp())
     result = network_service.sync_from_host(db)
 
     assert result.ok is True
     assert result.synced == 1
     assert db.exec(
-        select(NetworkNode).where(NetworkNode.app_url == "https://child-sync-slash.example/")
+        select(NetworkNode).where(NetworkNode.app_url == "https://child.example/")
     ).first() is None
     assert db.exec(
         select(NetworkNode).where(NetworkNode.app_url == "https://peer-sync-slash.example")
     ).first() is not None
+
+
+@pytest.fixture
+def moved_child(db: Session) -> NetworkNode:
+    local = NetworkNode(
+        name="Child", is_local=True, app_url="https://old.example",
+        shared=True, latitude=1, longitude=2,
+    )
+    db.add(local)
+    _upsert_setting(db, "network_host_url", "https://hub.example")
+    _upsert_setting(db, "network_federation_secret", "test-key")
+    return local
+
+
+def test_move_silently_skips_failed_hide_and_never_retries_it(
+    db: Session, moved_child: NetworkNode, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def post(url, *, json, headers, **_kwargs):
+        calls.append((json["app_url"], json["shared"]))
+        assert headers["X-Federation-Signature"] == network_service._compute_signature(
+            "test-key", headers["X-Federation-Timestamp"], json["app_url"]
+        )
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(network_service.httpx, "post", post)
+    result = network_service.update_network_settings(
+        db, network_service.NetworkSettingsUpdate(server_name="Updated")
+    )
+    assert result.registration.status == "succeeded"
+    assert result.registration.error is None
+    assert result.app_url == settings.public_origin
+    assert moved_child.name == "Updated"
+    assert moved_child.app_url == settings.public_origin
+    assert calls == [("https://old.example", False), (settings.public_origin, True)]
+    assert network_service.sync_from_host(db).ok
+    assert network_service.sync_from_host(db, hide_previous=False).ok
+    assert calls[2:] == [(settings.public_origin, True)] * 2
+
+
+def test_move_retries_only_new_address_after_registration_failure(
+    db: Session, moved_child: NetworkNode, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+    db.add(NetworkNode(name="Peer", app_url="https://peer.example"))
+    db.commit()
+
+    def post(url, *, json, **_kwargs):
+        calls.append((json["app_url"], json["shared"]))
+        if len(calls) == 2:
+            raise httpx.ConnectError("down")
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(network_service.httpx, "post", post)
+    assert not network_service.sync_from_host(db).ok
+    assert moved_child.app_url == settings.public_origin
+    assert network_service.network_repository.get_by_url(db, "https://peer.example")
+    assert network_service.sync_from_host(db).ok
+    assert calls == [
+        ("https://old.example", False),
+        (settings.public_origin, True),
+        (settings.public_origin, True),
+    ]
+
+
+@pytest.mark.parametrize("status", [200, 401, 503])
+def test_move_ignores_hide_response(
+    db: Session, moved_child: NetworkNode, monkeypatch: pytest.MonkeyPatch, status: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    calls = []
+
+    def post(url, *, json, **_kwargs):
+        calls.append(json["app_url"])
+        request = httpx.Request("POST", url)
+        if len(calls) == 1:
+            return httpx.Response(status, text="ignored", request=request)
+        return httpx.Response(200, json={"data": []}, request=request)
+
+    monkeypatch.setattr(network_service.httpx, "post", post)
+    result = network_service.sync_from_host(db)
+    assert result.ok and result.message == "ok"
+    assert calls == ["https://old.example", settings.public_origin]
+    assert moved_child.app_url == settings.public_origin
+    assert not [r for r in caplog.records if r.name == network_service.logger.name]
+
+
+def test_scheduled_sync_only_posts_current_address(
+    db: Session, moved_child: NetworkNode, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def post(url, *, json, **_kwargs):
+        calls.append((json["app_url"], json["shared"]))
+        return httpx.Response(200, json={"data": []}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(network_service.httpx, "post", post)
+    assert network_service.sync_from_host(db, hide_previous=False).ok
+    assert calls == [(settings.public_origin, True)]
+    assert moved_child.app_url == settings.public_origin
+
+
+def test_hub_move_preserves_its_role_and_local_row(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = NetworkNode(name="Hub", app_url="https://old.example", is_local=True)
+    db.add(local)
+    db.add(NetworkNode(name="Cached", app_url=settings.public_origin))
+    _upsert_setting(db, "network_host_url", "https://old.example/")
+    monkeypatch.setattr(network_service.httpx, "post", lambda *_a, **_kw: pytest.fail("Unexpected registration"))
+    assert network_service.sync_from_host(db).ok
+    assert local.app_url == settings.public_origin
+    assert network_service.get_network_settings(db).host_url == ""
+    assert network_service.network_repository.get_all(db) == [local]
+
+
+def test_sync_skips_unconfigured_instance(db: Session) -> None:
+    assert network_service.sync_from_host(db).ok
+    assert network_service.network_repository.get_local_node(db) is None
+
+
+def test_sync_refreshes_public_map_but_reports_rejected_registration(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db.add(NetworkNode(name="Child", is_local=True, app_url=settings.public_origin))
+    _upsert_setting(db, "network_host_url", "https://hub.example")
+    monkeypatch.setattr(
+        network_service.httpx, "post",
+        lambda url, **_kwargs: httpx.Response(401, request=httpx.Request("POST", url)),
+    )
+    monkeypatch.setattr(
+        network_service.httpx, "get",
+        lambda url, **_kwargs: httpx.Response(
+            200, json={"data": [{"app_url": "https://peer.example", "name": "Peer"}]},
+            request=httpx.Request("GET", url),
+        ),
+    )
+    result = network_service.sync_from_host(db)
+    assert not result.ok
+    assert "401" in result.message
+    assert result.synced == 1
+    assert network_service.network_repository.get_by_url(db, "https://peer.example")

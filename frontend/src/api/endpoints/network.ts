@@ -54,10 +54,9 @@ export interface SyncResult {
     ok?: boolean
 }
 
-/** PUT /v1/network-settings — 首次初始化时 server_name/app_url 必填，之后支持部分更新 */
+/** PUT /v1/network-settings — The first save requires server_name. */
 export interface NetworkSettingsUpdate {
     server_name?: string
-    app_url?: string
     host_url?: string
     latitude?: number | null
     longitude?: number | null
@@ -81,7 +80,7 @@ export const networkApi = {
         return apiClient.put<{ code: number; message: string; data: NetworkSettingsSaveResponse }>("/v1/network-settings", body)
     },
 
-    /** 手动从 HUB 同步节点列表（子节点使用）；需管理员 */
+    /** Register the saved child settings and refresh the map (admin only). */
     syncNodes() {
         return apiClient.post<{ code: number; message: string; data: SyncResult }>(
             "/v1/network-node-sync-jobs",

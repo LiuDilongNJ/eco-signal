@@ -9,20 +9,19 @@ import { useStorageMonitor } from "@/components/storage/StorageMonitor"
 import {
     renderRequiredLabel,
     validateFederationUrl,
-    validateRequiredFederationUrl,
     validateOptionalCoordRange,
     validateRequiredCoordRange,
 } from "../../utils/formValidation"
 import "../style/settings-forms.css"
 import { formatStorageBytes, storageHealthLabel } from "../../utils/storageStatus"
 
-type FederationField = "server_name" | "app_url" | "host_url" | "latStr" | "lonStr"
+type FederationField = "server_name" | "host_url" | "latStr" | "lonStr"
 
 const FEDERATION_HELP = {
     server_name:
         "Display name of this instance, shown on the network map and in the node lists of other instances.",
     app_url:
-        "Public address of this instance, without a trailing path (for example https://my-server.example.org). It identifies this node on the network, so it must match the URL users actually open. Changing it on a child node creates a new entry on the hub; turn Public off and save first to avoid leaving a duplicate.",
+        "This read-only address comes from the deployment settings and opens this instance from the network map.",
     host_url:
         "Address of the main (hub) server this instance reports to, for example https://hub.example.org. Leave empty if this instance is the hub. Do not include /index or /api.",
     latitude:
@@ -35,7 +34,7 @@ const FEDERATION_HELP = {
         "Shared password between the hub and its child instances. It signs registration requests (and offline collection bundles) and is never sent over the network. Use the same value on every instance. Generating a new secret on the hub immediately blocks child registration and update requests until they receive the new value.",
     saveChild: "Save settings, register this node with the hub, and refresh the map.",
     saveHub: "Save federation settings for this hub.",
-    sync: "Refresh the map with the latest public node list from the hub without saving changes.",
+    sync: "Register this node with the hub and refresh the map using saved settings. Unsaved edits are ignored.",
 } as const
 
 function isChildNodeConfig(appUrl: string, hostUrl: string): boolean {
@@ -122,14 +121,12 @@ export function FederationSettingsTab() {
     const validateForm = (): boolean => {
         const nextErrors: Partial<Record<FederationField, string>> = {}
         const serverNameError = form.server_name.trim() ? null : "Server name is required"
-        const appUrlError = validateRequiredFederationUrl(form.app_url, "App URL")
         const hostUrlError = validateFederationUrl(form.host_url, "Host URL")
         const validateCoord = form.shared ? validateRequiredCoordRange : validateOptionalCoordRange
         const latError = validateCoord(form.latStr, "Latitude", -90, 90)
         const lonError = validateCoord(form.lonStr, "Longitude", -180, 180)
 
         if (serverNameError) nextErrors.server_name = serverNameError
-        if (appUrlError) nextErrors.app_url = appUrlError
         if (latError) nextErrors.latStr = latError
         if (lonError) nextErrors.lonStr = lonError
 
@@ -158,7 +155,6 @@ export function FederationSettingsTab() {
             setSaving(true)
             const res = await networkApi.updateSettings({
                 server_name: form.server_name.trim(),
-                app_url: form.app_url.trim(),
                 host_url: form.host_url.trim(),
                 latitude: parseOptionalCoord(form.latStr),
                 longitude: parseOptionalCoord(form.lonStr),
@@ -344,19 +340,17 @@ export function FederationSettingsTab() {
             <div className="settings-form__field">
                 <div className="settings-form__label-row">
                     <Label className="settings-form__label" htmlFor="fed-app-url">
-                        {renderRequiredLabel("App URL")}
+                        App URL
                     </Label>
                     <FieldHelp text={FEDERATION_HELP.app_url} />
                 </div>
                 <ESInput appearance="unstyled"
                     id="fed-app-url"
-                    className={`settings-form__input${fieldErrors.app_url ? " settings-form__input--error" : ""}`}
+                    className="settings-form__input"
                     type="url"
                     value={form.app_url}
-                    aria-required="true"
-                    onChange={(e) => updateField("app_url", e.target.value)}
+                    readOnly
                 />
-                {fieldErrors.app_url ? <div className="settings-form__error">{fieldErrors.app_url}</div> : null}
             </div>
 
             <div className="settings-form__field">

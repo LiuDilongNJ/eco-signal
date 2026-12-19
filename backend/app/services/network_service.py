@@ -3,13 +3,15 @@ import hmac
 import logging
 import secrets
 import time
-from datetime import UTC, datetime
+from contextlib import suppress
 
 import httpx
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlmodel import Session
 
+from app.core.config import settings
 from app.models import (
     Annotation,
     Collection,
@@ -145,118 +147,55 @@ def rotate_federation_secret(session: Session) -> NetworkSettings:
 
 # Federation settings
 
-def get_network_settings(session: Session) -> NetworkSettings:
-    """Read federation settings from the local node row plus setting table."""
-    local_node = network_repository.get_local_node(session)
-    if local_node is None:
-        logger.warning(
-            "Federation settings have no local network_node row; returning initialization defaults"
-        )
+def _deployment_settings(session: Session, local: NetworkNode | None) -> NetworkSettings:
+    host = _read_setting(session, _KEY_HOST_URL)
+    # A hub can refer to itself by its previous URL. Keep it a hub after a move.
+    if local and local.app_url != settings.public_origin and host.rstrip("/") == local.app_url.rstrip("/"):
+        host = ""
     return NetworkSettings(
-        server_name=local_node.name if local_node else "",
-        app_url=local_node.app_url if local_node else "",
-        host_url=_read_setting(session, _KEY_HOST_URL),
-        latitude=local_node.latitude if local_node else None,
-        longitude=local_node.longitude if local_node else None,
-        shared=local_node.shared if local_node else False,
+        server_name=local.name if local else "",
+        app_url=settings.public_origin,
+        host_url=host,
+        latitude=local.latitude if local else None,
+        longitude=local.longitude if local else None,
+        shared=local.shared if local else False,
         federation_secret=_read_setting(session, _KEY_FEDERATION_SECRET),
     )
+
+
+def get_network_settings(session: Session) -> NetworkSettings:
+    return _deployment_settings(session, network_repository.get_local_node(session))
 
 
 def update_network_settings(
     session: Session, data: NetworkSettingsUpdate
 ) -> NetworkSettingsSaveResponse:
-    """
-    Persist updated federation settings, then:
-    1. Refresh the local node row with latest config + real-time stats.
-    2. If host_url is set (child node), sync the visible/hidden state to HOST.
+    local = network_repository.get_local_node(session, for_update=True)
+    current = _deployment_settings(session, local)
+    changes = data.model_dump(exclude_unset=True)
+    if changes.get("shared") is None:
+        changes.pop("shared", None)
+    for key in ("host_url", "federation_secret"):
+        if key in changes:
+            changes[key] = changes[key] or ""
+    if not (changes.get("server_name", current.server_name) or "").strip():
+        raise HTTPException(status_code=422, detail="Server name is required")
 
-    The first local node requires a non-empty server name and app URL. Once the
-    node exists, callers may continue using partial updates.
-    """
-    local_node = network_repository.get_local_node(session)
-    fields = data.model_fields_set
-    blank_fields = [
-        field
-        for field in ("server_name", "app_url")
-        if field in fields and not (getattr(data, field) or "").strip()
-    ]
-    missing_fields = []
-    if local_node is None:
-        missing_fields = [
-            field
-            for field in ("server_name", "app_url")
-            if field not in fields or not (getattr(data, field) or "").strip()
-        ]
-    invalid_fields = sorted(set(blank_fields + missing_fields))
-    if invalid_fields:
-        requirement = (
-            "required when initializing the local network node"
-            if local_node is None
-            else "cannot be empty"
-        )
-        raise HTTPException(
-            status_code=422,
-            detail=f"The following fields are {requirement}: {', '.join(invalid_fields)}",
-        )
-
-    current = get_network_settings(session)
-    next_cfg = NetworkSettings(
-        server_name=(data.server_name or "") if "server_name" in fields else current.server_name,
-        app_url=(data.app_url or "") if "app_url" in fields else current.app_url,
-        host_url=(data.host_url or "") if "host_url" in fields else current.host_url,
-        latitude=data.latitude if "latitude" in fields else current.latitude,
-        longitude=data.longitude if "longitude" in fields else current.longitude,
-        shared=data.shared if "shared" in fields and data.shared is not None else current.shared,
-        federation_secret=(
-            (data.federation_secret or "")
-            if "federation_secret" in fields
-            else current.federation_secret
-        ),
-    )
-    if next_cfg.shared and (
-        next_cfg.latitude is None or next_cfg.longitude is None
-    ):
+    cfg = current.model_copy(update=changes)
+    if cfg.shared and (cfg.latitude is None or cfg.longitude is None):
         raise HTTPException(
             status_code=422,
             detail="latitude and longitude are required when the local node is public",
         )
 
-    if "host_url" in fields:
-        _write_setting(session, _KEY_HOST_URL, data.host_url or "")
-    if "federation_secret" in fields:
-        _write_setting(session, _KEY_FEDERATION_SECRET, data.federation_secret or "")
-
-    session.commit()
-
-    # Always refresh the local node row
-    _ensure_local_node(session, next_cfg)
-    current = get_network_settings(session)
-
-    # Keep the HOST registry in sync whenever this child node saves federation settings.
-    registration = FederationRegistrationStatus(status="skipped")
-    if _is_child_node(current):
-        try:
-            sync_result = register_to_host(session, current)
-            if sync_result.ok:
-                registration = FederationRegistrationStatus(status="succeeded")
-            else:
-                registration = FederationRegistrationStatus(
-                    status="failed",
-                    error=sync_result.message,
-                )
-        except Exception as exc:  # noqa: BLE001
-            error_msg = str(exc) or "Unexpected registration error"
-            logger.warning("Could not sync HOST registration on settings save: %s", exc)
-            registration = FederationRegistrationStatus(
-                status="failed",
-                error=error_msg,
-            )
-
-    return NetworkSettingsSaveResponse(
-        **current.model_dump(),
-        registration=registration,
-    )
+    result = _sync_node(session, local, current, cfg)
+    if not result.ok:
+        registration = FederationRegistrationStatus(status="failed", error=result.message)
+    elif _is_child_node(cfg):
+        registration = FederationRegistrationStatus(status="succeeded")
+    else:
+        registration = FederationRegistrationStatus(status="skipped")
+    return NetworkSettingsSaveResponse(**cfg.model_dump(), registration=registration)
 
 
 # Local statistics
@@ -347,6 +286,11 @@ def handle_registration(
     Hidden child nodes are retained locally with shared=false.
     """
 
+    local = network_repository.get_local_node(session)
+    if registration.app_url.rstrip("/") in {
+        settings.public_origin, local.app_url.rstrip("/") if local else "",
+    }:
+        raise HTTPException(status_code=409, detail="This address belongs to the hub")
     stats = registration.stats or NodeStats()
     network_repository.upsert(
         session,
@@ -358,6 +302,7 @@ def handle_registration(
         shared=registration.shared,
         stats=stats,
     )
+    session.commit()
     return get_public_nodes(session)
 
 
@@ -434,77 +379,46 @@ def _apply_synced_nodes(
 
     # Expect {"code": 0, "data": [...]} or a plain list
     node_list = payload.get("data", payload) if isinstance(payload, dict) else payload
-    if not isinstance(node_list, list):
+    if (isinstance(payload, dict) and payload.get("code", 0) != 0) or not isinstance(node_list, list):
         error_msg = f"Invalid response from hub at {url}: expected a node list"
         logger.warning("%s", error_msg)
         return SyncResult(synced=0, message=error_msg, ok=False)
 
-    # Remove all remote nodes, then re-insert from HOST response
+    nodes = [NodeRegistration.model_validate(item) for item in node_list]
+    peers = [node for node in nodes if node.app_url.rstrip("/") != cfg.app_url.rstrip("/")]
     network_repository.delete_remote_nodes(session)
-
-    local_url = cfg.app_url.rstrip("/")
-    count = 0
-    for item in node_list:
-        if not isinstance(item, dict):
-            continue
-        app_url = item.get("app_url", "")
-        if not app_url or app_url.rstrip("/") == local_url:
-            continue
-        raw_stats = item.get("stats") or {}
-        stats = NodeStats(**raw_stats) if raw_stats else NodeStats()
+    for peer in peers:
         network_repository.upsert(
             session,
-            app_url=app_url,
-            name=item.get("name", app_url),
-            latitude=item.get("latitude"),
-            longitude=item.get("longitude"),
+            app_url=peer.app_url,
+            name=peer.name,
+            latitude=peer.latitude,
+            longitude=peer.longitude,
             is_local=False,
-            shared=bool(item.get("shared", True)),
-            stats=stats,
+            shared=peer.shared,
+            stats=peer.stats or NodeStats(),
         )
-        count += 1
 
-    return SyncResult(synced=count, message="ok", ok=True)
+    return SyncResult(synced=len(peers), message="ok", ok=True)
 
 
 # Child role: sync from HOST
 
-def sync_from_host(session: Session) -> SyncResult:
-    """
-    Fetch the full node list from the configured HOST and update local cache.
-    If no host_url is configured (this instance IS the HOST), skip silently.
-    """
-    cfg = get_network_settings(session)
-    if not cfg.host_url or cfg.host_url.rstrip("/") == cfg.app_url.rstrip("/"):
-        return SyncResult(synced=0, message="host node – sync not needed", ok=True)
-
-    url = cfg.host_url.rstrip("/") + "/api/v1/network-nodes"
-    try:
-        response = httpx.get(url, timeout=_HTTP_TIMEOUT)
-        response.raise_for_status()
-    except Exception as exc:  # noqa: BLE001
-        error_msg = _format_hub_request_error("sync", url, exc)
-        logger.warning("Failed to reach HOST at %s: %s", url, error_msg)
-        return SyncResult(synced=0, message=error_msg, ok=False)
-
-    return _apply_synced_nodes(session, cfg, url, response)
+def sync_from_host(session: Session, *, hide_previous: bool = True) -> SyncResult:
+    local = network_repository.get_local_node(session, for_update=True)
+    if local is None:
+        return SyncResult(synced=0, message="Local node is not configured")
+    cfg = _deployment_settings(session, local)
+    if local.app_url == cfg.app_url and not _is_child_node(cfg):
+        return SyncResult(synced=0, message="host node – sync not needed")
+    return _sync_node(session, local, cfg, hide_previous=hide_previous)
 
 
-# Child role: register with HOST
+def _registration_url(cfg: NetworkSettings) -> str:
+    return cfg.host_url.rstrip("/") + "/api/v1/network-nodes"
 
-def register_to_host(session: Session, cfg: NetworkSettings | None = None) -> SyncResult:
-    """
-    POST this instance's info and shared state to the HOST registration endpoint.
-    Includes HMAC-SHA256 signature headers if federation_secret is configured.
-    On success, applies the returned node list as a local sync.
-    """
-    if cfg is None:
-        cfg = get_network_settings(session)
 
-    if not _is_child_node(cfg):
-        return SyncResult(synced=0, message="not a child node", ok=True)
-
-    stats = get_local_stats(session)
+def _post_registration(cfg: NetworkSettings, stats: NodeStats) -> httpx.Response:
     payload = NodeRegistration(
         app_url=cfg.app_url,
         name=cfg.server_name or cfg.app_url,
@@ -522,75 +436,104 @@ def register_to_host(session: Session, cfg: NetworkSettings | None = None) -> Sy
         headers["X-Federation-Timestamp"] = timestamp_str
         headers["X-Federation-Signature"] = signature
 
-    url = cfg.host_url.rstrip("/") + "/api/v1/network-nodes"
+    return httpx.post(
+        _registration_url(cfg),
+        json=payload,
+        headers=headers,
+        timeout=_HTTP_TIMEOUT,
+    )
+
+
+def register_to_host(
+    session: Session,
+    cfg: NetworkSettings,
+    *,
+    stats: NodeStats | None = None,
+    refresh_on_rejection: bool = False,
+) -> SyncResult:
+    if not _is_child_node(cfg):
+        return SyncResult(synced=0, message="not a child node", ok=True)
+
+    url = _registration_url(cfg)
     try:
-        response = httpx.post(url, json=payload, headers=headers, timeout=_HTTP_TIMEOUT)
+        response = _post_registration(cfg, stats or get_local_stats(session))
         response.raise_for_status()
     except Exception as exc:  # noqa: BLE001
         error_msg = _format_hub_request_error("registration", url, exc)
         logger.warning("Failed to register with HOST at %s: %s", url, error_msg)
-        return SyncResult(synced=0, message=error_msg, ok=False)
+        # Public maps remain available during federation secret rotation.
+        if not (
+            refresh_on_rejection
+            and isinstance(exc, httpx.HTTPStatusError)
+            and exc.response.status_code == 401
+        ):
+            return SyncResult(synced=0, message=error_msg, ok=False)
+        try:
+            response = httpx.get(url, timeout=_HTTP_TIMEOUT)
+            response.raise_for_status()
+        except httpx.HTTPError:
+            return SyncResult(synced=0, message=error_msg, ok=False)
+    else:
+        error_msg = None
 
-    return _apply_synced_nodes(session, cfg, url, response)
+    try:
+        with session.begin_nested():
+            result = _apply_synced_nodes(session, cfg, url, response)
+    except (ValueError, DataError, IntegrityError):
+        logger.exception("Invalid node list from %s", url)
+        return SyncResult(synced=0, message=f"Invalid response from hub at {url}", ok=False)
+    if error_msg:
+        return SyncResult(synced=result.synced, message=error_msg, ok=False)
+    return result
 
 
-# Internal helpers
-
-def _ensure_local_node(
+def _sync_node(
     session: Session,
-    cfg: NetworkSettings,
-    stats: NodeStats | None = None,
-) -> NetworkNode | None:
-    """
-    Create or update the local node row.
-    If app_url is empty, does nothing and returns None.
-    """
-    local_node = network_repository.get_local_node(session)
-    if not cfg.app_url:
-        if local_node is not None:
-            session.delete(local_node)
-            session.commit()
-        return None
+    local: NetworkNode | None,
+    current: NetworkSettings,
+    updated: NetworkSettings | None = None,
+    *,
+    hide_previous: bool = True,
+) -> SyncResult:
+    """Serialize saves and worker syncs while switching the local address."""
+    cfg = updated or current
+    stats = get_local_stats(session)
+    target = cfg.app_url
+    if hide_previous and local and local.app_url != target and _is_child_node(current):
+        same_hub = current.host_url.rstrip("/") == cfg.host_url.rstrip("/")
+        previous = current.model_copy(
+            update={
+                "app_url": local.app_url,
+                "shared": False,
+                "federation_secret": cfg.federation_secret if same_hub else current.federation_secret,
+            }
+        )
+        # This one-off request must never affect the map, user feedback or future syncs.
+        with suppress(Exception):
+            _post_registration(previous, stats)
 
-    if stats is None:
-        stats = get_local_stats(session)
-
-    if local_node is not None and local_node.app_url != cfg.app_url:
-        collision = network_repository.get_by_url(session, cfg.app_url)
-        if collision is not None and collision.node_id != local_node.node_id:
-            session.delete(collision)
-            session.commit()
-
-        local_node.app_url = cfg.app_url
-        local_node.name = cfg.server_name or cfg.app_url
-        local_node.latitude = cfg.latitude
-        local_node.longitude = cfg.longitude
-        local_node.is_local = True
-        local_node.shared = cfg.shared
-        local_node.stat_users = stats.users
-        local_node.stat_projects = stats.projects
-        local_node.stat_collections = stats.collections
-        local_node.stat_audios = stats.audios
-        local_node.stat_photos = stats.photos
-        local_node.stat_videos = stats.videos
-        local_node.stat_annotations = stats.annotations
-        local_node.stat_sites = stats.sites
-        local_node.last_synced_at = datetime.now(UTC)
-        session.add(local_node)
-        session.commit()
-        session.refresh(local_node)
-        return local_node
-
-    return network_repository.upsert(
+    if local and local.app_url != target:
+        network_repository.move_local_node(session, local, target)
+    if cfg.host_url != _read_setting(session, _KEY_HOST_URL):
+        _write_setting(session, _KEY_HOST_URL, cfg.host_url)
+    if cfg.federation_secret != current.federation_secret:
+        _write_setting(session, _KEY_FEDERATION_SECRET, cfg.federation_secret)
+    network_repository.upsert(
         session,
-        app_url=cfg.app_url,
-        name=cfg.server_name or cfg.app_url,
+        app_url=target,
+        name=cfg.server_name,
         latitude=cfg.latitude,
         longitude=cfg.longitude,
         is_local=True,
         shared=cfg.shared,
         stats=stats,
     )
+    if _is_child_node(cfg):
+        result = register_to_host(session, cfg, stats=stats, refresh_on_rejection=updated is None)
+    else:
+        result = SyncResult(synced=0, message="host node – sync not needed")
+    session.commit()
+    return result
 
 
 def delete_node(session: Session, node_id: int) -> None:

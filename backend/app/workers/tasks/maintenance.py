@@ -125,18 +125,12 @@ async def cleanup_expired_collection_bundle_exports(ctx: dict[str, Any]) -> dict
 
 
 async def sync_network_nodes(ctx: dict[str, Any]) -> dict[str, Any]:
-    """
-    Daily sync: if this instance is a child node (host_url is configured),
-    fetch the full node list from HOST and update the local network_node table.
-
-    Runs daily at 2:00 AM (registered in workers/config.py).
-    If this instance is the HOST (no host_url configured), exits silently.
-    """
+    """Register the current address and refresh the map during daily sync."""
     del ctx
     from app.services import network_service
 
     with Session(engine) as session:
-        result = network_service.sync_from_host(session)
+        result = network_service.sync_from_host(session, hide_previous=False)
 
     logger.info(
         "Network sync completed: synced=%d message=%s",
