@@ -137,6 +137,96 @@ def test_list_reviews(
     assert item["creation_date"] == review.creation_date.strftime("%Y-%m-%d %H:%M:%S")
 
 
+@pytest.fixture
+def reviewer_project_id(db: Session) -> int:
+    # Login names sort in the opposite order from the displayed names.
+    first = _create_normal_user(db)
+    second = _create_normal_user(db)
+    first.name, first.username = "Administrator", f"z_admin_{first.user_id}"
+    second.name, second.username = "Biologist", f"a_login_{second.user_id}"
+    review, status, _, _, project = create_test_review_env(db, reviewer_id=first.user_id)
+    db.add(AnnotationReview(
+        annotation_id=review.annotation_id,
+        reviewer_id=second.user_id,
+        annotation_review_status_id=status.annotation_review_status_id,
+    ))
+    db.commit()
+    return project.project_id
+
+
+@pytest.mark.parametrize(
+    ("term", "expected"),
+    [
+        ("Admin", ["Administrator"]),
+        ("Admini", ["Administrator"]),
+        ("MINis", ["Administrator"]),
+        ("login", []),
+    ],
+)
+def test_list_reviews_filters_by_reviewer_name(
+    client: TestClient, superuser_token_headers: dict[str, str], reviewer_project_id: int,
+    term: str, expected: list[str],
+) -> None:
+    response = client.get(
+        f"{settings.API_V1_STR}/reviews",
+        params={"project_id": reviewer_project_id, "reviewer_name": term},
+        headers=superuser_token_headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["page_info"]["total"] == len(expected)
+    assert [row["reviewer_name"] for row in body["data"]] == expected
+
+
+@pytest.mark.parametrize(
+    "extra_filter",
+    [{"status_name": "unrelated"}, {"taxon_name": "unrelated"}],
+)
+def test_reviewer_name_filter_respects_other_review_filters(
+    client: TestClient, superuser_token_headers: dict[str, str], reviewer_project_id: int,
+    extra_filter: dict[str, str],
+) -> None:
+    response = client.get(
+        f"{settings.API_V1_STR}/reviews",
+        params={"project_id": reviewer_project_id, "reviewer_name": "Admini", **extra_filter},
+        headers=superuser_token_headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["page_info"]["total"] == 0
+    assert response.json()["data"] == []
+
+
+def test_reviewer_name_sort_does_not_export_inaccessible_reviews(
+    client: TestClient, normal_user_token_headers: dict[str, str], reviewer_project_id: int
+) -> None:
+    response = client.get(
+        f"{settings.API_V1_STR}/reviews/exports",
+        params={"project_id": reviewer_project_id, "order_by": "reviewer_name"},
+        headers=normal_user_token_headers,
+    )
+    assert response.status_code == 200
+    assert read_csv_dict_rows(response.text) == []
+
+
+@pytest.mark.parametrize(
+    ("direction", "expected"),
+    [("asc", ["Administrator", "Biologist"]), ("desc", ["Biologist", "Administrator"])],
+)
+def test_reviews_order_by_reviewer_name_in_list_and_export(
+    client: TestClient, superuser_token_headers: dict[str, str], reviewer_project_id: int,
+    direction: str, expected: list[str],
+) -> None:
+    url = f"{settings.API_V1_STR}/reviews"
+    params = {"project_id": reviewer_project_id, "order_by": "reviewer_name", "order_dir": direction}
+    response = client.get(url, params=params, headers=superuser_token_headers)
+    assert response.status_code == 200
+    assert [row["reviewer_name"] for row in response.json()["data"]] == expected
+
+    exported = client.get(f"{url}/exports", params=params, headers=superuser_token_headers)
+    assert exported.status_code == 200
+    assert [row["reviewer_name"] for row in read_csv_dict_rows(exported.text)] == expected
+
+
 def test_list_reviews_filters_and_orders_by_media_type(
     client: TestClient, superuser_token_headers: dict[str, str], db: Session
 ) -> None:

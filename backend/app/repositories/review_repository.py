@@ -20,6 +20,7 @@ from app.repositories.query_helpers import (
 _FILTER_SPECS: list[FilterSpec] = [
     ("annotation_id", AnnotationReview.annotation_id,                       FilterOp.EQ),
     ("reviewer_id",   AnnotationReview.reviewer_id,                         FilterOp.EQ),
+    ("reviewer_name", User.name,                                            FilterOp.LIKE),
     ("status_id",     AnnotationReview.annotation_review_status_id,         FilterOp.EQ),
     ("taxon_id",      AnnotationReview.taxon_id,                            FilterOp.EQ),
     ("media_name",    Media.name,                                           FilterOp.LIKE),
@@ -32,7 +33,7 @@ _SORT_FIELDS: dict[str, Any] = {
     "annotation_id": AnnotationReview.annotation_id,
     "media_name":    Media.name,
     "media_type":    Media.media_type,
-    "reviewer_name": User.username,
+    "reviewer_name": User.name,
     "status_name":   AnnotationReviewStatus.name,
     "taxon_name":    Taxon.cached_scientific_name,
     "note":          AnnotationReview.note,
@@ -132,8 +133,6 @@ class ReviewRepository(BaseRepository[AnnotationReview, Any, Any]):
         # Standard declarative filters
         stmt = apply_filters(stmt, filters, _FILTER_SPECS)
 
-        if filters.get("reviewer_name"):
-            stmt = stmt.where(User.username.ilike(f"%{filters['reviewer_name']}%"))
         if filters.get("status_name"):
             stmt = stmt.where(AnnotationReviewStatus.name.ilike(f"%{filters['status_name']}%"))
         if filters.get("taxon_name"):
