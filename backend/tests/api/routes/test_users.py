@@ -1142,6 +1142,12 @@ def test_export_users_manager_scope_matches_user_list(
     rows = list(csv.DictReader(csv_body.splitlines()))
     assert settings.FIRST_SUPERUSER not in {row["username"] for row in rows}
 
+    filtered = client.get(
+        f"{settings.API_V1_STR}/users/exports", headers=headers, params={"name": "Export O"},
+    )
+    assert filtered.status_code == 200
+    assert [row["email"] for row in read_csv_dict_rows(filtered.text)] == [ordinary.email]
+
 
 def test_export_users_current_collection_scope_filters_to_selected_collection(
     client: TestClient, superuser_token_headers: dict[str, str], db: Session
@@ -3647,3 +3653,36 @@ def test_current_user_permissions_project_scope_annotation_only_omits_media_and_
     assert {"project:read", "annotation:read", "annotation:read_own"} <= permissions
     assert "media:read" not in permissions
     assert "site:read" not in permissions
+
+
+def test_user_export_includes_every_matching_page_in_order(
+    client: TestClient, db: Session, superuser_token_headers: dict[str, str],
+) -> None:
+    for name in ("Alice", "Bob", "Carol"):
+        create_test_user(db, name=f"Field team {name}")
+    create_test_user(db, name="Observer")
+    url = f"{settings.API_V1_STR}/users"
+    params = {"name": "field TEAM", "scope": "all", "order_by": "name", "order_dir": "desc"}
+    page = client.get(url, headers=superuser_token_headers, params={**params, "page_size": 1, "page": 2})
+    assert page.status_code == 200
+    assert page.json()["page_info"]["total"] == 3
+    assert len(page.json()["data"]) == 1
+    exported = client.get(f"{url}/exports", headers=superuser_token_headers, params=params)
+    assert exported.status_code == 200
+    assert [row["name"] for row in read_csv_dict_rows(exported.text)] == [
+        "Field team Carol", "Field team Bob", "Field team Alice",
+    ]
+
+
+def test_user_export_empty_filter_result_has_only_headers(
+    client: TestClient, db: Session, superuser_token_headers: dict[str, str],
+) -> None:
+    user = create_test_user(db)
+    response = client.get(
+        f"{settings.API_V1_STR}/users/exports",
+        headers=superuser_token_headers,
+        params={"user_id": user.user_id, "email": "does-not-match", "active": False},
+    )
+    assert response.status_code == 200
+    assert "user_id" in read_csv_header(response.text)
+    assert read_csv_dict_rows(response.text) == []

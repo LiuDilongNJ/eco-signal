@@ -341,22 +341,10 @@ def export_projects_csv(
     session: Session,
     user: User,
     *,
-    project_id: int | None = None,
-    collection_id: int | None = None,
     order_by: str = "project_id",
     order_dir: str = "asc",
+    **filters,
 ) -> str:
-    """
-    Export project data to CSV format based on user permissions.
-
-    - Admin: exports all projects (or filtered by project_id/collection_id)
-    - Regular user: exports accessible projects only (optionally filtered)
-    """
-    filters = dict(
-        project_id=project_id,
-        collection_id=collection_id,
-    )
-
     if permission_service.is_admin(user):
         projects = project_repository.get_multi_filtered(
             session,

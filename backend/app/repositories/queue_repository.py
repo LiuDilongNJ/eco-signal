@@ -106,7 +106,7 @@ class QueueRepository(BaseRepository[Queue, Any, Any]):
         is_admin: bool,
         current_user_id: int,
         page: int,
-        page_size: int,
+        page_size: int | None,
         user_id: Optional[int] = None,
         username: Optional[str] = None,
         queue_id: Optional[int] = None,

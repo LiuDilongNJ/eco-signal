@@ -487,7 +487,7 @@ def export_annotation_csv(
         current_user_id=current_user.user_id,
         is_admin=admin,
         page=1,
-        page_size=1_000_000,
+        page_size=None,
         order_by=order_by,
         order_dir=order_dir,
         include_total=False,

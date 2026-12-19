@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Body, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile
 
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.responses import csv_response
@@ -62,71 +62,7 @@ async def import_annotations(
 
 
 
-@router.get(
-    "/exports",
-    summary="导出标注 CSV / Export annotations to CSV",
-)
-def export_annotations(
-    session: SessionDep,
-    current_user: CurrentUser,
-    project_id: int = Query(..., description="项目 ID（必传） / Project ID (required)"),
-    collection_id: Optional[int] = Query(None, description="集合 ID / Collection ID"),
-    media_id: Optional[int] = Query(None, description="媒体 ID / Media ID"),
-    taxon_id: Optional[int] = Query(None, description="物种 ID / Taxon ID"),
-    creator_id: Optional[int] = Query(None, description="创建者 ID / Creator ID"),
-    creator_type: Optional[str] = Query(None, description="创建者类型 / Creator Type (e.g. user, model)"),
-    model_run_id: int | None = Query(None, description="模型运行 ID / Model Run ID"),
-    sound_id: Optional[int] = Query(None, description="声音类型 ID / Sound Type ID"),
-    creation_date_from: Optional[datetime] = Query(None),
-    creation_date_to: Optional[datetime] = Query(None),
-    view_time_start: Optional[float] = Query(None, description="视窗时间起点 (s)，与 view_time_end 等成对用于导出当前声谱可见范围 / Viewport time start (s)"),
-    view_time_end: Optional[float] = Query(None, description="视窗时间终点 (s) / Viewport time end (s)"),
-    view_freq_min: Optional[float] = Query(None, description="视窗频率下限 (Hz) / Viewport min frequency (Hz)"),
-    view_freq_max: Optional[float] = Query(None, description="视窗频率上限 (Hz) / Viewport max frequency (Hz)"),
-    order_by: str = Query(default="annotation_id", description="排序字段 / Sort field"),
-    order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc / Sort direction"),
-):
-    """
-    导出标注数据为 CSV 文件。 / Export annotation data as a CSV file.
-    """
-    filters = {
-        k: v for k, v in {
-            "project_id": project_id,
-            "collection_id": collection_id,
-            "media_id": media_id,
-            "taxon_id": taxon_id,
-            "creator_id": creator_id,
-            "creator_type": creator_type,
-            "model_run_id": model_run_id,
-            "sound_id": sound_id,
-            "creation_date_from": creation_date_from,
-            "creation_date_to": creation_date_to,
-            "viewport_time_start": view_time_start,
-            "viewport_time_end": view_time_end,
-            "viewport_freq_min": view_freq_min,
-            "viewport_freq_max": view_freq_max,
-        }.items() if v is not None
-    }
-
-    csv_content = annotation_service.export_annotation_csv(
-        session,
-        current_user,
-        order_by=order_by,
-        order_dir=order_dir,
-        **filters,
-    )
-
-    return csv_response(csv_content, "annotations.csv")
-
-
-@router.get(
-    "",
-    response_model=PagedApiResponse[list[AnnotationWithReviews]],
-    summary="获取标注列表 / List Annotations",
-)
-def list_annotations(
-    session: SessionDep,
-    current_user: CurrentUserOptional,
+def _annotation_filters(
     project_id: int = Query(..., description="项目 ID（必传） / Project ID (required)"),
     collection_id: Optional[int] = Query(None, description="集合 ID / Collection ID"),
     media_id: Optional[int] = Query(None, description="媒体 ID / Media ID"),
@@ -140,7 +76,6 @@ def list_annotations(
     sound_type: Optional[str] = Query(None, description="声音类型名称模糊筛选（大小写不敏感） / Fuzzy filter by sound type name (case-insensitive)"),
     creation_date_from: Optional[datetime] = Query(None),
     creation_date_to: Optional[datetime] = Query(None),
-    # Per-column filters
     soundscape_component: Optional[str] = Query(None, description="声景组分模糊筛选 / Fuzzy filter by soundscape component"),
     uncertain: Optional[bool] = Query(None, description="是否不确定 / Uncertain flag"),
     annotation_id: Optional[int] = Query(None, description="标注 ID（精确） / Annotation ID (exact)"),
@@ -162,18 +97,7 @@ def list_annotations(
     view_time_end: Optional[float] = Query(None, description="当前声谱可见时间窗终点（s） / Visible spectrogram time-window end (s)"),
     view_freq_min: Optional[float] = Query(None, description="当前声谱可见频率窗下界（Hz） / Visible spectrogram frequency-window min (Hz)"),
     view_freq_max: Optional[float] = Query(None, description="当前声谱可见频率窗上界（Hz） / Visible spectrogram frequency-window max (Hz)"),
-    order_by: str = Query(default="annotation_id", description="排序字段 / Order by field"),
-    order_dir: str = Query(default="asc", description="排序方向 asc/desc / Order direction"),
-    page: int = Query(default=1, ge=1, description="页码 / Page number"),
-    page_size: int = Query(default=20, ge=1, le=100, description="每页条数 / Page size"),
-) -> Any:
-    """
-    获取标注分页列表。支持多种筛选和排序。 / Get paginated list of annotations.
-
-    坐标列区间参数（min_x 等）筛选字段值落在指定范围内的标注。
-    Coordinate range params filter by field value range.
-    """
-    # Parse range params into (min, max) pairs
+) -> dict[str, Any]:
     confidence_min, confidence_max = parse_range(confidence)
     distance_m_min, distance_m_max = parse_range(sound_distance_m)
     individual_num_min, individual_num_max = parse_range(individual_num)
@@ -182,7 +106,7 @@ def list_annotations(
     min_y_min, min_y_max = parse_range(min_y)
     max_y_min, max_y_max = parse_range(max_y)
 
-    filters = {
+    return {
         k: v for k, v in {
             "project_id": project_id, "collection_id": collection_id,
             "media_id": media_id, "taxon_id": taxon_id,
@@ -216,6 +140,53 @@ def list_annotations(
         }.items() if v is not None
     }
 
+
+@router.get(
+    "/exports",
+    summary="导出标注 CSV / Export annotations to CSV",
+)
+def export_annotations(
+    session: SessionDep,
+    current_user: CurrentUser,
+    filters: dict[str, Any] = Depends(_annotation_filters),
+    order_by: str = Query(default="annotation_id", description="排序字段 / Sort field"),
+    order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc / Sort direction"),
+):
+    """
+    导出标注数据为 CSV 文件。 / Export annotation data as a CSV file.
+    """
+    csv_content = annotation_service.export_annotation_csv(
+        session,
+        current_user,
+        order_by=order_by,
+        order_dir=order_dir,
+        **filters,
+    )
+
+    return csv_response(csv_content, "annotations.csv")
+
+
+@router.get(
+    "",
+    response_model=PagedApiResponse[list[AnnotationWithReviews]],
+    summary="获取标注列表 / List Annotations",
+)
+def list_annotations(
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    # Per-column filters
+    filters: dict[str, Any] = Depends(_annotation_filters),
+    order_by: str = Query(default="annotation_id", description="排序字段 / Order by field"),
+    order_dir: str = Query(default="asc", description="排序方向 asc/desc / Order direction"),
+    page: int = Query(default=1, ge=1, description="页码 / Page number"),
+    page_size: int = Query(default=20, ge=1, le=100, description="每页条数 / Page size"),
+) -> Any:
+    """
+    获取标注分页列表。支持多种筛选和排序。 / Get paginated list of annotations.
+
+    坐标列区间参数（min_x 等）筛选字段值落在指定范围内的标注。
+    Coordinate range params filter by field value range.
+    """
     result = annotation_service.list_annotations(
         session, current_user,
         page=page, page_size=page_size,
@@ -233,86 +204,11 @@ def list_annotations(
 def list_all_annotations(
     session: SessionDep,
     current_user: CurrentUserOptional,
-    project_id: int = Query(..., description="项目 ID（必传） / Project ID (required)"),
-    collection_id: Optional[int] = Query(None, description="集合 ID / Collection ID"),
-    media_id: Optional[int] = Query(None, description="媒体 ID / Media ID"),
-    taxon_id: Optional[int] = Query(None, description="物种 ID / Taxon ID"),
-    taxon_name: Optional[str] = Query(None, description="物种名称模糊筛选（大小写不敏感） / Fuzzy filter by taxon name (case-insensitive)"),
-    creator_id: Optional[int] = Query(None, description="创建者 ID / Creator ID"),
-    creator_name: Optional[str] = Query(None, description="创建者名称模糊筛选（大小写不敏感） / Fuzzy filter by creator name (case-insensitive)"),
-    creator_type: Optional[str] = Query(None, description="创建者类型模糊筛选 / Fuzzy filter by creator type"),
-    model_run_id: int | None = Query(None, description="模型运行 ID 精确筛选 / Exact filter by model run ID"),
-    sound_id: Optional[int] = Query(None, description="声音类型 ID / Sound Type ID"),
-    sound_type: Optional[str] = Query(None, description="声音类型名称模糊筛选（大小写不敏感） / Fuzzy filter by sound type name (case-insensitive)"),
-    creation_date_from: Optional[datetime] = Query(None),
-    creation_date_to: Optional[datetime] = Query(None),
-    soundscape_component: Optional[str] = Query(None, description="声景组分模糊筛选 / Fuzzy filter by soundscape component"),
-    uncertain: Optional[bool] = Query(None, description="是否不确定 / Uncertain flag"),
-    annotation_id: Optional[int] = Query(None, description="标注 ID（精确） / Annotation ID (exact)"),
-    uuid: Optional[str] = Query(None, description="UUID 筛选（精确，非法值忽略） / UUID filter (exact, invalid ignored)"),
-    media_name: Optional[str] = Query(None, description="媒体文件名模糊筛选 / Media filename fuzzy filter"),
-    media_type: Optional[MediaType] = Query(None, description="媒体类型精确筛选 / Exact media type filter"),
-    animal_sound_type: Optional[str] = Query(None, description="动物声音类型模糊筛选 / Fuzzy filter by animal sound type"),
-    confidence: Optional[str] = Query(None, description="置信度区间，格式 min,max / Confidence range, format min,max"),
-    sound_distance_m: Optional[str] = Query(None, description="声源距离区间（m），格式 min,max / Sound distance range (m), format min,max"),
-    distance_not_estimable: Optional[bool] = Query(None, description="距离不可估 / Distance not estimable"),
-    individual_num: Optional[str] = Query(None, description="个体数量区间，格式 min,max / Individual count range, format min,max"),
-    reference: Optional[bool] = Query(None, description="是否参考标注 / Reference annotation flag"),
-    comments: Optional[str] = Query(None, description="备注模糊筛选 / Comments fuzzy filter"),
-    min_x: Optional[str] = Query(None, description="时间起点区间（s），格式 min,max / Min-x range (s)"),
-    max_x: Optional[str] = Query(None, description="时间终点区间（s），格式 min,max / Max-x range (s)"),
-    min_y: Optional[str] = Query(None, description="频率下界区间（Hz），格式 min,max / Min-y range (Hz)"),
-    max_y: Optional[str] = Query(None, description="频率上界区间（Hz），格式 min,max / Max-y range (Hz)"),
-    view_time_start: Optional[float] = Query(None, description="当前声谱可见时间窗起点（s） / Visible spectrogram time-window start (s)"),
-    view_time_end: Optional[float] = Query(None, description="当前声谱可见时间窗终点（s） / Visible spectrogram time-window end (s)"),
-    view_freq_min: Optional[float] = Query(None, description="当前声谱可见频率窗下界（Hz） / Visible spectrogram frequency-window min"),
-    view_freq_max: Optional[float] = Query(None, description="当前声谱可见频率窗上界（Hz） / Visible spectrogram frequency-window max"),
+    filters: dict[str, Any] = Depends(_annotation_filters),
     order_by: str = Query(default="annotation_id", description="排序字段 / Order by field"),
     order_dir: str = Query(default="asc", description="排序方向 asc/desc / Order direction"),
 ) -> Any:
     """获取不分页标注列表，供媒体详情页使用。 / Unpaged annotations for media detail views."""
-    confidence_min, confidence_max = parse_range(confidence)
-    distance_m_min, distance_m_max = parse_range(sound_distance_m)
-    individual_num_min, individual_num_max = parse_range(individual_num)
-    min_x_min, min_x_max = parse_range(min_x)
-    max_x_min, max_x_max = parse_range(max_x)
-    min_y_min, min_y_max = parse_range(min_y)
-    max_y_min, max_y_max = parse_range(max_y)
-
-    filters = {
-        k: v for k, v in {
-            "project_id": project_id, "collection_id": collection_id,
-            "media_id": media_id, "taxon_id": taxon_id,
-            "taxon_name": taxon_name,
-            "creator_id": creator_id, "creator_name": creator_name, "creator_type": creator_type,
-            "model_run_id": model_run_id,
-            "sound_id": sound_id, "sound_type": sound_type,
-            "creation_date_from": creation_date_from,
-            "creation_date_to": creation_date_to,
-            "soundscape_component": soundscape_component,
-            "uncertain": uncertain,
-            "annotation_id": annotation_id,
-            "uuid": parse_uuid(uuid),
-            "media_name": media_name,
-            "media_type": media_type,
-            "animal_sound_type": animal_sound_type,
-            "distance_not_estimable": distance_not_estimable,
-            "reference": reference,
-            "comments": comments,
-            "confidence_min": confidence_min, "confidence_max": confidence_max,
-            "sound_distance_m_min": distance_m_min, "sound_distance_m_max": distance_m_max,
-            "individual_num_min": individual_num_min, "individual_num_max": individual_num_max,
-            "min_x_min": min_x_min, "min_x_max": min_x_max,
-            "max_x_min": max_x_min, "max_x_max": max_x_max,
-            "min_y_min": min_y_min, "min_y_max": min_y_max,
-            "max_y_min": max_y_min, "max_y_max": max_y_max,
-            "viewport_time_start": view_time_start,
-            "viewport_time_end": view_time_end,
-            "viewport_freq_min": view_freq_min,
-            "viewport_freq_max": view_freq_max,
-        }.items() if v is not None
-    }
-
     result = annotation_service.list_annotations(
         session, current_user,
         page=1, page_size=1_000_000,

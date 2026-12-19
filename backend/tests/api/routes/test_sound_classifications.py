@@ -383,7 +383,7 @@ def test_export_uses_schema_headers_and_order(
     second = _create_sound(db, "export-test", "b")
 
     response = client.get(
-        f"{BASE}/exports?order_by=sound_id&order_dir=desc",
+        f"{BASE}/exports?soundscape_component=export-test&order_by=sound_id&order_dir=desc",
         headers=superuser_token_headers,
     )
 
@@ -394,5 +394,4 @@ def test_export_uses_schema_headers_and_order(
     )
     rows = read_csv_rows(response.text)
     assert rows[0] == ["sound_id", "soundscape_component", "sound_type"]
-    exported = [row for row in rows[1:] if int(row[0]) in {first.sound_id, second.sound_id}]
-    assert [int(row[0]) for row in exported] == [second.sound_id, first.sound_id]
+    assert [int(row[0]) for row in rows[1:]] == [second.sound_id, first.sound_id]

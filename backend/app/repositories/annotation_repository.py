@@ -423,7 +423,7 @@ class AnnotationRepository(BaseRepository[Annotation, Any, Any]):
         current_user_id: int | None = None,
         is_admin: bool = False,
         page: int = 1,
-        page_size: int = 20,
+        page_size: int | None = 20,
         order_by: str = "annotation_id",
         order_dir: str = "asc",
         include_total: bool = True,

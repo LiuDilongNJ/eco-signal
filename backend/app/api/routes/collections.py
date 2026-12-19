@@ -1,8 +1,8 @@
 """集合 API 路由（RBAC）。 / Collections API routes (RBAC)."""
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 from app.api.deps import (
     ActiveManager,
@@ -96,13 +96,7 @@ def get_collection_options(
     return api_success(data=data)
 
 
-@router.get("", response_model=PagedApiResponse[list[CollectionPublic]], summary="列出集合 / List Collections")
-def list_collections(
-    session: SessionDep,
-    current_user: ActiveManager,
-    page: int = Query(default=1, ge=1, description="页码 / Page number"),
-    page_size: int = Query(default=settings.DEFAULT_PAGE_LIMIT, ge=1, le=100, description="每页条目数 / Items per page"),
-    project_id: Optional[int] = Query(default=None, description="通过项目 ID 筛选 / Filter by project ID"),
+def _collection_filters(
     collection_id: Optional[int] = Query(default=None, description="通过集合 ID 筛选（精确） / Filter by collection ID (exact)"),
     uuid: Optional[str] = Query(default=None, description="通过 UUID 筛选（精确） / Filter by UUID (exact)"),
     name: Optional[str] = Query(default=None, description="通过名称筛选（模糊） / Filter by name (fuzzy)"),
@@ -117,19 +111,9 @@ def list_collections(
     public_access: Optional[bool] = Query(default=None, description="通过公共访问权限筛选 / Filter by public access"),
     public_tags: Optional[bool] = Query(default=None, description="通过公共注释筛选 / Filter by public annotations"),
     taxon_name: Optional[str] = Query(default=None, description="通过分类群名称筛选（模糊） / Filter by taxon name (fuzzy)"),
-    order_by: Optional[str] = Query(default="collection_id", description="排序字段：collection_id, name, doi, sphere, creator_name, creation_date, public_access, public_tags, taxon_name / Sort field: collection_id, name, doi, sphere, creator_name, creation_date, public_access, public_tags, taxon_name"),
-    order_dir: Optional[str] = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc / Sort direction: asc or desc")
-) -> Any:
-    """
-    列出所有带有分页和搜索功能的集合。 / List all collections with pagination and search.
-    
-    该接口仅限管理者使用。 / This endpoint is for managers only.
-    - 仅查看当前用户具有管理（写）权限的集合。 / Only see collections the current user has management (write) permissions for.
-    - 管理员将看到所有集合。 / Admins will see all collections.
-    """
-    filters = {
+) -> dict[str, Any]:
+    return {
         k: v for k, v in {
-            "project_id": project_id,
             "collection_id": collection_id,
             "uuid": parse_uuid(uuid),
             "name": name,
@@ -146,6 +130,26 @@ def list_collections(
             "taxon_name": taxon_name,
         }.items() if v is not None
     }
+
+
+@router.get("", response_model=PagedApiResponse[list[CollectionPublic]], summary="列出集合 / List Collections")
+def list_collections(
+    session: SessionDep,
+    current_user: ActiveManager,
+    page: int = Query(default=1, ge=1, description="页码 / Page number"),
+    page_size: int = Query(default=settings.DEFAULT_PAGE_LIMIT, ge=1, le=100, description="每页条目数 / Items per page"),
+    project_id: Optional[int] = Query(default=None, description="通过项目 ID 筛选 / Filter by project ID"),
+    filters: dict[str, Any] = Depends(_collection_filters),
+    order_by: Optional[str] = Query(default="collection_id", description="排序字段：collection_id, name, doi, sphere, creator_name, creation_date, public_access, public_tags, taxon_name / Sort field: collection_id, name, doi, sphere, creator_name, creation_date, public_access, public_tags, taxon_name"),
+    order_dir: Optional[str] = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc / Sort direction: asc or desc")
+) -> Any:
+    """
+    列出所有带有分页和搜索功能的集合。 / List all collections with pagination and search.
+
+    该接口仅限管理者使用。 / This endpoint is for managers only.
+    - 仅查看当前用户具有管理（写）权限的集合。 / Only see collections the current user has management (write) permissions for.
+    - 管理员将看到所有集合。 / Admins will see all collections.
+    """
     return collection_service.get_collections(
         session, current_user,
         page=page,
@@ -153,6 +157,7 @@ def list_collections(
         order_by=order_by,
         order_dir=order_dir,
         managed_only=True,
+        project_id=project_id,
         **filters,
     )
 
@@ -162,15 +167,13 @@ def export_collections(
     session: SessionDep,
     current_user: ActiveManager,
     project_id: int | None = Query(None, description="项目 ID / Project ID"),
+    scope: Literal["current", "all"] = Query("current", description="导出范围 / Export scope"),
+    filters: dict[str, Any] = Depends(_collection_filters),
     order_by: str = Query(default="collection_id", description="排序字段 / Sort field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc / Sort direction"),
 ):
-    """
-    以 CSV 格式导出集合。 / Export collections to CSV format.
-    
-    需要对该项目拥有 project:write 权限。 / Requires project:write permission on the project.
-    """
-    if project_id is None:
+    """按当前项目或全部可管理集合导出。 / Export the current project or all managed collections."""
+    if scope == "current" and project_id is None:
         raise HTTPException(status_code=400, detail="Missing required parameter: project_id")
 
     csv_content = collection_service.export_collections_csv(
@@ -179,6 +182,7 @@ def export_collections(
         project_id=project_id,
         order_by=order_by,
         order_dir=order_dir,
+        **filters,
     )
     
     return csv_response(csv_content, "collections.csv")

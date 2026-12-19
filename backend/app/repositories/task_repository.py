@@ -672,7 +672,7 @@ class TaskRepository(BaseRepository[Task, Any, Any]):
         accessible_collection_ids: list[int] | None,
         accessible_collection_scopes: list[tuple[int, int]] | None = None,
         skip: int = 0,
-        limit: int = 10,
+        limit: int | None = 10,
         order_by: str | None = None,
         order_dir: str = "asc",
         **filters,

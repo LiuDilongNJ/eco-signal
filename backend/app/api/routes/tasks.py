@@ -3,7 +3,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 from app.api.deps import CurrentUser, SessionDep
 from app.api.responses import csv_response
@@ -264,6 +264,40 @@ async def import_tasks(
     )
     return api_success(message="Import validation completed" if dry_run else "Import completed", data=attach_import_metadata(report, parsed, dry_run=dry_run))
 
+def _task_filters(
+    task_id: int | None = Query(None, description="任务 ID / Task ID"),
+    type: str | None = Query(None, description="任务类型模糊筛选 / Fuzzy filter by task type"),
+    media_name: str | None = Query(None, description="媒体名称 / Media name"),
+    media_type: MediaType | None = Query(None, description="媒体类型精确筛选 / Exact media type filter"),
+    annotation_id: int | None = Query(None, description="标注 ID / Annotation ID"),
+    assigner_id: int | None = Query(None, description="分配者 ID / Assigner ID"),
+    assigner_name: str | None = Query(None, description="分配者名称模糊筛选（大小写不敏感） / Fuzzy filter by assigner name (case-insensitive)"),
+    assignee_id: int | None = Query(None, description="受分配者 ID / Assignee ID"),
+    assignee_name: str | None = Query(None, description="受分配者名称模糊筛选（大小写不敏感） / Fuzzy filter by assignee name (case-insensitive)"),
+    collection_id: int | None = Query(None, description="集合 ID / Collection ID"),
+    status: str | None = Query(None, description="状态模糊筛选 / Fuzzy filter by status"),
+    comment: str | None = Query(None, description="备注 / Comment"),
+    datetime_from: datetime | None = Query(None, description="创建时间起 / Creation datetime from"),
+    datetime_to:   datetime | None = Query(None, description="创建时间止 / Creation datetime to"),
+) -> dict[str, Any]:
+    return {
+        "task_id": task_id,
+        "type": type,
+        "media_name": media_name,
+        "media_type": media_type,
+        "annotation_id": annotation_id,
+        "assigner_id": assigner_id,
+        "assigner_name": assigner_name,
+        "assignee_id": assignee_id,
+        "assignee_name": assignee_name,
+        "collection_id": collection_id,
+        "status": status,
+        "comment": comment,
+        "datetime_from": datetime_from,
+        "datetime_to": datetime_to,
+    }
+
+
 @router_tasks.get(
     "",
     response_model=PagedApiResponse[list[TaskListItem]],
@@ -274,21 +308,8 @@ def list_tasks(
     current_user: CurrentUser,
     page: int = Query(1, ge=1, description="页码 / Page number"),
     page_size: int = Query(10, ge=1, le=100, description="每页数量 / Page size"),
-    task_id: int | None = Query(None, description="任务 ID / Task ID"),
-    type: str | None = Query(None, description="任务类型模糊筛选 / Fuzzy filter by task type"),
-    media_name: str | None = Query(None, description="媒体名称 / Media name"),
-    media_type: MediaType | None = Query(None, description="媒体类型精确筛选 / Exact media type filter"),
-    annotation_id: int | None = Query(None, description="标注 ID / Annotation ID"),
-    assigner_id: int | None = Query(None, description="分配者 ID / Assigner ID"),
-    assigner_name: str | None = Query(None, description="分配者名称模糊筛选（大小写不敏感） / Fuzzy filter by assigner name (case-insensitive)"),
-    assignee_id: int | None = Query(None, description="受分配者 ID / Assignee ID"),
-    assignee_name: str | None = Query(None, description="受分配者名称模糊筛选（大小写不敏感） / Fuzzy filter by assignee name (case-insensitive)"),
     project_id: int | None = Query(None, description="项目 ID / Project ID"),
-    collection_id: int | None = Query(None, description="集合 ID / Collection ID"),
-    status: str | None = Query(None, description="状态模糊筛选 / Fuzzy filter by status"),
-    comment: str | None = Query(None, description="备注 / Comment"),
-    datetime_from: datetime | None = Query(None, description="创建时间起 / Creation datetime from"),
-    datetime_to:   datetime | None = Query(None, description="创建时间止 / Creation datetime to"),
+    filters: dict[str, Any] = Depends(_task_filters),
     order_by:  str | None = Query(None,   description="排序字段 / Sort field"),
     order_dir: str        = Query("asc", description="排序方向 asc/desc / Sort direction"),
 ) -> Any:
@@ -303,23 +324,10 @@ def list_tasks(
         current_user=current_user,
         skip=skip,
         limit=page_size,
-        task_id=task_id,
-        type=type,
-        media_name=media_name,
-        media_type=media_type,
-        annotation_id=annotation_id,
-        assigner_id=assigner_id,
-        assigner_name=assigner_name,
-        assignee_id=assignee_id,
-        assignee_name=assignee_name,
         project_id=project_id,
-        collection_id=collection_id,
-        status=status,
-        comment=comment,
-        datetime_from=datetime_from,
-        datetime_to=datetime_to,
         order_by=order_by,
         order_dir=order_dir,
+        **filters,
     )
     
     return api_page(data=items, total=total, page=page, page_size=page_size)
@@ -333,7 +341,7 @@ def export_tasks(
     session: SessionDep,
     current_user: CurrentUser,
     project_id: int = Query(..., description="项目 ID（必填） / Project ID (required)"),
-    collection_id: int | None = Query(None, description="集合 ID / Collection ID"),
+    filters: dict[str, Any] = Depends(_task_filters),
     order_by:  str | None = Query("task_id",   description="排序字段 / Sort field"),
     order_dir: str        = Query("asc", pattern="^(asc|desc)$", description="排序方向 asc/desc / Sort direction"),
 ):
@@ -344,9 +352,9 @@ def export_tasks(
         session=session,
         current_user=current_user,
         project_id=project_id,
-        collection_id=collection_id,
         order_by=order_by,
         order_dir=order_dir,
+        **filters,
     )
 
     return csv_response(csv_data, "tasks.csv")

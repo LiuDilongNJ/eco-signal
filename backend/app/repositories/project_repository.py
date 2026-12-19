@@ -26,6 +26,7 @@ from app.schemas import ProjectCreate, ProjectUpdate
 _FILTER_SPECS: list[FilterSpec] = [
     # Exact matches
     ("project_id", Project.project_id, FilterOp.EQ),
+    ("current_project_id", Project.project_id, FilterOp.EQ),
     ("uuid",       Project.uuid,       FilterOp.EQ),
     ("creator_id", Project.creator_id, FilterOp.EQ),
     ("public",     Project.public,     FilterOp.EQ),

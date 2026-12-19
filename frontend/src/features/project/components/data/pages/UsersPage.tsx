@@ -9,7 +9,7 @@ import { message } from "@/components/ui"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { collectAllPages } from "../headerSelectStep"
-import { usersApi } from "../../../../../api/endpoints/users"
+import { usersApi, type GetUsersParams } from "../../../../../api/endpoints/users"
 import { AddUserDrawer } from "../../modals/AddUserDrawer"
 import { BatchEditUserDrawer, type BatchEditUserRecord } from "../../modals/BatchEditUserDrawer"
 import { extractBatchTargets } from "../../modals/batchEditUtils"
@@ -150,11 +150,8 @@ export function UsersPage() {
         })
     }, [contribColumnLabel])
 
-    const queryUsers = useCallback(async (state: TableState) => {
-        const params: any = {
-            page: state.page,
-            page_size: state.pageSize,
-        }
+    const buildQueryParams = useCallback((state: TableState) => {
+        const params: GetUsersParams & Record<string, unknown> = {}
 
         if (state.sortKey) {
             params.order_by = state.sortKey
@@ -192,8 +189,12 @@ export function UsersPage() {
                 params.collection_id = scopedCollectionId
             }
         }
+        return params
+    }, [currentProjectId, scopedCollectionId])
 
-        const res = await usersApi.getUsers(params)
+    const queryUsers = useCallback(async (state: TableState) => {
+        const params = buildQueryParams(state)
+        const res = await usersApi.getUsers({ ...params, page: state.page, page_size: state.pageSize })
         const data = res?.data ?? []
         return {
             rows: data.map(u => ({
@@ -202,7 +203,7 @@ export function UsersPage() {
             })) as RowData[],
             total: res?.page_info?.total ?? 0,
         }
-    }, [currentProjectId, scopedCollectionId])
+    }, [buildQueryParams])
 
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
@@ -310,43 +311,10 @@ export function UsersPage() {
     }, [tableState, handleTableChange])
 
     const handleExport = useCallback(async () => {
+        if (!tableState) return
         try {
             setLoading(true)
-            const params: any = {}
-            if (tableState) {
-                if (tableState.sortKey) {
-                    params.order_by = tableState.sortKey
-                    params.order_dir = tableState.sortDir || "asc"
-                }
-
-                Object.entries(tableState.filters).forEach(([k, v]) => {
-                    if (v !== "" && v !== null && v !== undefined) {
-                        if (k === "active") {
-                            params[k] = String(v).toLowerCase() === "true"
-                        } else if (k === "user_id") {
-                            params.user_id = Number(v)
-                        } else if (k === "project_id") {
-                            params.project_id = Number(v)
-                        } else if (k === "collection_id") {
-                            params.collection_id = Number(v)
-                        } else if (k === "contrib") {
-                            params.contrib = String(v)
-                        } else {
-                            params[k] = String(v)
-                        }
-                    }
-                })
-
-                const hasContext = params.project_id != null || params.collection_id != null
-                params.scope = hasContext ? "current" : "all"
-                if (params.scope === "current" && scopedCollectionId != null && params.collection_id == null) {
-                    params.collection_id = scopedCollectionId
-                }
-                if (params.scope === "all" && currentProjectId) {
-                    params.project_id = Number(currentProjectId)
-                    if (scopedCollectionId != null) params.collection_id = scopedCollectionId
-                }
-            }
+            const params = buildQueryParams(tableState)
             const download = await usersApi.exportCsv(params)
             downloadFile(download)
         } catch (error: any) {
@@ -355,7 +323,7 @@ export function UsersPage() {
         } finally {
             setLoading(false)
         }
-    }, [tableState, currentProjectId, scopedCollectionId])
+    }, [tableState, buildQueryParams])
 
     return (
         <>

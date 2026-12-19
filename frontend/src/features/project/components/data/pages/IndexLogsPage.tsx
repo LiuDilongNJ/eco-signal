@@ -11,7 +11,6 @@ import {
     formatIndexLogRow,
     indexLogsApi,
     type IndexLogDeleteItem,
-    type IndexLogExportParams,
     type ListIndexLogsParams,
 } from "../../../../../api/endpoints/indexLogs"
 import { useProjectStore } from "../../../stores/useProjectStore"
@@ -117,18 +116,20 @@ export function IndexLogsPage() {
     const currentProjectId = useProjectStore((s) => s.currentProjectId)
     const currentCollectionId = useProjectStore((s) => s.currentCollectionId)
 
-    const queryIndexLogs = useCallback(async (state: TableState) => {
-        const params: ListIndexLogsParams = {
-            page: state.page,
-            page_size: state.pageSize,
-        }
+    const buildQueryParams = useCallback((state: TableState) => {
+        const params: ListIndexLogsParams = {}
         if (state.sortKey) {
             params.order_by = ORDER_KEY_MAP[state.sortKey] ?? state.sortKey
             params.order_dir = state.sortDir || "asc"
         }
         applyTableFilters(params, state.filters)
         applyScopeParams(params, currentProjectId, currentCollectionId)
-        const res = await indexLogsApi.getList(params)
+        return params
+    }, [currentProjectId, currentCollectionId])
+
+    const queryIndexLogs = useCallback(async (state: TableState) => {
+        const params = buildQueryParams(state)
+        const res = await indexLogsApi.getList({ ...params, page: state.page, page_size: state.pageSize })
         if (res.code !== 0) {
             throw new Error(res.message || "Failed to load index logs")
         }
@@ -137,7 +138,7 @@ export function IndexLogsPage() {
             rows: list.map((r, idx) => formatIndexLogRow(r, idx)) as RowData[],
             total: res.page_info?.total ?? list.length,
         }
-    }, [currentProjectId, currentCollectionId])
+    }, [buildQueryParams])
 
     const fetchTableData = useCallback(
         async (state: TableState) => {
@@ -176,13 +177,7 @@ export function IndexLogsPage() {
         }
         const hide = message.loading("Exporting index logs…", 0)
         try {
-            const params: IndexLogExportParams = {}
-            if (tableState.sortKey) {
-                params.order_by = ORDER_KEY_MAP[tableState.sortKey] ?? tableState.sortKey
-                params.order_dir = tableState.sortDir || "asc"
-            }
-            applyScopeParams(params, currentProjectId, currentCollectionId)
-
+            const params = buildQueryParams(tableState)
             const download = await indexLogsApi.exportCsv(params)
             downloadFile(download)
             message.success("Export successful")
@@ -192,7 +187,7 @@ export function IndexLogsPage() {
         } finally {
             hide()
         }
-    }, [tableState, currentProjectId, currentCollectionId])
+    }, [tableState, buildQueryParams])
 
     const handleDelete = useCallback(
         async (selectedRowKeys: any[], selectedRecords?: RowData[]) => {

@@ -180,6 +180,13 @@ def test_list_reviews_filters_by_reviewer_name(
     body = response.json()
     assert body["page_info"]["total"] == len(expected)
     assert [row["reviewer_name"] for row in body["data"]] == expected
+    exported = client.get(
+        f"{settings.API_V1_STR}/reviews/exports",
+        params={"project_id": reviewer_project_id, "reviewer_name": term},
+        headers=superuser_token_headers,
+    )
+    assert exported.status_code == 200
+    assert [row["reviewer_name"] for row in read_csv_dict_rows(exported.text)] == expected
 
 
 @pytest.mark.parametrize(

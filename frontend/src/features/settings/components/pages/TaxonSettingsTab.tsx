@@ -172,6 +172,50 @@ function currentTaxonOption(
     return { id, name: name?.trim() || id }
 }
 
+function taxonQueryParams(state: TableState) {
+    const order_by = orderByForApi(state.sortKey)
+    const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
+
+    let creation_date_from: string | undefined
+    let creation_date_to: string | undefined
+    const cr = state.filters.creation_date?.trim()
+    if (cr) {
+        const [start, end] = cr.split(",")
+        if (start) creation_date_from = start.slice(0, 10)
+        if (end) creation_date_to = end.slice(0, 10)
+    }
+
+    let last_synced_from: string | undefined
+    let last_synced_to: string | undefined
+    const ls = state.filters.last_synced?.trim()
+    if (ls) {
+        const [start, end] = ls.split(",")
+        if (start) last_synced_from = start.slice(0, 10)
+        if (end) last_synced_to = end.slice(0, 10)
+    }
+
+    return {
+        cached_scientific_name: state.filters.cached_scientific_name?.trim() || undefined,
+        cached_common_name: state.filters.cached_common_name?.trim() || undefined,
+        col_species_name: state.filters.col_species_name?.trim() || undefined,
+        col_genus_name: state.filters.col_genus_name?.trim() || undefined,
+        col_family_name: state.filters.col_family_name?.trim() || undefined,
+        col_order_name: state.filters.col_order_name?.trim() || undefined,
+        col_class_name: state.filters.col_class_name?.trim() || undefined,
+        taxonomy_source: state.filters.taxonomy_source?.trim() || undefined,
+        taxon_id:
+            state.filters.taxon_id && String(state.filters.taxon_id).trim() !== ""
+                ? Number(state.filters.taxon_id)
+                : undefined,
+        creation_date_from,
+        creation_date_to,
+        last_synced_from,
+        last_synced_to,
+        order_by,
+        order_dir,
+    }
+}
+
 export function TaxonSettingsTab() {
     const isDark = useAppStore((s) => s.effectiveTheme === "dark")
     const drawerTheme = useAppDefaultAntdBrandConfig(isDark)
@@ -237,48 +281,10 @@ export function TaxonSettingsTab() {
     const hierarchyOptions = useTaxonHierarchyOptions()
 
     const queryTaxons = useCallback(async (state: TableState) => {
-        const order_by = orderByForApi(state.sortKey)
-        const order_dir: "asc" | "desc" = state.sortDir === "desc" ? "desc" : "asc"
-
-        let creation_date_from: string | undefined
-        let creation_date_to: string | undefined
-        const cr = state.filters.creation_date?.trim()
-        if (cr) {
-            const [start, end] = cr.split(",")
-            if (start) creation_date_from = start.slice(0, 10)
-            if (end) creation_date_to = end.slice(0, 10)
-        }
-
-        let last_synced_from: string | undefined
-        let last_synced_to: string | undefined
-        const ls = state.filters.last_synced?.trim()
-        if (ls) {
-            const [start, end] = ls.split(",")
-            if (start) last_synced_from = start.slice(0, 10)
-            if (end) last_synced_to = end.slice(0, 10)
-        }
-
         const res = await taxonsApi.list({
+            ...taxonQueryParams(state),
             page: state.page,
             page_size: state.pageSize,
-            cached_scientific_name: state.filters.cached_scientific_name?.trim() || undefined,
-            cached_common_name: state.filters.cached_common_name?.trim() || undefined,
-            col_species_name: state.filters.col_species_name?.trim() || undefined,
-            col_genus_name: state.filters.col_genus_name?.trim() || undefined,
-            col_family_name: state.filters.col_family_name?.trim() || undefined,
-            col_order_name: state.filters.col_order_name?.trim() || undefined,
-            col_class_name: state.filters.col_class_name?.trim() || undefined,
-            taxonomy_source: state.filters.taxonomy_source?.trim() || undefined,
-            taxon_id:
-                state.filters.taxon_id && String(state.filters.taxon_id).trim() !== ""
-                    ? Number(state.filters.taxon_id)
-                    : undefined,
-            creation_date_from,
-            creation_date_to,
-            last_synced_from,
-            last_synced_to,
-            order_by,
-            order_dir,
         })
         if (res.code !== 0 && res.code !== 200) {
             throw new Error(res.message || "Failed to load taxon")
@@ -539,9 +545,7 @@ export function TaxonSettingsTab() {
         }
         const hide = message.loading("Exporting taxon…", 0)
         try {
-            const order_by = orderByForApi(tableState.sortKey)
-            const order_dir: "asc" | "desc" = tableState.sortDir === "desc" ? "desc" : "asc"
-            const download = await taxonsApi.exportCsv({ order_by, order_dir })
+            const download = await taxonsApi.exportCsv(taxonQueryParams(tableState))
             downloadFile(download)
             message.success("Export successful")
         } catch (e: unknown) {

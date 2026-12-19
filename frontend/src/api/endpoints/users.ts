@@ -55,6 +55,7 @@ export interface PagedUserResponse {
 }
 
 export interface GetUsersParams {
+    color?: string
     page?: number
     page_size?: number
     user_id?: number
@@ -172,7 +173,7 @@ export const usersApi = {
             payload,
         )
     },
-    exportCsv(params?: GetUsersParams) {
+    exportCsv(params?: Omit<GetUsersParams, "page" | "page_size">) {
         const cleanParams = params
             ? Object.fromEntries(Object.entries(params).filter(([_, v]) => v !== undefined && v !== ""))
             : undefined

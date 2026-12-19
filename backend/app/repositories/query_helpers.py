@@ -92,8 +92,8 @@ def apply_ordering(
     return stmt
 
 
-def apply_pagination(stmt: Any, page: int, page_size: int) -> Any:
-    """Append OFFSET / LIMIT to *stmt* for keyset-style pagination.
+def apply_pagination(stmt: Any, page: int, page_size: int | None) -> Any:
+    """Apply page bounds, or return the full filtered query for an export.
 
     Args:
         stmt: A SQLModel / SQLAlchemy select statement.
@@ -103,4 +103,6 @@ def apply_pagination(stmt: Any, page: int, page_size: int) -> Any:
     Returns:
         The statement with OFFSET and LIMIT appended.
     """
+    if page_size is None:
+        return stmt
     return stmt.offset((page - 1) * page_size).limit(page_size)

@@ -108,12 +108,7 @@ export interface ListIndexLogsParams {
     order_dir?: "asc" | "desc"
 }
 
-export interface IndexLogExportParams {
-    project_id?: number
-    collection_id?: number
-    order_by?: string
-    order_dir?: "asc" | "desc"
-}
+export type IndexLogExportParams = Omit<ListIndexLogsParams, "page" | "page_size">
 
 function cleanParams(params?: Record<string, unknown>) {
     if (!params) return undefined

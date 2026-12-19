@@ -1,8 +1,9 @@
 """任务队列 API 路由；异步后台任务查询与管理。 / Queue: async task query and management."""
 import logging
 from datetime import datetime
+from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import CurrentUser, RedisDep, SessionDep
 from app.api.responses import csv_response
@@ -22,12 +23,7 @@ router = APIRouter(prefix="/queues", tags=["任务队列 / queue"])
 logger = logging.getLogger(__name__)
 
 
-@router.get("", response_model=PagedApiResponse[list[QueueListItem]], summary="列出任务队列 / List Queues")
-def list_queues(
-    session: SessionDep,
-    current_user: CurrentUser,
-    page: int = Query(default=1, ge=1, description="页码 / Page number"),
-    page_size: int = Query(default=20, ge=1, le=100, description="每页条目数 / Items per page"),
+def _queue_filters(
     queue_id: int | None = Query(default=None, description="队列 ID 精确筛选 / Filter by queue ID"),
     type: str | None = Query(default=None, description="任务类型模糊筛选 / Fuzzy filter by task type"),
     status: str | None = Query(default=None, description="任务状态，支持完整值或模糊文本 / Task status supports canonical or fuzzy text"),
@@ -42,6 +38,36 @@ def list_queues(
     error: str | None = Query(default=None, description="报错信息模糊搜索 / Search in error message"),
     warning: str | None = Query(default=None, description="警告信息模糊搜索 / Search in warning message"),
     search: str | None = Query(default=None, description="搜索报错或警告 / Search in error or warning"),
+) -> dict[str, Any]:
+    completed_min, completed_max = parse_range(completed)
+    total_min, total_max = parse_range(total)
+    return {
+        "user_id": user_id,
+        "username": username,
+        "queue_id": queue_id,
+        "type": type,
+        "status": status,
+        "completed_min": completed_min,
+        "completed_max": completed_max,
+        "total_min": total_min,
+        "total_max": total_max,
+        "start_time_from": start_time_from,
+        "start_time_to": start_time_to,
+        "stop_time_from": stop_time_from,
+        "stop_time_to": stop_time_to,
+        "error": error,
+        "warning": warning,
+        "search": search,
+    }
+
+
+@router.get("", response_model=PagedApiResponse[list[QueueListItem]], summary="列出任务队列 / List Queues")
+def list_queues(
+    session: SessionDep,
+    current_user: CurrentUser,
+    page: int = Query(default=1, ge=1, description="页码 / Page number"),
+    page_size: int = Query(default=20, ge=1, le=100, description="每页条目数 / Items per page"),
+    filters: dict[str, Any] = Depends(_queue_filters),
     order_by: str | None = Query(default="queue_id", description="排序字段 / Sort field"),
     order_dir: str | None = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc")
 ):
@@ -51,32 +77,14 @@ def list_queues(
     - 普通用户：仅可查看自己的任务。 / Regular users: see own tasks only.
     - 管理员：可查看全站任务，可通过 user_id 筛选。 / Admins: can see all tasks, filterable by user_id.
     """
-    completed_min, completed_max = parse_range(completed)
-    total_min, total_max = parse_range(total)
-
     return queue_service.list_queues(
         session=session,
         current_user=current_user,
         page=page,
         page_size=page_size,
-        user_id=user_id,
-        username=username,
-        queue_id=queue_id,
-        type=type,
-        status=status,
-        completed_min=completed_min,
-        completed_max=completed_max,
-        total_min=total_min,
-        total_max=total_max,
-        start_time_from=start_time_from,
-        start_time_to=start_time_to,
-        stop_time_from=stop_time_from,
-        stop_time_to=stop_time_to,
-        error=error,
-        warning=warning,
-        search=search,
         order_by=order_by,
-        order_dir=order_dir
+        order_dir=order_dir,
+        **filters,
     )
 
 
@@ -84,6 +92,7 @@ def list_queues(
 def export_queues(
     session: SessionDep,
     current_user: CurrentUser,
+    filters: dict[str, Any] = Depends(_queue_filters),
     order_by: str = Query(default="queue_id", description="排序字段 / Sort field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc")
 ):
@@ -95,6 +104,7 @@ def export_queues(
         current_user=current_user,
         order_by=order_by,
         order_dir=order_dir,
+        **filters,
     )
     return csv_response(csv_data, "queue.csv")
 

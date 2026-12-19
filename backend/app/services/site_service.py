@@ -1138,7 +1138,7 @@ def export_site_csv(
         current_user,
         filters=filters,
         page=1,
-        page_size=100000,
+        page_size=None,
         order_by=order_by,
         order_dir=order_dir,
         include_total=False,

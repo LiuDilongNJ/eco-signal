@@ -1113,6 +1113,19 @@ class TestProjectExport:
             "creation_date", "public", "active",
         ]
     
+    def test_export_projects_intersects_current_scope_and_id(
+        self, client: TestClient, superuser_token_headers: dict[str, str], db: Session
+    ) -> None:
+        current = create_test_project(db)
+        other = create_test_project(db)
+        params = {"current_project_id": current.project_id, "project_id": other.project_id}
+        url = f"{settings.API_V1_STR}/projects"
+        listed = client.get(url, params=params, headers=superuser_token_headers)
+        exported = client.get(f"{url}/exports", params=params, headers=superuser_token_headers)
+        assert listed.json()["page_info"]["total"] == 0
+        assert exported.status_code == 200
+        assert len(exported.text.splitlines()) == 1
+
     def test_export_specific_project_admin(
         self, client: TestClient, superuser_token_headers: dict[str, str], db: Session
     ) -> None:

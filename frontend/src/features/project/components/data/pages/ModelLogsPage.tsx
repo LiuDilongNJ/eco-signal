@@ -12,7 +12,6 @@ import {
     modelRunsApi,
     type ListModelRunsParams,
     type ModelRunAnnotationDeletionPreview,
-    type ModelRunExportParams,
     type ModelRunPublic,
 } from "../../../../../api/endpoints/modelRuns"
 import { useProjectStore } from "../../../stores/useProjectStore"
@@ -201,18 +200,20 @@ export function ModelLogsPage() {
 
     const rows: RowData[] = useMemo(() => runs as unknown as RowData[], [runs])
 
-    const queryModelRuns = useCallback(async (state: TableState) => {
-        const params: ListModelRunsParams = {
-            page: state.page,
-            page_size: state.pageSize,
-        }
+    const buildQueryParams = useCallback((state: TableState) => {
+        const params: ListModelRunsParams = {}
         if (currentProjectId) params.project_id = Number(currentProjectId)
         if (state.sortKey) {
             params.order_by = state.sortKey
             params.order_dir = state.sortDir || "asc"
         }
         applyModelRunFilters(params, state.filters)
-        const res = await modelRunsApi.getList(params)
+        return params
+    }, [currentProjectId])
+
+    const queryModelRuns = useCallback(async (state: TableState) => {
+        const params = buildQueryParams(state)
+        const res = await modelRunsApi.getList({ ...params, page: state.page, page_size: state.pageSize })
         if (res.code !== 0) {
             throw new Error(res.message || "Failed to load model runs")
         }
@@ -221,7 +222,7 @@ export function ModelLogsPage() {
             rows: list as unknown as RowData[],
             total: res.page_info?.total ?? list.length,
         }
-    }, [currentProjectId])
+    }, [buildQueryParams])
 
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
@@ -260,14 +261,7 @@ export function ModelLogsPage() {
         }
         const hide = message.loading("Exporting model logs…", 0)
         try {
-            const params: ModelRunExportParams = {}
-            if (currentProjectId) {
-                params.project_id = Number(currentProjectId)
-            }
-            if (tableState.sortKey) {
-                params.order_by = tableState.sortKey
-                params.order_dir = tableState.sortDir || "asc"
-            }
+            const params = buildQueryParams(tableState)
             const download = await modelRunsApi.exportCsv(params)
             downloadFile(download)
             message.success("Export successful")
@@ -277,7 +271,7 @@ export function ModelLogsPage() {
         } finally {
             hide()
         }
-    }, [currentProjectId, tableState])
+    }, [tableState, buildQueryParams])
 
     const handleDeleteRuns = useCallback(
         async (selectedRowKeys: unknown[]) => {

@@ -27,7 +27,7 @@ def list_index_logs(
     session: Session,
     current_user: User,
     page: int = 1,
-    page_size: int = 15,
+    page_size: int | None = 15,
     **kwargs,
 ) -> tuple[list[dict[str, Any]], int]:
     """
@@ -90,7 +90,7 @@ def export_index_logs(
         session=session,
         current_user=current_user,
         page=1,
-        page_size=1_000_000,
+        page_size=None,
         order_by=order_by,
         order_dir=order_dir,
         **kwargs,

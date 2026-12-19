@@ -1451,6 +1451,15 @@ def _query_visible_media(
     return records, total
 
 
+def _visible_media_filters(
+    user: User | None, filters: dict, scoped_collection_ids: list[int]
+) -> dict:
+    scoped = {**filters, "scoped_collection_ids": scoped_collection_ids}
+    if user is not None and filters.get("label_id"):
+        scoped["label_user_id"] = user.user_id
+    return scoped
+
+
 def get_media_list(
     session: Session,
     user: User | None,
@@ -1471,15 +1480,7 @@ def get_media_list(
     media_list, count = _query_visible_media(
         session,
         user,
-        filters={
-            **filters,
-            "scoped_collection_ids": scoped_collection_ids,
-            **(
-                {"label_user_id": user.user_id}
-                if user is not None and filters.get("label_id")
-                else {}
-            ),
-        },
+        filters=_visible_media_filters(user, filters, scoped_collection_ids),
         page=page,
         page_size=page_size,
         order_by=order_by,
@@ -3529,6 +3530,7 @@ def export_media_csv(
     collection_id: int | None = None,
     order_by: str = "media_id",
     order_dir: str = "asc",
+    **filters,
 ) -> str:
     """
     Export media to CSV format based on user permissions.
@@ -3548,13 +3550,11 @@ def export_media_csv(
         project_id=project_id,
         collection_id=collection_id,
     )
+    filters.update(media_type=media_type, collection_id=collection_id)
     media_list, _ = _query_visible_media(
         session,
         user,
-        filters={
-            "media_type": media_type,
-            "scoped_collection_ids": scoped_collection_ids,
-        },
+        filters=_visible_media_filters(user, filters, scoped_collection_ids),
         page_size=None,
         order_by=order_by,
         order_dir=order_dir,

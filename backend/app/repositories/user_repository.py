@@ -297,7 +297,7 @@ class UserRepository(BaseRepository[User, UserCreate, UserUpdate]):
         session: Session,
         *,
         page: int = 1,
-        page_size: int = 15,
+        page_size: int | None = 15,
         user_id: int | None = None,
         username: str | None = None,
         name: str | None = None,
@@ -427,7 +427,7 @@ class UserRepository(BaseRepository[User, UserCreate, UserUpdate]):
 
         # Execute count (skipped for export-style callers)
         count = session.exec(count_query).one() if include_total else 0
-        total_pages = (count + page_size - 1) // page_size if count > 0 else 0
+        total_pages = (count + page_size - 1) // page_size if count > 0 and page_size else 0
 
         # Execute paginated data (role is read by admin checks during
         # serialization; eager-load it to avoid lazy loads)

@@ -276,7 +276,7 @@ class CollectionRepository(BaseRepository[Collection, CollectionCreate, Collecti
         session: Session,
         *,
         skip: int = 0,
-        limit: int = 100,
+        limit: int | None = 100,
         order_by: str = "collection_id",
         order_dir: str = "asc",
         **filters

@@ -21,7 +21,7 @@ from app.models import (
 )
 from app.repositories import user_repository
 from app.schemas import UserCreate
-from tests.utils.csv import read_csv_header
+from tests.utils.csv import read_csv_dict_rows, read_csv_header
 from tests.utils.user import user_authentication_headers
 from tests.utils.utils import random_lower_string, random_email
 
@@ -1673,6 +1673,19 @@ class TestCollectionExport:
             headers=headers
         )
         assert r.status_code == 200
+
+    def test_export_all_managed_collections_applies_name_filter(
+        self, client: TestClient, superuser_token_headers: dict[str, str], db: Session,
+    ) -> None:
+        match = create_test_collection(db, name="Dawn recordings")
+        create_test_collection(db, name="Night recordings")
+        response = client.get(
+            f"{settings.API_V1_STR}/collections/exports",
+            params={"scope": "all", "name": "dawn"},
+            headers=superuser_token_headers,
+        )
+        assert response.status_code == 200
+        assert [row["name"] for row in read_csv_dict_rows(response.text)] == [match.name]
 
     def test_export_collections_no_project_id_fails(
         self, client: TestClient, superuser_token_headers: dict[str, str]

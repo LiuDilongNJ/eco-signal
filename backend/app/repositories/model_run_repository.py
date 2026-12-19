@@ -153,7 +153,7 @@ class ModelRunRepository(BaseRepository[ModelRun, Any, Any]):
         can_view_project_runs: bool,
         current_user_id: int,
         page: int = 1,
-        page_size: int = 20,
+        page_size: int | None = 20,
         order_by: str | None = "model_run_id",
         order_dir: str = "asc",
         filters: dict[str, Any] | None = None,

@@ -26,7 +26,7 @@ def list_queues(
     session: Session,
     current_user: User,
     page: int,
-    page_size: int,
+    page_size: int | None,
     user_id: Optional[int] = None,
     username: Optional[str] = None,
     queue_id: Optional[int] = None,
@@ -110,7 +110,7 @@ def list_queues(
         data=data,
         total=total_count,
         page=page,
-        page_size=page_size
+        page_size=page_size if page_size is not None else max(total_count, 1),
     )
 
 
@@ -158,6 +158,7 @@ def export_queue_csv(
     current_user: User,
     order_by: str = "queue_id",
     order_dir: str = "asc",
+    **filters,
 ):
     """
     Export queues to CSV format string using standard repository method.
@@ -166,9 +167,10 @@ def export_queue_csv(
         session=session,
         current_user=current_user,
         page=1,
-        page_size=1_000_000,
+        page_size=None,
         order_by=order_by,
         order_dir=order_dir,
+        **filters,
     )
     return export_columns_csv(_QUEUE_EXPORT_COLUMNS, result.data)
 

@@ -814,9 +814,8 @@ export function DataPageLayout({
         ? exportConfirmation
         : null
 
-    useEffect(() => {
-        if (hasExportMenu) setExportConfirmation(null)
-    }, [hasExportMenu, currentProjectId, currentCollectionId])
+    const [awaitingRows, setAwaitingRows] = useState(false)
+    const tableExportDisabled = loading || awaitingRows
     const [internalNavFilter, setInternalNavFilter] = useState<DataNavFilter>(defaultNavFilter)
     const navFilter = navFilterValue ?? internalNavFilter
     const [columnFilters, setColumnFilters] = useState<Record<string, string>>({})
@@ -853,12 +852,22 @@ export function DataPageLayout({
             selectionScopeReadyRef.current = true
             return
         }
+        setExportConfirmation(null)
         selectAllRequestRef.current += 1
         selectingAllRef.current = false
         setSelectingAll(false)
         setSelectedRows(new Set())
         setMatchingCache([])
     }, [selectionScopeKey])
+
+    // A filter edit precedes the debounced request. The old total is stale even before loading starts.
+    useEffect(() => {
+        if (serverSide && onTableStateChange) setAwaitingRows(true)
+    }, [selectionScopeKey, serverSide, onTableStateChange])
+
+    useEffect(() => {
+        setAwaitingRows(false)
+    }, [allRows])
 
     useEffect(() => {
         // A chosen rows-per-page value is shared across tables. Follow the prop only
@@ -1795,7 +1804,7 @@ export function DataPageLayout({
                                 <ConfigProvider theme={assignmentMenuTheme}>
                                     <DropdownMenu
                                         items={[
-                                            { key: "table", label: "Export table data", disabled: !onExportCustom, onClick: handleExportClick },
+                                            { key: "table", label: "Export table data", disabled: tableExportDisabled || !onExportCustom, onClick: handleExportClick },
                                             { key: "assignments", label: "Export collection assignments", disabled: !hasExportProject, onClick: handleAssignmentExportClick },
                                         ]}
                                         placement="bottomLeft"
@@ -1810,7 +1819,7 @@ export function DataPageLayout({
                                     </DropdownMenu>
                                 </ConfigProvider>
                             ) : (
-                                <ESButton appearance="unstyled" className="data-btn" title="Download the current table as a CSV file" onClick={handleExportClick}>
+                                <ESButton appearance="unstyled" className="data-btn" title="Download the current table as a CSV file" disabled={tableExportDisabled} onClick={handleExportClick}>
                                     <Download size={14} /> Export CSV
                                 </ESButton>
                             ))}

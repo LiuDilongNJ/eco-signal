@@ -35,6 +35,7 @@ def test_export_tasks_forwards_scope_and_sorting(monkeypatch) -> None:
         current_user=current_user,
         project_id=12,
         collection_id=34,
+        status="reviewed",
         order_by="status",
         order_dir="desc",
     )
@@ -44,9 +45,10 @@ def test_export_tasks_forwards_scope_and_sorting(monkeypatch) -> None:
         "session": session,
         "current_user": current_user,
         "skip": 0,
-        "limit": 1_000_000,
+        "limit": None,
         "project_id": 12,
         "collection_id": 34,
+        "status": "reviewed",
         "order_by": "status",
         "order_dir": "desc",
     }

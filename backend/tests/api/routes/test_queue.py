@@ -388,6 +388,11 @@ def test_export_queues_csv(
         "status", "start_time", "stop_time", "error", "warning",
     ]
     assert any("birdnet" in line and "completed" in line for line in lines[1:])
+    filtered = client.get(
+        "/api/v1/queues/exports", headers=normal_user_token_headers, params={"type": "no-such-queue"},
+    )
+    assert filtered.status_code == 200
+    assert filtered.text.splitlines() == [lines[0]]
 
 
 def test_delete_queues_permission(

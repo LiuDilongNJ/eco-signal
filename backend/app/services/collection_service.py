@@ -476,15 +476,11 @@ def delete_collection(session: Session, collection_id: int, user: User) -> ApiRe
 def export_collections_csv(
     session: Session,
     user: User,
-    project_id: int,
+    project_id: int | None,
     order_by: str = "collection_id",
     order_dir: str = "asc",
+    **filters,
 ) -> str:
-    """
-    Export collections to CSV format for a specific project.
-    
-    Requires project:write permission (verified at controller).
-    """
     if permission_service.is_admin(user):
         collections = collection_repository.get_multi_filtered(
             session,
@@ -493,9 +489,9 @@ def export_collections_csv(
             order_by=order_by,
             order_dir=order_dir,
             project_id=project_id,
+            **filters,
         )
     else:
-        # Get all accessible collections for the project
         collections = collection_repository.get_accessible_collections(
             session,
             user.user_id,
@@ -504,6 +500,7 @@ def export_collections_csv(
             order_by=order_by,
             order_dir=order_dir,
             project_id=project_id,
+            **filters,
             action="write",
         )
 

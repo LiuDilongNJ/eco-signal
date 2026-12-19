@@ -1,3 +1,4 @@
+import { withoutPagination } from "@/api/utils"
 import { CustomScrollArea } from "@/components/ui"
 import { FormDrawer } from "@/components/ui"
 import { downloadFile } from "@/utils/download"
@@ -33,7 +34,6 @@ import { BatchEditSettingsDrawer, type SettingsBatchFieldSpec } from "../BatchEd
 import {
     SOUND_COLUMNS,
     soundListParamsFromTableState,
-    soundOrderByForApi,
     soundWritePayload,
     type SoundFormValues,
 } from "../../utils/soundSettingsModel"
@@ -231,10 +231,9 @@ export function SoundSettingsTab() {
         }
         const hideLoading = message.loading("Exporting sounds...", 0)
         try {
-            const response = await soundClassificationsApi.exportCsv({
-                order_by: soundOrderByForApi(tableState.sortKey),
-                order_dir: tableState.sortDir === "desc" ? "desc" : "asc",
-            })
+            const response = await soundClassificationsApi.exportCsv(
+                withoutPagination(soundListParamsFromTableState(tableState)),
+            )
             downloadFile(response, "sound-classifications.csv")
             message.success("Export successful")
         } catch (error: unknown) {

@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Body, Query
+from fastapi import APIRouter, Body, Depends, Query
 
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.responses import csv_response
@@ -20,16 +20,7 @@ from app.utils import parse_range
 router = APIRouter(prefix="/model-runs", tags=["模型运行日志 / model-runs"])
 
 
-@router.get(
-    "",
-    response_model=PagedApiResponse[list[ModelRunRead]],
-    summary="获取模型运行日志列表 / List model runs",
-)
-def list_model_runs(
-    session: SessionDep,
-    current_user: CurrentUser,
-    page: int = Query(default=1, ge=1, description="页码 / Page number"),
-    page_size: int = Query(default=20, ge=1, le=100, description="每页条数 / Page size"),
+def _model_run_filters(
     project_id: int | None = Query(default=None, description="项目 ID / Project ID"),
     model_run_id: int | None = Query(default=None, description="运行 ID / Model run ID"),
     model_id: int | None = Query(default=None, description="模型 ID / Model ID"),
@@ -49,15 +40,10 @@ def list_model_runs(
     created_at_from: datetime | None = Query(default=None, description="创建时间起 / Created at from"),
     created_at_to: datetime | None = Query(default=None, description="创建时间止 / Created at to"),
     error: str | None = Query(default=None, description="错误信息模糊筛选 / Fuzzy filter by error"),
-    order_by: str | None = Query(default="model_run_id", description="排序字段 / Order by field"),
-    order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 asc/desc / Sort direction"),
-) -> Any:
-    """
-    获取分页的模型运行日志列表。 / Get paginated model run logs.
-    """
+) -> dict[str, Any]:
     media_count_min, media_count_max = parse_range(media_count)
     annotation_count_min, annotation_count_max = parse_range(annotation_count)
-    filters = {
+    return {
         k: v
         for k, v in {
             "project_id": project_id,
@@ -84,6 +70,25 @@ def list_model_runs(
         }.items()
         if v is not None
     }
+
+
+@router.get(
+    "",
+    response_model=PagedApiResponse[list[ModelRunRead]],
+    summary="获取模型运行日志列表 / List model runs",
+)
+def list_model_runs(
+    session: SessionDep,
+    current_user: CurrentUser,
+    page: int = Query(default=1, ge=1, description="页码 / Page number"),
+    page_size: int = Query(default=20, ge=1, le=100, description="每页条数 / Page size"),
+    filters: dict[str, Any] = Depends(_model_run_filters),
+    order_by: str | None = Query(default="model_run_id", description="排序字段 / Order by field"),
+    order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 asc/desc / Sort direction"),
+) -> Any:
+    """
+    获取分页的模型运行日志列表。 / Get paginated model run logs.
+    """
     items, total = model_run_service.list_model_runs(
         session,
         current_user,
@@ -100,7 +105,7 @@ def list_model_runs(
 def export_model_runs(
     session: SessionDep,
     current_user: CurrentUser,
-    project_id: int | None = Query(default=None, description="项目 ID / Project ID"),
+    filters: dict[str, Any] = Depends(_model_run_filters),
     order_by: str = Query(default="model_run_id", description="排序字段 / Order by field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 asc/desc / Sort direction"),
 ) -> Any:
@@ -108,9 +113,9 @@ def export_model_runs(
     csv_content = model_run_service.export_model_runs_csv(
         session,
         current_user,
-        project_id=project_id,
         order_by=order_by,
         order_dir=order_dir,
+        **filters,
     )
     return csv_response(csv_content, "model-runs.csv")
 

@@ -199,7 +199,7 @@ export const taxonsApi = {
         return apiClient.get<PagedApiResponse<TaxonOption[]>>("/v1/taxons/options", { params })
     },
 
-    exportCsv(params?: Pick<TaxonListQueryParams, "order_by" | "order_dir">) {
+    exportCsv(params?: Omit<TaxonListQueryParams, "page" | "page_size">) {
         return apiClient.download("/v1/taxons/exports", { params })
     },
 }

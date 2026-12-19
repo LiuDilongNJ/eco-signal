@@ -171,6 +171,7 @@ def export_audios(
     current_user: CurrentUser,
     project_id: int = Query(..., description="项目 ID（必传） / Project ID (required)"),
     collection_id: int | None = Query(None, description="集合 ID（可选） / Collection ID (optional)"),
+    filters: MediaFilterQueryParams = Depends(),
     order_by: str = Query(default="media_id", description="排序字段 / Sort field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction"),
 ):
@@ -180,9 +181,9 @@ def export_audios(
         current_user,
         project_id=project_id,
         collection_id=collection_id,
-        media_type="audio",
         order_by=order_by,
         order_dir=order_dir,
+        **(filters.to_filter_dict() | {"media_type": "audio"}),
     )
     return csv_response(csv_content, "audios.csv")
 
@@ -193,6 +194,7 @@ def export_photos(
     current_user: CurrentUser,
     project_id: int = Query(..., description="项目 ID（必传） / Project ID (required)"),
     collection_id: int | None = Query(None, description="集合 ID（可选） / Collection ID (optional)"),
+    filters: MediaFilterQueryParams = Depends(),
     order_by: str = Query(default="media_id", description="排序字段 / Sort field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction"),
 ):
@@ -202,9 +204,9 @@ def export_photos(
         current_user,
         project_id=project_id,
         collection_id=collection_id,
-        media_type="photo",
         order_by=order_by,
         order_dir=order_dir,
+        **(filters.to_filter_dict() | {"media_type": "photo"}),
     )
     return csv_response(csv_content, "photos.csv")
 

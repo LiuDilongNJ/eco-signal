@@ -440,15 +440,13 @@ class TestIndexLogsAPI:
         assert "2.0" in content
         assert "3.0" not in content
 
-    def test_export_index_logs_ignores_column_filter_parameters(self, client: TestClient, superuser_token_headers: dict) -> None:
+    def test_export_index_logs_applies_column_filter_parameters(self, client: TestClient, superuser_token_headers: dict) -> None:
         response = client.get(
             f"{settings.API_V1_STR}/index-logs/exports?project_id={self.project_id}&index_type=missing",
             headers=superuser_token_headers,
         )
         assert response.status_code == HTTPStatus.OK
-        content = response.text
-        assert "1.0" in content
-        assert "2.0" in content
+        assert len(response.text.splitlines()) == 1
 
     def test_delete_index_logs_as_superuser(self, client: TestClient, superuser_token_headers: dict, db: Session) -> None:
         # Before delete

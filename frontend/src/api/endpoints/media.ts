@@ -1,5 +1,5 @@
 import { apiClient } from "../client"
-import { getApiData } from "../utils"
+import { getApiData, withoutPagination } from "../utils"
 import type { BatchUpdateResponse, CollectionAssignmentExportParams, FilterOptionLabel, FilterOptionUser } from "../utils"
 import type { MediaCapabilities } from "../capabilities"
 
@@ -488,17 +488,11 @@ export const mediaApi = {
     },
 
     exportAudioCsv(params: GetMediaParams) {
-        const { project_id, collection_id, order_by, order_dir } = params
-        return apiClient.download("/v1/audios/exports", {
-            params: { project_id, collection_id, order_by, order_dir },
-        })
+        return apiClient.download("/v1/audios/exports", { params: withoutPagination(params) })
     },
 
     exportPhotoCsv(params: GetMediaParams) {
-        const { project_id, collection_id, order_by, order_dir } = params
-        return apiClient.download("/v1/photos/exports", {
-            params: { project_id, collection_id, order_by, order_dir },
-        })
+        return apiClient.download("/v1/photos/exports", { params: withoutPagination(params) })
     },
 
     exportAudioCollectionAssignmentsCsv(params: CollectionAssignmentExportParams) {

@@ -169,7 +169,7 @@ _RECORDER_SORT_FIELDS: dict[str, Any] = {
 def get_licenses(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -223,7 +223,7 @@ def delete_license(session: Session, obj: License) -> None:
 def get_recorders(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -372,7 +372,7 @@ def remove_recorder_microphone(session: Session, obj: RecorderMicrophone) -> Non
 def get_microphones(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -444,7 +444,7 @@ def delete_microphone(session: Session, obj: Microphone) -> None:
 def get_cameras(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -591,7 +591,7 @@ def remove_camera_lens(session: Session, obj: CameraLens) -> None:
 def get_lenses(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -658,7 +658,7 @@ def delete_lens(session: Session, obj: Lens) -> None:
 def get_sensors(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",

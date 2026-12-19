@@ -8,7 +8,7 @@ import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLa
 import { collectAllPages } from "../headerSelectStep"
 import { message, Tooltip } from "@/components/ui"
 import { queueApi } from "../../../../../api/endpoints/queue"
-import type { QueueExportParams, QueueListItem, QueueQueryParams } from "../../../../../api/endpoints/queue"
+import type { QueueListItem, QueueQueryParams } from "../../../../../api/endpoints/queue"
 import { Activity } from "lucide-react"
 import { downloadFile } from "@/utils/download"
 import { applyQueueFilters, resolveQueueOrderBy } from "./queueQueryParams"
@@ -76,18 +76,20 @@ export function QueuePage() {
     const [loading, setLoading] = useState(true)
     const [tableState, setTableState] = useState<TableState | null>(null)
 
-    const queryQueue = useCallback(async (state: TableState) => {
-        const params: QueueQueryParams & Record<string, unknown> = {
-            page: state.page,
-            page_size: state.pageSize,
-        }
+    const buildQueryParams = useCallback((state: TableState) => {
+        const params: QueueQueryParams & Record<string, unknown> = {}
         const resolvedOrderBy = resolveQueueOrderBy(state.sortKey)
         if (resolvedOrderBy) {
             params.order_by = resolvedOrderBy
             params.order_dir = state.sortDir || "asc"
         }
         applyQueueFilters(params, state.filters)
-        const res = await queueApi.getList(params)
+        return params
+    }, [])
+
+    const queryQueue = useCallback(async (state: TableState) => {
+        const params = buildQueryParams(state)
+        const res = await queueApi.getList({ ...params, page: state.page, page_size: state.pageSize })
         const data = res?.data ?? []
         return {
             rows: data.map((r: QueueListItem, idx: number) => ({
@@ -101,7 +103,7 @@ export function QueuePage() {
             })) as RowData[],
             total: res?.page_info?.total ?? data.length,
         }
-    }, [])
+    }, [buildQueryParams])
 
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
@@ -129,17 +131,10 @@ export function QueuePage() {
     }, [scheduleTableFetch])
 
     const handleExport = useCallback(async () => {
+        if (!tableState) return
         try {
             setLoading(true)
-            const params: QueueExportParams = {}
-            if (tableState) {
-                const resolvedOrderBy = resolveQueueOrderBy(tableState.sortKey)
-                if (resolvedOrderBy) {
-                    params.order_by = resolvedOrderBy
-                    params.order_dir = tableState.sortDir || "asc"
-                }
-            }
-
+            const params = buildQueryParams(tableState)
             const download = await queueApi.exportCsv(params)
             downloadFile(download)
         } catch (error: unknown) {
@@ -148,7 +143,7 @@ export function QueuePage() {
         } finally {
             setLoading(false)
         }
-    }, [tableState])
+    }, [tableState, buildQueryParams])
 
     const handleDelete = useCallback(async (selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         const selectedKeySet = new Set(selectedKeys.map((key) => String(key)))

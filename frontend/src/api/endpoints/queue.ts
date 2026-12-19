@@ -43,10 +43,7 @@ export interface QueueListItem extends QueueDetail {
     capabilities?: QueueCapabilities
 }
 
-export interface QueueExportParams {
-    order_by?: string
-    order_dir?: "asc" | "desc"
-}
+export type QueueExportParams = Omit<QueueQueryParams, "page" | "page_size">
 
 export interface QueueDeletionResult {
     deleted_ids: number[]

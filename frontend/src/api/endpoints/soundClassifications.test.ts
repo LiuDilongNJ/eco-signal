@@ -41,16 +41,16 @@ describe("soundClassificationsApi", () => {
         expect(deleteRequest).toHaveBeenCalledWith("/v1/sound-classification-records/7")
     })
 
-    it("uploads CSV with the file field and exports sorting only", () => {
+    it("uploads CSV with the file field and exports with filters and sorting", () => {
         const file = new File(["soundscape_component,sound_type\nbiophony,bird\n"], "sounds.csv", { type: "text/csv" })
         soundClassificationsApi.importCsv(file)
-        soundClassificationsApi.exportCsv({ order_by: "sound_type", order_dir: "desc" })
+        soundClassificationsApi.exportCsv({ sound_type: "calls", order_by: "sound_type", order_dir: "desc" })
 
         const formData = post.mock.calls[0]?.[1] as FormData
         expect(post.mock.calls[0]?.[0]).toBe("/v1/sound-classification-records/imports")
         expect(formData.get("file")).toBe(file)
         expect(download).toHaveBeenCalledWith("/v1/sound-classification-records/exports", {
-            params: { order_by: "sound_type", order_dir: "desc" },
+            params: { sound_type: "calls", order_by: "sound_type", order_dir: "desc" },
         })
     })
 })

@@ -746,7 +746,7 @@ class TestTaxonAdminAPI:
 
         assert response.status_code == 503
 
-    def test_export_taxons_accepts_sorting_only(
+    def test_export_taxons_applies_filters_and_sorting(
         self, client: TestClient, superuser_token_headers: dict, db: Session
     ) -> None:
         taxon = create_test_taxon(
@@ -1229,7 +1229,7 @@ class TestTaxonAdminAPI:
         ).one()
         assert omitted_taxon.cached_common_name is None
 
-    def test_export_taxons_ignores_filter_parameters(
+    def test_export_taxons_filters_by_source_class_and_sync_dates(
         self, taxon_dictionary: Session, client: TestClient, superuser_token_headers: dict, db: Session
     ) -> None:
         seed_taxon_dictionary(taxon_dictionary)
@@ -1252,10 +1252,7 @@ class TestTaxonAdminAPI:
         )
         rows = read_csv_rows(r.text)
         assert rows[0][0] == "taxon_id"
-        assert any(
-            row[0] == str(taxon.taxon_id) and row[1] == "Exportus localis"
-            for row in rows[1:]
-        )
+        assert [row[0] for row in rows[1:]] == [str(taxon.taxon_id)]
 
     def test_get_taxon_options_returns_id_and_name_only(
         self, taxon_dictionary: Session, client: TestClient, superuser_token_headers: dict, db: Session

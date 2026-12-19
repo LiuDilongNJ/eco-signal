@@ -358,7 +358,7 @@ class IndexLogRepository(BaseRepository[IndexLog, Any, Any]):
         accessible_collection_ids: list[int] | None,
         accessible_collection_scopes: list[tuple[int, int]] | None = None,
         page: int = 1,
-        page_size: int = 15,
+        page_size: int | None = 15,
         order_by: str | None = None,
         order_dir: str = "asc",
         **filters,

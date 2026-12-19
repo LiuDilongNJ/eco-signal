@@ -240,7 +240,7 @@ def import_lenses_csv(session: Session, text: str, *, dry_run: bool = False) -> 
 def list_licenses(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -263,7 +263,7 @@ def export_licenses_csv(
     order_dir: str = "asc",
 ) -> str:
     items, _ = list_licenses(
-        session, page=1, page_size=100000, filters=filters, order_by=order_by, order_dir=order_dir
+        session, page=1, page_size=None, filters=filters, order_by=order_by, order_dir=order_dir
     )
     return export_columns_csv(_LICENSE_EXPORT_COLUMNS, items)
 
@@ -327,7 +327,7 @@ def _build_recorder_public(recorder: Recorder, recorder_microphones: list[Record
 def list_recorders(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -374,7 +374,7 @@ def export_recorders_csv(
     order_dir: str = "asc",
 ) -> str:
     items, _ = list_recorders(
-        session, page=1, page_size=100000, filters=filters, order_by=order_by, order_dir=order_dir
+        session, page=1, page_size=None, filters=filters, order_by=order_by, order_dir=order_dir
     )
     links = device_repository.get_recorder_microphones_for_recorders(
         session, [item.recorder_id for item in items]
@@ -632,7 +632,7 @@ def patch_recorder_microphone_links(
 def list_microphones(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -665,7 +665,7 @@ def export_microphones_csv(
     order_dir: str = "asc",
 ) -> str:
     items, _ = list_microphones(
-        session, page=1, page_size=100000, filters=filters, order_by=order_by, order_dir=order_dir
+        session, page=1, page_size=None, filters=filters, order_by=order_by, order_dir=order_dir
     )
     return export_columns_csv(_MICROPHONE_EXPORT_COLUMNS, items)
 
@@ -743,7 +743,7 @@ def _build_camera_public(camera: Camera, camera_lenses: list[CameraLens]) -> Cam
 def list_cameras(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -776,7 +776,7 @@ def export_cameras_csv(
     order_dir: str = "asc",
 ) -> str:
     items, _ = list_cameras(
-        session, page=1, page_size=100000, filters=filters, order_by=order_by, order_dir=order_dir
+        session, page=1, page_size=None, filters=filters, order_by=order_by, order_dir=order_dir
     )
     links = device_repository.get_camera_lenses_for_cameras(
         session, [item.camera_id for item in items]
@@ -950,7 +950,7 @@ def patch_camera_lens_links(
 def list_lenses(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -983,7 +983,7 @@ def export_lenses_csv(
     order_dir: str = "asc",
 ) -> str:
     items, _ = list_lenses(
-        session, page=1, page_size=100000, filters=filters, order_by=order_by, order_dir=order_dir
+        session, page=1, page_size=None, filters=filters, order_by=order_by, order_dir=order_dir
     )
     return export_columns_csv(_LENS_EXPORT_COLUMNS, items)
 
@@ -1067,7 +1067,7 @@ def _build_sensor_public(row: tuple) -> SensorPublic:
 def list_sensors(
     session: Session,
     page: int,
-    page_size: int,
+    page_size: int | None,
     filters: dict | None = None,
     order_by: str = "name",
     order_dir: str = "asc",
@@ -1094,7 +1094,7 @@ def export_sensors_csv(
     order_dir: str = "asc",
 ) -> str:
     items, _ = list_sensors(
-        session, page=1, page_size=100000, filters=filters, order_by=order_by, order_dir=order_dir
+        session, page=1, page_size=None, filters=filters, order_by=order_by, order_dir=order_dir
     )
     return export_columns_csv(_SENSOR_EXPORT_COLUMNS, items)
 

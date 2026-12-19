@@ -73,3 +73,8 @@ export function mapFilterTaxaToSelectOptions(
     if (!taxa?.length) return []
     return taxa.map((t) => ({ label: t.name, value: t.taxon_id }))
 }
+
+export function withoutPagination<T extends { page?: number; page_size?: number }>(params: T) {
+    const { page: _page, page_size: _pageSize, ...filters } = params
+    return filters
+}

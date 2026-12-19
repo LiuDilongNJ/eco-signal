@@ -61,8 +61,10 @@ class SoundClassificationRepository:
         session: Session,
         order_by: str,
         order_dir: str,
+        filters: dict[str, Any],
     ) -> list[SoundClassification]:
-        stmt = self._apply_ordering(select(SoundClassification), order_by, order_dir)
+        stmt = self._apply_filters(select(SoundClassification), filters)
+        stmt = self._apply_ordering(stmt, order_by, order_dir)
         return list(session.exec(stmt).all())
 
     def get(self, session: Session, sound_id: int) -> SoundClassification | None:

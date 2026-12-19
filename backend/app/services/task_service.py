@@ -336,7 +336,7 @@ def list_tasks(
     session: Session,
     current_user: User,
     skip: int = 0,
-    limit: int = 10,
+    limit: int | None = 10,
     task_id: Optional[int] = None,
     type: Optional[str] = None,
     media_name: Optional[str] = None,
@@ -408,6 +408,7 @@ def export_tasks(
     collection_id: int | None = None,
     order_by: str | None = "task_id",
     order_dir: str = "asc",
+    **filters,
 ) -> str:
     if collection_id is not None:
         access_scope_service.resolve_collection_project_id(
@@ -420,11 +421,12 @@ def export_tasks(
         session=session,
         current_user=current_user,
         skip=0,
-        limit=1_000_000,
+        limit=None,
         project_id=project_id,
         collection_id=collection_id,
         order_by=order_by,
         order_dir=order_dir,
+        **filters,
     )
     return export_columns_csv(_TASK_EXPORT_COLUMNS, items)
 

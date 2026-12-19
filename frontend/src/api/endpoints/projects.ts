@@ -51,6 +51,7 @@ export interface ProjectOptionsResponse {
 }
 
 export interface GetProjectsParams {
+    current_project_id?: number
     page?: number
     page_size?: number
     name?: string
@@ -145,7 +146,7 @@ export const projectsApi = {
     },
 
     /** 导出项目数据 */
-    exportCsv(params?: GetProjectsParams) {
+    exportCsv(params?: Omit<GetProjectsParams, "page" | "page_size">) {
         const cleanParams = params ? Object.fromEntries(Object.entries(params).filter(([_, v]) => v !== undefined && v !== '')) : undefined
         return apiClient.download("/v1/projects/exports", { params: cleanParams as any })
     },

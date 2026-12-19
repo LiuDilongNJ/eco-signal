@@ -246,77 +246,49 @@ def _check_user_manage_permission(
     )
 
 
+def _query_users(
+    session: Session,
+    current_user: User,
+    *,
+    page: int,
+    page_size: int | None,
+    project_id: int | None = None,
+    collection_id: int | None = None,
+    scope: str = "current",
+    contribution_role: str | None = None,
+    **filters,
+):
+    allowed_project_ids, allowed_collection_scopes = _resolve_user_list_data_scope(
+        session, current_user, project_id=project_id, collection_id=collection_id, scope=scope,
+    )
+    # Contributor roles belong to the selected project or collection.
+    role = (contribution_role or "").strip() if project_id is not None or collection_id is not None else ""
+    result = user_repository.get_multi_paginated(
+        session,
+        page=page,
+        page_size=page_size,
+        project_id=project_id,
+        collection_id=collection_id,
+        scope=scope,
+        contribution_role=role or None,
+        allowed_project_ids=allowed_project_ids,
+        allowed_collection_scopes=allowed_collection_scopes,
+        include_total=page_size is not None,
+        **filters,
+    )
+    return result, allowed_project_ids, allowed_collection_scopes
+
+
 def list_users(
     session: Session,
     current_user: User,
     page: int = 1,
     page_size: int = 15,
-    user_id: int | None = None,
-    username: str | None = None,
-    name: str | None = None,
-    email: str | None = None,
-    orcid: str | None = None,
-    color: str | None = None,
-    active: bool | None = None,
-    project_id: int | None = None,
-    collection_id: int | None = None,
-    scope: str = "current",
-    contribution_role: str | None = None,
-    order_by: str = "user_id",
-    order_dir: str = "asc"
+    **filters,
 ) -> PagedApiResponse[list[UserListPublic]]:
-    """
-    Retrieve paginated list of users with search, sorting, and data-permission filtering.
-
-    Data permission rules:
-    - Admin: no restriction (all users)
-    - Project manager (project:write): only users in managed projects
-    - Collection manager (collection:write): only users in managed collections
-    """
-    allowed_project_ids, allowed_collection_scopes = _resolve_user_list_data_scope(
-        session,
-        current_user,
-        project_id=project_id,
-        collection_id=collection_id,
-        scope=scope,
+    result, allowed_project_ids, allowed_collection_scopes = _query_users(
+        session, current_user, page=page, page_size=page_size, **filters,
     )
-
-    # contribution_role 仅在明确 project_id / collection_id 上下文时生效；
-    # 若单独传递（无 project_id/collection_id），则忽略该参数。
-    # 列表筛选允许模糊匹配，因此这里不再做角色白名单精确校验。
-    normalized_role = contribution_role.strip() if isinstance(contribution_role, str) else contribution_role
-    if normalized_role == "":
-        normalized_role = None
-
-    effective_contribution_role: str | None = None
-    if collection_id is not None:
-        if normalized_role is not None:
-            effective_contribution_role = normalized_role
-    elif project_id is not None:
-        if normalized_role is not None:
-            effective_contribution_role = normalized_role
-
-    result = user_repository.get_multi_paginated(
-        session,
-        page=page,
-        page_size=page_size,
-        user_id=user_id,
-        username=username,
-        name=name,
-        email=email,
-        orcid=orcid,
-        color=color,
-        active=active,
-        project_id=project_id,
-        collection_id=collection_id,
-        scope=scope,
-        contribution_role=effective_contribution_role,
-        allowed_project_ids=allowed_project_ids,
-        allowed_collection_scopes=allowed_collection_scopes,
-        order_by=order_by,
-        order_dir=order_dir
-    )
-
     manageable_ids: set[int] = set()
     if not permission_service.is_admin(current_user):
         page_user_ids = [
@@ -429,44 +401,8 @@ def list_creator_options(
     )
 
 
-def export_users_csv(
-    session: Session,
-    current_user: User,
-    color: str | None = None,
-    project_id: int | None = None,
-    collection_id: int | None = None,
-    scope: str = "current",
-    order_by: str = "user_id",
-    order_dir: str = "asc",
-) -> str:
-    """Export users to CSV format with data-permission filtering.
-
-    - Admin: exports all users
-    - Project manager: exports users in managed projects
-    - Collection manager: exports users in managed collections
-    """
-    allowed_project_ids, allowed_collection_scopes = _resolve_user_list_data_scope(
-        session,
-        current_user,
-        project_id=project_id,
-        collection_id=collection_id,
-        scope=scope,
-    )
-
-    result = user_repository.get_multi_paginated(
-        session,
-        page=1,
-        page_size=1_000_000,
-        color=color,
-        scope=scope,
-        project_id=project_id,
-        collection_id=collection_id,
-        allowed_project_ids=allowed_project_ids,
-        allowed_collection_scopes=allowed_collection_scopes,
-        order_by=order_by,
-        order_dir=order_dir,
-        include_total=False,
-    )
+def export_users_csv(session: Session, current_user: User, **filters) -> str:
+    result, _, _ = _query_users(session, current_user, page=1, page_size=None, **filters)
 
     # When project_id or collection_id is set, get_multi_paginated returns
     # (User, Contributor) Row tuples — unpack them before CSV export.

@@ -168,8 +168,9 @@ def export_sound_classifications_csv(
     session: Session,
     order_by: str,
     order_dir: str,
+    filters: dict,
 ) -> str:
-    items = sound_classification_repository.list_for_export(session, order_by, order_dir)
+    items = sound_classification_repository.list_for_export(session, order_by, order_dir, filters)
     return export_columns_csv(_EXPORT_COLUMNS, [SoundClassificationPublic.model_validate(item) for item in items])
 
 

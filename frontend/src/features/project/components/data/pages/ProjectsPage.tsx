@@ -2,13 +2,13 @@
  * ProjectsPage - Projects 数据页面
  */
 
-import { useState, useCallback, useRef, useEffect } from "react"
+import { useState, useCallback } from "react"
 import type { Key } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import { AddProjectDrawer } from "../../modals/AddProjectDrawer"
 import { BatchEditProjectDrawer, type BatchEditProjectRecord } from "../../modals/BatchEditProjectDrawer"
 import { extractBatchTargets } from "../../modals/batchEditUtils"
-import { projectsApi } from "../../../../../api/endpoints/projects"
+import { projectsApi, type GetProjectsParams } from "../../../../../api/endpoints/projects"
 import { filesApi } from "../../../../../api/endpoints/files"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { collectAllPages } from "../headerSelectStep"
@@ -48,8 +48,6 @@ const FORM_FIELDS: FormFieldDef[] = [
 export function ProjectsPage() {
     const selectProject = useProjectStore((s) => s.selectProject)
     const currentProjectId = useProjectStore((s) => s.currentProjectId)
-    const currentProjectIdRef = useRef(currentProjectId)
-    useEffect(() => { currentProjectIdRef.current = currentProjectId }, [currentProjectId])
     const upsertProjectOption = useProjectStore((s) => s.upsertProjectOption)
     const setProjectSearch = useProjectStore((s) => s.setProjectSearch)
     const fetchProjectOptions = useProjectStore((s) => s.fetchProjectOptions)
@@ -68,23 +66,10 @@ export function ProjectsPage() {
 
     const { isAdmin: meIsAdmin } = usePermissions()
 
-    const queryProjects = useCallback(async (state: TableState) => {
-        const userFilterPid = state.filters?.project_id
-        if (
-            state.navFilter === "current" &&
-            userFilterPid !== undefined &&
-            userFilterPid !== null &&
-            String(userFilterPid).trim() !== ""
-        ) {
-            const currentPid = currentProjectIdRef.current
-            if (currentPid != null && String(userFilterPid) !== String(currentPid)) {
-                return { rows: [] as RowData[], total: 0 }
-            }
-        }
-
-        const params: any = {
-            page: state.page,
-            page_size: state.pageSize,
+    const buildQueryParams = useCallback((state: TableState) => {
+        const params: GetProjectsParams & Record<string, unknown> = {}
+        if (state.navFilter === "current" && currentProjectId != null) {
+            params.current_project_id = Number(currentProjectId)
         }
 
         if (state.sortKey) {
@@ -107,8 +92,12 @@ export function ProjectsPage() {
                 }
             }
         })
+        return params
+    }, [currentProjectId])
 
-        const res = await projectsApi.getProjects(params)
+    const queryProjects = useCallback(async (state: TableState) => {
+        const params = buildQueryParams(state)
+        const res = await projectsApi.getProjects({ ...params, page: state.page, page_size: state.pageSize })
         const data = res?.data ?? []
         return {
             rows: data.map(p => ({
@@ -118,7 +107,7 @@ export function ProjectsPage() {
             })) as RowData[],
             total: res?.page_info?.total ?? 0,
         }
-    }, [])
+    }, [buildQueryParams])
 
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
@@ -253,33 +242,10 @@ export function ProjectsPage() {
     }, [tableState, handleTableChange, fetchProjectOptions])
 
     const handleExport = useCallback(async () => {
+        if (!tableState) return
         try {
             setLoading(true)
-            const params: any = {}
-            if (tableState) {
-                if (tableState.sortKey) {
-                    params.order_by = tableState.sortKey
-                    params.order_dir = tableState.sortDir || "asc"
-                }
-
-                Object.entries(tableState.filters).forEach(([k, v]) => {
-                    if (v !== "" && v !== null && v !== undefined) {
-                        if (k === "public" || k === "active") {
-                            params[k] = String(v).toLowerCase() === "true"
-                        } else if (k === "project_id") {
-                            params.project_id = Number(v)
-                        } else if (k === "collection_id") {
-                            params.collection_id = Number(v)
-                        } else if (k === "creation_date") {
-                            const [start, end] = String(v).split(",")
-                            if (start) params.creation_date_from = start
-                            if (end) params.creation_date_to = end
-                        } else {
-                            params[k] = String(v).trim()
-                        }
-                    }
-                })
-            }
+            const params = buildQueryParams(tableState)
             const download = await projectsApi.exportCsv(params)
             downloadFile(download)
         } catch (error: any) {
@@ -288,7 +254,7 @@ export function ProjectsPage() {
         } finally {
             setLoading(false)
         }
-    }, [tableState])
+    }, [tableState, buildQueryParams])
 
     const handleViewProject = useCallback(
         (keys: Key[]) => {

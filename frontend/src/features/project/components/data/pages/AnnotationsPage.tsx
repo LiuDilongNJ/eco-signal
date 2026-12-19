@@ -147,11 +147,8 @@ export function AnnotationsPage() {
 
     const columns = useMemo(() => buildAnnotationColumns(setSelectedModelRunId), [])
 
-    const queryAnnotations = useCallback(async (state: TableState) => {
-        const params: any = {
-            page: state.page,
-            page_size: state.pageSize,
-        }
+    const buildQueryParams = useCallback((state: TableState) => {
+        const params: Record<string, unknown> = {}
 
         if (state.sortKey) {
             params.order_by = state.sortKey
@@ -166,8 +163,12 @@ export function AnnotationsPage() {
         if (currentCollectionId && currentCollectionId !== 'all') {
             params.collection_id = Number(currentCollectionId)
         }
+        return params
+    }, [currentProjectId, currentCollectionId])
 
-        const res = await annotationsApi.getList(params)
+    const queryAnnotations = useCallback(async (state: TableState) => {
+        const params = buildQueryParams(state)
+        const res = await annotationsApi.getList({ ...params, page: state.page, page_size: state.pageSize })
         const data = res?.data ?? []
         return {
             rows: data.map((a: any) => ({
@@ -191,7 +192,7 @@ export function AnnotationsPage() {
             })) as RowData[],
             total: res?.page_info?.total ?? data.length,
         }
-    }, [currentProjectId, currentCollectionId])
+    }, [buildQueryParams])
 
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
@@ -339,24 +340,10 @@ export function AnnotationsPage() {
     }
 
     const handleExport = useCallback(async () => {
+        if (!tableState) return
         try {
             setLoading(true)
-            const params: any = {}
-            if (tableState?.sortKey) {
-                params.order_by = tableState.sortKey
-                params.order_dir = tableState.sortDir || "asc"
-            }
-            if (tableState) {
-                applyAnnotationFilters(params, tableState.filters)
-            }
-
-            if (currentProjectId) {
-                params.project_id = Number(currentProjectId)
-            }
-            if (currentCollectionId && currentCollectionId !== 'all') {
-                params.collection_id = Number(currentCollectionId)
-            }
-
+            const params = buildQueryParams(tableState)
             const download = await annotationsApi.exportCsv(params)
             downloadFile(download)
         } catch (error: any) {
@@ -365,7 +352,7 @@ export function AnnotationsPage() {
         } finally {
             setLoading(false)
         }
-    }, [tableState, currentProjectId, currentCollectionId])
+    }, [tableState, buildQueryParams])
 
     const handleView = useCallback((selectedRowKeys: unknown[], selectedRecords?: RowData[]) => {
         if (!canReadMedia) {

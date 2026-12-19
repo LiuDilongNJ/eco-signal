@@ -68,10 +68,7 @@ function buildSiteListParams(
     state: TableState,
     scope: { projectId?: string | number | null; collectionId?: string | number | null },
 ): Record<string, unknown> {
-    const params: Record<string, unknown> = {
-        page: state.page,
-        page_size: state.pageSize,
-    }
+    const params: Record<string, unknown> = {}
 
     const sortKey = state.sortKey
     if (sortKey) {
@@ -166,7 +163,7 @@ export function SitesPage() {
             projectId: currentProjectId,
             collectionId: currentCollectionId,
         })
-        const res = await sitesApi.getList(params)
+        const res = await sitesApi.getList({ ...params, page: state.page, page_size: state.pageSize })
         const data = res?.data ?? []
         return {
             rows: data.map((p: any) => ({

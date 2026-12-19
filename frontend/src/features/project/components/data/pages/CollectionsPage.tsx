@@ -9,7 +9,7 @@ import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLa
 import { collectAllPages } from "../headerSelectStep"
 import { createUuidColumn } from "../uuidColumn"
 import { FileArchive, Library, Link as LinkIcon, PackageOpen } from "lucide-react"
-import { collectionsApi } from "../../../../../api/endpoints/collections"
+import { collectionsApi, type GetCollectionsParams } from "../../../../../api/endpoints/collections"
 import { AddCollectionDrawer } from "../../modals/AddCollectionDrawer"
 import { BatchEditCollectionDrawer, type BatchEditCollectionRecord } from "../../modals/BatchEditCollectionDrawer"
 import { extractBatchTargets } from "../../modals/batchEditUtils"
@@ -123,12 +123,8 @@ export function CollectionsPage() {
     // editing one only needs write on the collection itself.
     const canWriteProject = can("project:write")
 
-    const queryCollections = useCallback(async (state: TableState) => {
-        const params: any = {
-            page: state.page,
-            page_size: state.pageSize,
-            ...state.filters,
-        }
+    const buildQueryParams = useCallback((state: TableState) => {
+        const params: GetCollectionsParams & Record<string, unknown> = {}
 
         if (state.sortKey) {
             params.order_by = state.sortKey
@@ -139,8 +135,8 @@ export function CollectionsPage() {
             if (v !== "" && v !== null && v !== undefined) {
                 if (k === "public_access" || k === "public_tags") {
                     params[k] = String(v).toLowerCase() === "true"
-                } else if (k === "collection_id") {
-                    params.collection_id = Number(v)
+                } else if (k === "collection_id" || k === "project_id") {
+                    params[k] = Number(v)
                 } else if (k === "creation_date") {
                     const [start, end] = String(v).split(",")
                     if (start) params.creation_date_from = start
@@ -148,12 +144,14 @@ export function CollectionsPage() {
                 } else {
                     params[k] = String(v).trim()
                 }
-            } else if (k === "collection_id" || k === "project_id") {
-                delete params[k]
             }
         })
+        return params
+    }, [])
 
-        const res = await collectionsApi.getCollections(params)
+    const queryCollections = useCallback(async (state: TableState) => {
+        const params = buildQueryParams(state)
+        const res = await collectionsApi.getCollections({ ...params, page: state.page, page_size: state.pageSize })
         const data = res?.data ?? []
         return {
             rows: data.map((p: any) => ({
@@ -164,7 +162,7 @@ export function CollectionsPage() {
             })) as RowData[],
             total: res?.page_info?.total ?? data.length,
         }
-    }, [])
+    }, [buildQueryParams])
 
     const fetchTableData = useCallback(async (state: TableState) => {
         const requestId = ++tableRequestIdRef.current
@@ -280,39 +278,11 @@ export function CollectionsPage() {
     }, [tableState, handleTableChange, currentProjectId, fetchCollectionOptions, requestDataMenuRefresh])
 
     const handleExport = useCallback(async () => {
+        if (!tableState) return
         try {
             setLoading(true)
-            const params: any = {}
-            if (tableState) {
-                if (tableState.sortKey) {
-                    params.order_by = tableState.sortKey
-                    params.order_dir = tableState.sortDir || "asc"
-                }
-
-                Object.entries(tableState.filters).forEach(([k, v]) => {
-                    if (v !== "" && v !== null && v !== undefined) {
-                        if (k === "public_access" || k === "public_tags") {
-                            params[k] = String(v).toLowerCase() === "true"
-                        } else if (k === "collection_id") {
-                            params.collection_id = Number(v)
-                        } else if (k === "creation_date") {
-                            const [start, end] = String(v).split(",")
-                            if (start) params.creation_date_from = start
-                            if (end) params.creation_date_to = end
-                        } else {
-                            params[k] = String(v).trim()
-                        }
-                    } else if (k === "collection_id" || k === "project_id") {
-                        delete params[k]
-                    }
-                })
-            }
-
-            // Always pass the current project_id if we are filtering by current project
-            if (currentProjectId) {
-                params.project_id = Number(currentProjectId);
-            }
-
+            const params = buildQueryParams(tableState)
+            params.scope = tableState.navFilter === "all" ? "all" : "current"
             const download = await collectionsApi.exportCsv(params)
             downloadFile(download)
         } catch (error: any) {
@@ -321,7 +291,7 @@ export function CollectionsPage() {
         } finally {
             setLoading(false)
         }
-    }, [tableState, currentProjectId])
+    }, [tableState, buildQueryParams])
 
     const refreshAfterBundleImport = useCallback(async () => {
         if (currentProjectId != null && String(currentProjectId).trim() !== "") {

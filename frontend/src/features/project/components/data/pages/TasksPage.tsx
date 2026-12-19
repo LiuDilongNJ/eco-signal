@@ -8,7 +8,7 @@ import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLa
 import { collectAllPages } from "../headerSelectStep"
 import { message } from "@/components/ui"
 import { tasksApi } from "../../../../../api/endpoints/tasks"
-import type { TaskExportParams, TaskListItem, TaskQueryParams } from "../../../../../api/endpoints/tasks"
+import type { TaskListItem } from "../../../../../api/endpoints/tasks"
 import { useProjectStore } from "../../../stores/useProjectStore"
 import { ListChecks } from "lucide-react"
 import { downloadFile } from "@/utils/download"
@@ -104,21 +104,23 @@ export function TasksPage() {
     const currentProjectId = useProjectStore(s => s.currentProjectId)
     const currentCollectionId = useProjectStore(s => s.currentCollectionId)
 
-    const queryTasks = useCallback(async (state: TableState) => {
-        const params: TaskQueryParams & Record<string, unknown> = {
-            page: state.page,
-            page_size: state.pageSize,
-        }
+    const buildQueryParams = useCallback((state: TableState) => {
+        const params: Record<string, unknown> = {}
         if (state.sortKey) {
             params.order_by = state.sortKey
             params.order_dir = state.sortDir || "asc"
         }
         applyTaskFilters(params, state.filters)
-        if (currentProjectId) params.project_id = Number(currentProjectId)
         if (currentCollectionId && currentCollectionId !== "all") {
             params.collection_id = Number(currentCollectionId)
         }
-        const res = await tasksApi.getList(params)
+        return { ...params, project_id: Number(currentProjectId) }
+    }, [currentProjectId, currentCollectionId])
+
+    const queryTasks = useCallback(async (state: TableState) => {
+        if (!currentProjectId) return { rows: [] as RowData[], total: 0 }
+        const params = buildQueryParams(state)
+        const res = await tasksApi.getList({ ...params, page: state.page, page_size: state.pageSize })
         const data = res?.data ?? []
         return {
             rows: data.map((r: TaskListItem) => ({
@@ -135,7 +137,7 @@ export function TasksPage() {
             })) as RowData[],
             total: res?.page_info?.total ?? data.length,
         }
-    }, [currentProjectId, currentCollectionId])
+    }, [buildQueryParams])
 
     const fetchTableData = useCallback(async (state: TableState) => {
         setLoading(true)
@@ -179,19 +181,7 @@ export function TasksPage() {
 
         try {
             setLoading(true)
-            const params: TaskExportParams = {
-                project_id: Number(currentProjectId),
-            }
-            if (currentCollectionId && currentCollectionId !== "all") {
-                params.collection_id = Number(currentCollectionId)
-            }
-            if (tableState) {
-                if (tableState.sortKey) {
-                    params.order_by = tableState.sortKey
-                    params.order_dir = tableState.sortDir || "asc"
-                }
-            }
-
+            const params = buildQueryParams(tableState)
             const download = await tasksApi.exportCsv(params)
             downloadFile(download)
         } catch (error: unknown) {
@@ -200,7 +190,7 @@ export function TasksPage() {
         } finally {
             setLoading(false)
         }
-    }, [tableState, currentProjectId, currentCollectionId])
+    }, [tableState, buildQueryParams, currentProjectId])
 
     const handleView = useCallback((selectedKeys: unknown[], selectedRecords?: RowData[]) => {
         if (selectedKeys.length === 0) {

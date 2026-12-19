@@ -134,16 +134,7 @@ def list_taxon_options(
     return api_page(data=[TaxonOption.model_validate(item) for item in items], total=total, page=page, page_size=page_size)
 
 
-@router.get(
-    "",
-    response_model=PagedApiResponse[list[TaxonListItem]],
-    dependencies=[Depends(get_current_active_superuser)],
-    summary="获取分类群列表 / List Taxons",
-)
-def list_taxons(
-    session: SessionDep,
-    page: int = Query(default=1, ge=1, description="页码 / Page number"),
-    page_size: int = Query(default=20, ge=1, le=100, description="每页条数 / Page size"),
+def _taxon_filters(
     taxon_id: Optional[int] = Query(default=None, description="按 taxon_id 精确筛选 / Filter by taxon_id (exact)"),
     q: Optional[str] = Query(default=None, description="按学名或俗名关键字搜索 / Keyword search on scientific or common name"),
     cached_scientific_name: Optional[str] = Query(default=None, description="按学名模糊筛选 / Fuzzy filter by scientific name"),
@@ -160,16 +151,8 @@ def list_taxons(
     creation_date_to: Optional[date] = Query(default=None, description="创建日期截止 YYYY-MM-DD / Creation date to"),
     last_synced_from: Optional[date] = Query(default=None, description="最后同步时间起始 YYYY-MM-DD / Last synced from"),
     last_synced_to: Optional[date] = Query(default=None, description="最后同步时间截止 YYYY-MM-DD / Last synced to"),
-    order_by: str = Query(default="taxon_id", description="排序字段：taxon_id, scientific_name, common_name, col_species_name, col_genus_name, col_family_name, col_order_name, col_class_name, taxonomy_source, creation_date, last_synced / Sort field"),
-    order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction"),
-) -> Any:
-    """
-    获取分类群列表（分页，支持多字段筛选和排序）。
-    Get paginated taxon list with multi-field filter and sort support.
-
-    仅管理员可访问。 / Admin only.
-    """
-    filters = {
+) -> dict[str, Any]:
+    return {
         "taxon_id": taxon_id,
         "q": q,
         "cached_scientific_name": cached_scientific_name,
@@ -187,6 +170,28 @@ def list_taxons(
         "last_synced_from": _date_start(last_synced_from),
         "last_synced_to": _date_end(last_synced_to),
     }
+
+
+@router.get(
+    "",
+    response_model=PagedApiResponse[list[TaxonListItem]],
+    dependencies=[Depends(get_current_active_superuser)],
+    summary="获取分类群列表 / List Taxons",
+)
+def list_taxons(
+    session: SessionDep,
+    page: int = Query(default=1, ge=1, description="页码 / Page number"),
+    page_size: int = Query(default=20, ge=1, le=100, description="每页条数 / Page size"),
+    filters: dict[str, Any] = Depends(_taxon_filters),
+    order_by: str = Query(default="taxon_id", description="排序字段：taxon_id, scientific_name, common_name, col_species_name, col_genus_name, col_family_name, col_order_name, col_class_name, taxonomy_source, creation_date, last_synced / Sort field"),
+    order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction"),
+) -> Any:
+    """
+    获取分类群列表（分页，支持多字段筛选和排序）。
+    Get paginated taxon list with multi-field filter and sort support.
+
+    仅管理员可访问。 / Admin only.
+    """
     try:
         items, total = taxon_repository.list_taxons(
             session, page, page_size, filters, order_by, order_dir
@@ -203,10 +208,14 @@ def list_taxons(
 )
 def export_taxons(
     session: SessionDep,
+    filters: dict[str, Any] = Depends(_taxon_filters),
     order_by: str = Query(default="taxon_id", description="排序字段：taxon_id, scientific_name, common_name, col_species_name, col_genus_name, col_family_name, col_order_name, col_class_name, taxonomy_source, creation_date, last_synced / Sort field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction"),
 ) -> Any:
-    csv_content = taxon_service.export_taxons_csv(session, {}, order_by, order_dir)
+    try:
+        csv_content = taxon_service.export_taxons_csv(session, filters, order_by, order_dir)
+    except RemoteTaxonLookupError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return csv_response(csv_content, "taxa.csv")
 
 

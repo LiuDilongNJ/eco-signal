@@ -88,7 +88,7 @@ export const soundClassificationsApi = {
         }>(`${BASE}/imports`, formData)
     },
 
-    exportCsv(params?: Pick<ListSoundClassificationParams, "order_by" | "order_dir">) {
+    exportCsv(params?: Omit<ListSoundClassificationParams, "page" | "page_size">) {
         return apiClient.download(`${BASE}/exports`, {
             params: cleanParams(params as Record<string, unknown>),
         })

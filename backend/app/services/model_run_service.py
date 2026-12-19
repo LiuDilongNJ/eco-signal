@@ -120,7 +120,7 @@ def list_model_runs(
     current_user: User,
     *,
     page: int = 1,
-    page_size: int = 20,
+    page_size: int | None = 20,
     order_by: str | None = "model_run_id",
     order_dir: str = "asc",
     **filters: Any,
@@ -219,19 +219,15 @@ def export_model_runs_csv(
     session: Session,
     current_user: User,
     *,
-    project_id: int | None = None,
     order_by: str = "model_run_id",
     order_dir: str = "asc",
+    **filters: Any,
 ) -> str:
-    """Export model run logs to CSV within the caller's authorized scope."""
-    filters: dict[str, Any] = {}
-    if project_id is not None:
-        filters["project_id"] = project_id
     items, _ = list_model_runs(
         session,
         current_user,
         page=1,
-        page_size=1_000_000,
+        page_size=None,
         order_by=order_by,
         order_dir=order_dir,
         **filters,

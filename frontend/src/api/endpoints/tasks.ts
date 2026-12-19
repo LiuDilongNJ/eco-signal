@@ -66,12 +66,7 @@ export interface TaskQueryParams {
     order_dir?: "asc" | "desc"
 }
 
-export interface TaskExportParams {
-    project_id: number
-    collection_id?: number
-    order_by?: string
-    order_dir?: "asc" | "desc"
-}
+export type TaskExportParams = Omit<TaskQueryParams, "page" | "page_size"> & { project_id: number }
 
 export const tasksApi = {
     getList(params: TaskQueryParams) {

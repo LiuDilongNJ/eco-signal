@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.responses import csv_response
@@ -238,6 +238,64 @@ def create_site(
 
 
 
+def _site_filters(
+    project_id: int = Query(..., description="项目 ID（必填）/ Project ID (required)"),
+    collection_id: Optional[int] = Query(None, description="集合 ID / Collection ID"),
+    name: Optional[str] = Query(None, description="站点名称（模糊）/ Site name (fuzzy)"),
+    site_id: Optional[int] = Query(None, description="按站点 ID 精确筛选 / Filter by site ID (exact)"),
+    uuid: Optional[str] = Query(None, description="按 UUID 精确筛选 / Filter by UUID (exact)"),
+    latitude:           Optional[str] = Query(None, description="纬度区间 min,max / Latitude range min,max"),
+    longitude:          Optional[str] = Query(None, description="经度区间 min,max / Longitude range min,max"),
+    topography_m:       Optional[str] = Query(None, description="地形高度区间(m) min,max / Topography range (m) min,max"),
+    freshwater_depth_m: Optional[str] = Query(None, description="水深区间(m) min,max / Freshwater depth range (m) min,max"),
+    realm_id: Optional[int] = Query(None),
+    biome_id: Optional[int] = Query(None),
+    functional_type_id: Optional[int] = Query(None),
+    gadm0: Optional[str] = Query(None, description="国家/地区名称模糊筛选 / Fuzzy filter by country or region name"),
+    gadm1: Optional[str] = Query(None, description="省/州名称模糊筛选 / Fuzzy filter by province or state name"),
+    gadm2: Optional[str] = Query(None, description="市/县名称模糊筛选 / Fuzzy filter by city or district name"),
+    iho: Optional[str] = Query(None, description="海域名称模糊筛选 / Fuzzy filter by IHO sea area name"),
+    realm_name: Optional[str] = Query(None, description="Realm 名称模糊筛选 / Fuzzy filter by realm name"),
+    biome_name: Optional[str] = Query(None, description="Biome 名称模糊筛选 / Fuzzy filter by biome name"),
+    functional_type_name: Optional[str] = Query(None, description="Functional type 名称模糊筛选 / Fuzzy filter by functional type name"),
+    iho_id: Optional[int] = Query(None, description="海域选项 ID / IHO sea area ID"),
+    gadm0_gid: Optional[str] = Query(None, description="国家/地区 GADM ID / Country GADM ID"),
+    gadm1_gid: Optional[str] = Query(None, description="省/州 GADM ID / Province/state GADM ID"),
+    gadm2_gid: Optional[str] = Query(None, description="市/县 GADM ID / City/district GADM ID"),
+    creator_id: Optional[int] = Query(None),
+    creator_name: Optional[str] = Query(None, description="创建者名称模糊筛选（大小写不敏感） / Fuzzy filter by creator name (case-insensitive)"),
+    creation_date_from: Optional[datetime] = Query(None),
+    creation_date_to: Optional[datetime] = Query(None),
+) -> dict[str, Any]:
+    _lat_min,  _lat_max  = parse_range(latitude)
+    _lng_min,  _lng_max  = parse_range(longitude)
+    _topo_min, _topo_max = parse_range(topography_m)
+    _fwd_min,  _fwd_max  = parse_range(freshwater_depth_m)
+
+    return {
+        k: v for k, v in {
+            "project_id": project_id, "collection_id": collection_id,
+            "name": name,
+            "site_id": site_id,
+            "uuid": parse_uuid(uuid),
+            "latitude_min":         _lat_min,  "latitude_max":         _lat_max,
+            "longitude_min":        _lng_min,  "longitude_max":        _lng_max,
+            "topography_m_min":       _topo_min, "topography_m_max":       _topo_max,
+            "freshwater_depth_m_min": _fwd_min,  "freshwater_depth_m_max": _fwd_max,
+            "realm_id": realm_id, "biome_id": biome_id,
+            "functional_type_id": functional_type_id,
+            "gadm0": gadm0, "gadm1": gadm1, "gadm2": gadm2,
+            "iho": iho,
+            "realm_name": realm_name, "biome_name": biome_name, "functional_type_name": functional_type_name,
+            "iho_id": iho_id, "gadm0_gid": gadm0_gid, "gadm1_gid": gadm1_gid, "gadm2_gid": gadm2_gid,
+            "creator_id": creator_id,
+            "creator_name": creator_name,
+            "creation_date_from": creation_date_from,
+            "creation_date_to": creation_date_to,
+        }.items() if v is not None
+    }
+
+
 @router.get(
     "/exports",
     summary="导出站点 CSV / Export Sites to CSV",
@@ -245,8 +303,7 @@ def create_site(
 def export_sites(
     session: SessionDep,
     current_user: CurrentUser,
-    project_id: int = Query(..., description="项目 ID（必填）/ Project ID (required)"),
-    collection_id: Optional[int] = Query(None, description="集合 ID / Collection ID"),
+    filters: dict[str, Any] = Depends(_site_filters),
     order_by: str = Query(default="site_id", description="排序字段 / Sort field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc / Sort direction"),
 ):
@@ -256,12 +313,6 @@ def export_sites(
     使用与列表接口相同的权限和筛选规则。
     Uses the same permission and filtering rules as the list endpoint.
     """
-    filters = {
-        k: v for k, v in {
-            "project_id": project_id,
-            "collection_id": collection_id,
-        }.items() if v is not None
-    }
     csv_content = site_service.export_site_csv(
         session,
         current_user,
@@ -308,33 +359,7 @@ def export_site_collection_assignments(
 def list_sites(
     session: SessionDep,
     current_user: CurrentUser,
-    project_id: int = Query(..., description="项目 ID（必填）/ Project ID (required)"),
-    collection_id: Optional[int] = Query(None, description="集合 ID / Collection ID"),
-    name: Optional[str] = Query(None, description="站点名称（模糊）/ Site name (fuzzy)"),
-    site_id: Optional[int] = Query(None, description="按站点 ID 精确筛选 / Filter by site ID (exact)"),
-    uuid: Optional[str] = Query(None, description="按 UUID 精确筛选 / Filter by UUID (exact)"),
-    latitude:           Optional[str] = Query(None, description="纬度区间 min,max / Latitude range min,max"),
-    longitude:          Optional[str] = Query(None, description="经度区间 min,max / Longitude range min,max"),
-    topography_m:       Optional[str] = Query(None, description="地形高度区间(m) min,max / Topography range (m) min,max"),
-    freshwater_depth_m: Optional[str] = Query(None, description="水深区间(m) min,max / Freshwater depth range (m) min,max"),
-    realm_id: Optional[int] = Query(None),
-    biome_id: Optional[int] = Query(None),
-    functional_type_id: Optional[int] = Query(None),
-    gadm0: Optional[str] = Query(None, description="国家/地区名称模糊筛选 / Fuzzy filter by country or region name"),
-    gadm1: Optional[str] = Query(None, description="省/州名称模糊筛选 / Fuzzy filter by province or state name"),
-    gadm2: Optional[str] = Query(None, description="市/县名称模糊筛选 / Fuzzy filter by city or district name"),
-    iho: Optional[str] = Query(None, description="海域名称模糊筛选 / Fuzzy filter by IHO sea area name"),
-    realm_name: Optional[str] = Query(None, description="Realm 名称模糊筛选 / Fuzzy filter by realm name"),
-    biome_name: Optional[str] = Query(None, description="Biome 名称模糊筛选 / Fuzzy filter by biome name"),
-    functional_type_name: Optional[str] = Query(None, description="Functional type 名称模糊筛选 / Fuzzy filter by functional type name"),
-    iho_id: Optional[int] = Query(None, description="海域选项 ID / IHO sea area ID"),
-    gadm0_gid: Optional[str] = Query(None, description="国家/地区 GADM ID / Country GADM ID"),
-    gadm1_gid: Optional[str] = Query(None, description="省/州 GADM ID / Province/state GADM ID"),
-    gadm2_gid: Optional[str] = Query(None, description="市/县 GADM ID / City/district GADM ID"),
-    creator_id: Optional[int] = Query(None),
-    creator_name: Optional[str] = Query(None, description="创建者名称模糊筛选（大小写不敏感） / Fuzzy filter by creator name (case-insensitive)"),
-    creation_date_from: Optional[datetime] = Query(None),
-    creation_date_to: Optional[datetime] = Query(None),
+    filters: dict[str, Any] = Depends(_site_filters),
     order_by: str = Query(default="site_id", description="排序字段：site_id, name, topography_m, freshwater_depth_m, creator_id, creation_date, realm_name, biome_name, functional_type_name / Order by field"),
     order_dir: str = Query(default="asc", description="排序方向 asc/desc / Order direction"),
     page: int = Query(default=1, ge=1, description="页码 / Page number"),
@@ -348,33 +373,6 @@ def list_sites(
       Admins see all sites; regular users only see sites in their accessible collections.
     - project_id 为必填参数。 / project_id is required.
     """
-    _lat_min,  _lat_max  = parse_range(latitude)
-    _lng_min,  _lng_max  = parse_range(longitude)
-    _topo_min, _topo_max = parse_range(topography_m)
-    _fwd_min,  _fwd_max  = parse_range(freshwater_depth_m)
-
-    filters = {
-        k: v for k, v in {
-            "project_id": project_id, "collection_id": collection_id,
-            "name": name,
-            "site_id": site_id,
-            "uuid": parse_uuid(uuid),
-            "latitude_min":         _lat_min,  "latitude_max":         _lat_max,
-            "longitude_min":        _lng_min,  "longitude_max":        _lng_max,
-            "topography_m_min":       _topo_min, "topography_m_max":       _topo_max,
-            "freshwater_depth_m_min": _fwd_min,  "freshwater_depth_m_max": _fwd_max,
-            "realm_id": realm_id, "biome_id": biome_id,
-            "functional_type_id": functional_type_id,
-            "gadm0": gadm0, "gadm1": gadm1, "gadm2": gadm2,
-            "iho": iho,
-            "realm_name": realm_name, "biome_name": biome_name, "functional_type_name": functional_type_name,
-            "iho_id": iho_id, "gadm0_gid": gadm0_gid, "gadm1_gid": gadm1_gid, "gadm2_gid": gadm2_gid,
-            "creator_id": creator_id,
-            "creator_name": creator_name,
-            "creation_date_from": creation_date_from,
-            "creation_date_to": creation_date_to,
-        }.items() if v is not None
-    }
     result = site_service.list_sites(
         session, current_user,
         page=page, page_size=page_size,

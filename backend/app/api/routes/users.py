@@ -1,7 +1,7 @@
 """用户 API 路由。 / Users API routes."""
 from typing import Any, Literal
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 from app.api.deps import (
     ActiveManager,
@@ -70,16 +70,7 @@ async def import_users(
     return api_success(message="Import validation completed" if dry_run else "Import completed", data=attach_import_metadata(report, parsed, dry_run=dry_run))
 
 
-@router.get(
-    "",
-    response_model=PagedApiResponse[list[UserListPublic]],
-    summary="列出用户 / List Users"
-)
-def list_users(
-    session: SessionDep,
-    current_user: ActiveManager,
-    page: int = Query(default=1, ge=1, description="页码 / Page number"),
-    page_size: int = Query(default=settings.DEFAULT_PAGE_LIMIT, ge=1, le=100, description="每页条目数 / Items per page"),
+def _user_filters(
     user_id: int | None = Query(default=None, description="通过 ID 搜索 / Search by ID"),
     username: str | None = Query(default=None, description="通过用户名搜索 / Search by username"),
     name: str | None = Query(default=None, description="通过姓名搜索 / Search by name"),
@@ -91,6 +82,33 @@ def list_users(
     collection_id: int | None = Query(default=None, description="通过集合 ID 筛选 / Filter by collection ID"),
     scope: Literal["current", "all"] = Query(default="current", description="范围模式：current=按 project_id/collection_id 过滤；all=仅用于 contrib 关联上下文，不作为筛选条件 / Scope mode: current=filter by project_id/collection_id; all=use as contrib context only"),
     contrib: str | None = Query(default=None, description="贡献者角色模糊筛选（需配合 project_id 或 collection_id 才生效）/ Fuzzy filter by contributor role (effective only with project_id or collection_id)"),
+) -> dict[str, Any]:
+    return {
+        "user_id": user_id,
+        "username": username,
+        "name": name,
+        "email": email,
+        "orcid": orcid,
+        "color": color,
+        "active": active,
+        "project_id": project_id,
+        "collection_id": collection_id,
+        "scope": scope,
+        "contribution_role": contrib,
+    }
+
+
+@router.get(
+    "",
+    response_model=PagedApiResponse[list[UserListPublic]],
+    summary="列出用户 / List Users"
+)
+def list_users(
+    session: SessionDep,
+    current_user: ActiveManager,
+    page: int = Query(default=1, ge=1, description="页码 / Page number"),
+    page_size: int = Query(default=settings.DEFAULT_PAGE_LIMIT, ge=1, le=100, description="每页条目数 / Items per page"),
+    filters: dict[str, Any] = Depends(_user_filters),
     order_by: str = Query(default="user_id", description="排序字段：user_id, username, name, email, orcid, active, contrib（仅在 project_id 或 collection_id 上下文生效） / Sort field: user_id, username, name, email, orcid, active, contrib (effective only with project_id or collection_id context)"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction")
 ) -> Any:
@@ -105,19 +123,9 @@ def list_users(
         current_user=current_user,
         page=page,
         page_size=page_size,
-        user_id=user_id,
-        username=username,
-        name=name,
-        email=email,
-        orcid=orcid,
-        color=color,
-        active=active,
-        project_id=project_id,
-        collection_id=collection_id,
-        scope=scope,
-        contribution_role=contrib,
         order_by=order_by,
-        order_dir=order_dir
+        order_dir=order_dir,
+        **filters,
     )
 
 
@@ -148,13 +156,7 @@ def list_creator_candidates(
 def export_users(
     session: SessionDep,
     current_user: ActiveManager,
-    color: str | None = Query(default=None, description="颜色值模糊筛选（大小写不敏感） / Fuzzy filter by color hex value (case-insensitive)"),
-    project_id: int | None = Query(default=None, description="项目 ID / Project ID"),
-    collection_id: int | None = Query(default=None, description="集合 ID / Collection ID"),
-    scope: Literal["current", "all"] = Query(
-        default="current",
-        description="范围模式：current=按 project_id/collection_id 过滤；all=仅用于贡献者关联上下文，不作为筛选条件 / Scope mode: current=filter by project_id/collection_id; all=use as contributor context only",
-    ),
+    filters: dict[str, Any] = Depends(_user_filters),
     order_by: str = Query(default="user_id", description="排序字段：user_id, username, name, email, orcid, active, contrib（仅在 project_id 或 collection_id 上下文生效） / Sort field: user_id, username, name, email, orcid, active, contrib (effective only with project_id or collection_id context)"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc / Sort direction"),
 ):
@@ -168,12 +170,9 @@ def export_users(
     csv_content = user_service.export_users_csv(
         session,
         current_user=current_user,
-        color=color,
-        project_id=project_id,
-        collection_id=collection_id,
-        scope=scope,
         order_by=order_by,
         order_dir=order_dir,
+        **filters,
     )
 
     return csv_response(csv_content, "users.csv")

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, File, Form, Path, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Path, Query, UploadFile
 
 from app.api.deps import CurrentUser, SessionDep
 from app.api.responses import csv_response
@@ -56,14 +56,9 @@ async def import_reviews(
     return api_success(message="Import validation completed" if dry_run else "Import completed", data=attach_import_metadata(report, parsed, dry_run=dry_run))
 
 
-@router.get("", response_model=PagedApiResponse[list[ReviewRead]], summary="获取评审列表 | Get reviews list")
-def read_reviews(
-    session: SessionDep,
-    current_user: CurrentUser,
+def _review_filters(
     project_id: int = Query(..., description="项目 ID | Project ID"),
     collection_id: int | None = Query(None, description="集合 ID 筛选 | Filter by collection ID"),
-    page: int = Query(1, ge=1, description="页码 | Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="每页数量 | Items per page"),
     annotation_id: int | None = Query(None, description="注释 ID 筛选 | Filter by annotation ID"),
     media_name: str | None = Query(None, description="媒体名称筛选 | Filter by media name"),
     media_type: MediaType | None = Query(None, description="媒体类型精确筛选 | Exact media type filter"),
@@ -76,15 +71,8 @@ def read_reviews(
     note: str | None = Query(None, description="备注筛选 | Filter by note content"),
     creation_date_from: datetime | None = Query(None, description="创建时间起 | Creation date from"),
     creation_date_to: datetime | None = Query(None, description="创建时间止 | Creation date to"),
-    order_by:  str = Query("creation_date", description="排序字段 | Sort by field"),
-    order_dir: str = Query("desc", description="排序方向 asc/desc | Sort direction"),
-) -> Any:
-    """
-    获取满足条件的评审列表，按权限过滤数据。
-    
-    Get a paginated list of reviews matching the criteria, masked by read permissions.
-    """
-    filters = {
+) -> dict[str, Any]:
+    return {
         k: v for k, v in {
             "annotation_id": annotation_id,
             "media_name": media_name,
@@ -103,6 +91,22 @@ def read_reviews(
         }.items() if v is not None
     }
 
+
+@router.get("", response_model=PagedApiResponse[list[ReviewRead]], summary="获取评审列表 | Get reviews list")
+def read_reviews(
+    session: SessionDep,
+    current_user: CurrentUser,
+    page: int = Query(1, ge=1, description="页码 | Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="每页数量 | Items per page"),
+    filters: dict[str, Any] = Depends(_review_filters),
+    order_by:  str = Query("creation_date", description="排序字段 | Sort by field"),
+    order_dir: str = Query("desc", description="排序方向 asc/desc | Sort direction"),
+) -> Any:
+    """
+    获取满足条件的评审列表，按权限过滤数据。
+
+    Get a paginated list of reviews matching the criteria, masked by read permissions.
+    """
     items, total = review_service.list_reviews(
         session=session,
         user=current_user,
@@ -120,16 +124,7 @@ def read_reviews(
 def export_reviews(
     session: SessionDep,
     current_user: CurrentUser,
-    project_id: int = Query(..., description="项目 ID | Project ID"),
-    collection_id: int | None = Query(None, description="集合 ID 筛选 | Filter by collection ID"),
-    annotation_id: int | None = Query(None, description="注释 ID 筛选 | Filter by annotation ID"),
-    media_name: str | None = Query(None, description="媒体名称筛选 | Filter by media name"),
-    reviewer_id: int | None = Query(None, description="评审者 ID 筛选 | Filter by reviewer ID"),
-    status_id: int | None = Query(None, description="状态 ID 筛选 | Filter by status ID"),
-    taxon_id: int | None = Query(None, description="物种 ID 筛选 | Filter by taxon ID"),
-    note: str | None = Query(None, description="备注筛选 | Filter by note content"),
-    creation_date_from: datetime | None = Query(None, description="创建时间起 | Creation date from"),
-    creation_date_to: datetime | None = Query(None, description="创建时间止 | Creation date to"),
+    filters: dict[str, Any] = Depends(_review_filters),
     order_by:  str = Query("creation_date", description="排序字段 | Sort by field"),
     order_dir: str = Query("desc", description="排序方向 asc/desc | Sort direction"),
 ):
@@ -138,13 +133,6 @@ def export_reviews(
     
     Export matching reviews to a CSV file.
     """
-    filters = {
-        k: v for k, v in {
-            "project_id": project_id,
-            "collection_id": collection_id,
-        }.items() if v is not None
-    }
-
     csv_content = review_service.export_review_csv(
         session=session,
         user=current_user,

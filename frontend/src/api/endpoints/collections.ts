@@ -34,6 +34,7 @@ export interface CollectionOption {
 }
 
 export interface GetCollectionsParams {
+    project_id?: number;
     page?: number;
     page_size?: number;
     order_by?: string;
@@ -192,7 +193,7 @@ export const collectionsApi = {
     },
 
     /** 导出 Collection 数据 */
-    exportCsv(params?: GetCollectionsParams) {
+    exportCsv(params?: Omit<GetCollectionsParams, "page" | "page_size"> & { scope?: "current" | "all" }) {
         const cleanParams = params ? Object.fromEntries(Object.entries(params).filter(([_, v]) => v !== undefined && v !== '')) : undefined
         return apiClient.download("/v1/collections/exports", { params: cleanParams as any })
     },

@@ -21,6 +21,18 @@ from app.services import sound_classification_service
 router = APIRouter(prefix="/sound-classification-records", tags=["声景分类 / sound classifications"])
 
 
+def _sound_classification_filters(
+    sound_id: int | None = Query(default=None, description="声音分类 ID / Sound classification ID"),
+    soundscape_component: str | None = Query(default=None, description="声景组成成分 / Soundscape component"),
+    sound_type: str | None = Query(default=None, description="声音类型 / Sound type"),
+) -> dict[str, Any]:
+    return {
+        "sound_id": sound_id,
+        "soundscape_component": soundscape_component,
+        "sound_type": sound_type,
+    }
+
+
 @router.get(
     "",
     response_model=PagedApiResponse[list[SoundClassificationPublic]],
@@ -31,9 +43,7 @@ def list_sound_classifications(
     session: SessionDep,
     page: int = Query(default=1, ge=1, description="页码 / Page number"),
     page_size: int = Query(default=20, ge=1, le=100, description="每页条数 / Page size"),
-    sound_id: int | None = Query(default=None, description="声音分类 ID / Sound classification ID"),
-    soundscape_component: str | None = Query(default=None, description="声景组成成分 / Soundscape component"),
-    sound_type: str | None = Query(default=None, description="声音类型 / Sound type"),
+    filters: dict[str, Any] = Depends(_sound_classification_filters),
     order_by: str = Query(default="sound_id", pattern="^(sound_id|soundscape_component|sound_type)$", description="排序字段 / Sort field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction"),
 ) -> Any:
@@ -42,11 +52,7 @@ def list_sound_classifications(
         session,
         page,
         page_size,
-        {
-            "sound_id": sound_id,
-            "soundscape_component": soundscape_component,
-            "sound_type": sound_type,
-        },
+        filters,
         order_by,
         order_dir,
     )
@@ -60,11 +66,12 @@ def list_sound_classifications(
 )
 def export_sound_classifications(
     session: SessionDep,
+    filters: dict[str, Any] = Depends(_sound_classification_filters),
     order_by: str = Query(default="sound_id", pattern="^(sound_id|soundscape_component|sound_type)$", description="排序字段 / Sort field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction"),
 ) -> Any:
-    """导出全部声景分类。 / Export all sound classifications."""
-    content = sound_classification_service.export_sound_classifications_csv(session, order_by, order_dir)
+    """导出筛选后的声景分类。 / Export matching sound classifications."""
+    content = sound_classification_service.export_sound_classifications_csv(session, order_by, order_dir, filters)
     return csv_response(content, "sound-classifications.csv")
 
 

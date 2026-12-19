@@ -392,6 +392,13 @@ def test_export_model_runs_csv(
     exported_ids = {int(r["model_run_id"]) for r in rows}
     assert run_a.model_run_id in exported_ids
     assert run_b.model_run_id not in exported_ids
+    filtered = client.get(
+        f"{MODEL_RUNS_URL}/exports",
+        params={"project_id": project_a.project_id, "model_run_id": run_b.model_run_id},
+        headers=_auth_headers(user_a),
+    )
+    assert filtered.status_code == 200
+    assert read_csv_dict_rows(filtered.text) == []
 
 
 def test_delete_model_run_blocked_then_allowed_after_annotation_cleanup(

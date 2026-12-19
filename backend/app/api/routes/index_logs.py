@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, Body, File, Form, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Query, UploadFile
 
 from app.api.deps import CurrentUser, SessionDep
 from app.api.responses import csv_response
@@ -76,50 +76,7 @@ def create_index_log(
     return api_success(data=result)
 
 
-@router.get(
-    "/exports",
-    summary="导出指数日志 CSV / Export index logs to CSV",
-)
-def export_index_logs(
-    session: SessionDep,
-    current_user: CurrentUser,
-    project_id: Optional[int] = Query(None, description="项目 ID / Project ID"),
-    collection_id: Optional[int] = Query(None, description="集合 ID / Collection ID"),
-    order_by:  Optional[str] = Query(None,   description="排序字段 / Field to sort by"),
-    order_dir: str           = Query("asc", description="排序方向 asc/desc / Sort direction"),
-):
-    """
-    导出指数日志数据为 CSV 文件。 / Export index log data as a CSV file.
-    只导出模型字段，遵循 BaseRepository 导出规范。
-    """
-    filters = {
-        k: v for k, v in {
-            "project_id": project_id,
-            "collection_id": collection_id,
-        }.items() if v is not None
-    }
-    
-    csv_content = index_log_service.export_index_logs(
-        session=session,
-        current_user=current_user,
-        order_by=order_by,
-        order_dir=order_dir,
-        **filters,
-    )
-    
-    return csv_response(csv_content, "index-logs.csv")
-
-
-@router.get(
-    "",
-    response_model=PagedApiResponse[list[IndexLogRead]],
-    summary="获取指数日志列表 / Get index logs list",
-)
-def get_index_logs(
-    session: SessionDep,
-    current_user: CurrentUser,
-    page: int = Query(1, ge=1, description="页码 / Page number"),
-    page_size: int = Query(15, ge=1, le=100, description="每页数量 / Items per page"),
+def _index_log_filters(
     project_id: Optional[int] = Query(None, description="项目 ID / Project ID"),
     collection_id: Optional[int] = Query(None, description="集合 ID / Collection ID"),
     media_id: Optional[int] = Query(None, description="媒体 ID / Media ID"),
@@ -144,13 +101,8 @@ def get_index_logs(
     index_type: Optional[str] = Query(None, description="指数名称模糊筛选 / Fuzzy filter by index name"),
     creation_date_from: Optional[datetime] = Query(None, description="创建时间起 / Created from"),
     creation_date_to: Optional[datetime] = Query(None, description="创建时间止 / Created to"),
-    order_by:  Optional[str] = Query(None,   description="排序字段 / Field to sort by"),
-    order_dir: str           = Query("asc", description="排序方向 asc/desc / Sort direction"),
-) -> Any:
-    """
-    获取分页的指数日志列表。 / Get paginated list of index logs.
-    """
-    filters = {
+) -> dict[str, Any]:
+    return {
         k: v for k, v in {
             "project_id": project_id,
             "collection_id": collection_id,
@@ -169,7 +121,51 @@ def get_index_logs(
             "creation_date_to": creation_date_to,
         }.items() if v is not None
     }
+
+
+@router.get(
+    "/exports",
+    summary="导出指数日志 CSV / Export index logs to CSV",
+)
+def export_index_logs(
+    session: SessionDep,
+    current_user: CurrentUser,
+    filters: dict[str, Any] = Depends(_index_log_filters),
+    order_by:  Optional[str] = Query(None,   description="排序字段 / Field to sort by"),
+    order_dir: str           = Query("asc", description="排序方向 asc/desc / Sort direction"),
+):
+    """
+    导出指数日志数据为 CSV 文件。 / Export index log data as a CSV file.
+    只导出模型字段，遵循 BaseRepository 导出规范。
+    """
+    csv_content = index_log_service.export_index_logs(
+        session=session,
+        current_user=current_user,
+        order_by=order_by,
+        order_dir=order_dir,
+        **filters,
+    )
     
+    return csv_response(csv_content, "index-logs.csv")
+
+
+@router.get(
+    "",
+    response_model=PagedApiResponse[list[IndexLogRead]],
+    summary="获取指数日志列表 / Get index logs list",
+)
+def get_index_logs(
+    session: SessionDep,
+    current_user: CurrentUser,
+    page: int = Query(1, ge=1, description="页码 / Page number"),
+    page_size: int = Query(15, ge=1, le=100, description="每页数量 / Items per page"),
+    filters: dict[str, Any] = Depends(_index_log_filters),
+    order_by:  Optional[str] = Query(None,   description="排序字段 / Field to sort by"),
+    order_dir: str           = Query("asc", description="排序方向 asc/desc / Sort direction"),
+) -> Any:
+    """
+    获取分页的指数日志列表。 / Get paginated list of index logs.
+    """
     items, total = index_log_service.list_index_logs(
         session=session,
         current_user=current_user,

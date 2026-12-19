@@ -56,24 +56,7 @@ export interface ReviewsListParams {
     order_dir?: "asc" | "desc" | string
 }
 
-export interface ReviewsExportParams {
-    project_id: number
-    collection_id?: number | null
-    annotation_id?: number | null
-    media_name?: string | null
-    media_type?: string | null
-    reviewer_id?: number | null
-    reviewer_name?: string | null
-    status_id?: number | null
-    status_name?: string | null
-    taxon_id?: number | null
-    taxon_name?: string | null
-    note?: string | null
-    creation_date_from?: string | null
-    creation_date_to?: string | null
-    order_by?: string
-    order_dir?: "asc" | "desc" | string
-}
+export type ReviewsExportParams = Omit<ReviewsListParams, "page" | "page_size">
 
 export interface ReviewsPageInfo {
     total: number

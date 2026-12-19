@@ -2790,6 +2790,14 @@ class TestMediaExport:
             media_type_idx = header.index("Media Type")
             assert {row[media_type_idx] for row in rows[1:]} == {expected_media_type}
 
+        filtered = client.get(
+            f"{settings.API_V1_STR}/{resource}/exports",
+            headers=superuser_token_headers,
+            params={"project_id": project_id, "name": "absent-media-name"},
+        )
+        assert filtered.status_code == 200
+        assert list(csv.reader(filtered.text.splitlines())) == [header]
+
     @pytest.mark.parametrize("resource", ["audios", "photos"])
     def test_export_media_resource_requires_auth(
         self,

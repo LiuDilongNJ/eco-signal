@@ -3,7 +3,7 @@ import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { collectAllPages } from "../headerSelectStep"
 import { message } from "@/components/ui"
-import { reviewsApi, type ReviewsExportParams, type ReviewsListParams, type ReviewUpdatePayload } from "../../../../../api/endpoints/reviews"
+import { reviewsApi, type ReviewsListParams, type ReviewUpdatePayload } from "../../../../../api/endpoints/reviews"
 import { useProjectStore } from "../../../stores/useProjectStore"
 import { ClipboardCheck } from "lucide-react"
 import { ReviewFormDrawer } from "../../modals/ReviewFormDrawer"
@@ -99,12 +99,9 @@ export function ReviewsPage() {
     const canImportReviews = canWriteReview || can("review:write_own")
     const canReadMedia = can("media:read")
 
-    const queryReviews = useCallback(async (state: TableState) => {
-        if (!currentProjectId) return { rows: [] as RowData[], total: 0 }
+    const buildQueryParams = useCallback((state: TableState) => {
         const params: ReviewsListParams = {
             project_id: Number(currentProjectId),
-            page: state.page,
-            page_size: state.pageSize,
         }
         if (state.sortKey) {
             params.order_by = state.sortKey
@@ -114,7 +111,13 @@ export function ReviewsPage() {
         if (currentCollectionId && currentCollectionId !== "all") {
             params.collection_id = Number(currentCollectionId)
         }
-        const res = await reviewsApi.getList(params)
+        return params
+    }, [currentProjectId, currentCollectionId])
+
+    const queryReviews = useCallback(async (state: TableState) => {
+        if (!currentProjectId) return { rows: [] as RowData[], total: 0 }
+        const params = buildQueryParams(state)
+        const res = await reviewsApi.getList({ ...params, page: state.page, page_size: state.pageSize })
         if (res.code !== 0) {
             throw new Error(res.message || "Failed to load reviews")
         }
@@ -138,7 +141,7 @@ export function ReviewsPage() {
             }) as RowData[],
             total: res.page_info ? res.page_info.total : data.length,
         }
-    }, [currentProjectId, currentCollectionId])
+    }, [buildQueryParams])
 
     const fetchTableData = useCallback(async (state: TableState) => {
         if (!currentProjectId) {
@@ -266,26 +269,14 @@ export function ReviewsPage() {
     }
 
     const handleExport = useCallback(async () => {
+        if (!tableState) return
         try {
             if (!currentProjectId) {
                 message.warning("Please select a project first")
                 return
             }
             setLoading(true)
-            const params: ReviewsExportParams = { project_id: Number(currentProjectId) }
-            if (tableState?.sortKey) {
-                params.order_by = tableState.sortKey
-                params.order_dir = tableState.sortDir || "asc"
-            }
-
-            if (tableState) {
-                applyReviewFilters(params, tableState.filters)
-            }
-
-            if (currentCollectionId && currentCollectionId !== "all") {
-                params.collection_id = Number(currentCollectionId)
-            }
-
+            const params = buildQueryParams(tableState)
             const download = await reviewsApi.exportCsv(params)
             downloadFile(download)
         } catch (error: any) {
@@ -294,7 +285,7 @@ export function ReviewsPage() {
         } finally {
             setLoading(false)
         }
-    }, [tableState, currentProjectId, currentCollectionId])
+    }, [tableState, buildQueryParams, currentProjectId])
 
     const handleView = useCallback((selectedRowKeys: unknown[], selectedRecords?: RowData[]) => {
         if (!canReadMedia) {

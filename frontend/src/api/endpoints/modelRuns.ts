@@ -64,11 +64,7 @@ export interface ListModelRunsParams {
     order_dir?: "asc" | "desc"
 }
 
-export interface ModelRunExportParams {
-    project_id?: number
-    order_by?: string
-    order_dir?: "asc" | "desc"
-}
+export type ModelRunExportParams = Omit<ListModelRunsParams, "page" | "page_size">
 
 export interface ModelRunDeletionResult {
     deleted_ids: number[]

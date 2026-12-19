@@ -60,10 +60,13 @@ def test_update_export_and_delete(db: Session) -> None:
         item,
         SoundClassificationWrite(soundscape_component="repository-update", sound_type="after"),
     )
-    exported = sound_classification_repository.list_for_export(db, "sound_id", "desc")
+    exported = sound_classification_repository.list_for_export(
+        db, "sound_id", "desc", {"sound_type": "after"}
+    )
 
     assert updated.sound_type == "after"
     assert any(row.sound_id == item.sound_id for row in exported)
+    assert all("after" in row.sound_type.lower() for row in exported)
     assert sound_classification_repository.is_referenced(db, item.sound_id) is False
     sound_classification_repository.delete(db, item)
     assert sound_classification_repository.get(db, item.sound_id) is None

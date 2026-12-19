@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 from app.api.deps import (
     ActiveAdmin,
@@ -88,12 +88,8 @@ def get_project_cards(
     return api_success(data=data)
 
 
-@router.get("", response_model=PagedApiResponse[list[ProjectPublic]], summary="列出项目 / List Projects")
-def list_projects(
-    session: SessionDep,
-    current_user: ActiveManager,
-    page: int = Query(default=1, ge=1, description="页码 / Page number"),
-    page_size: int = Query(default=settings.DEFAULT_PAGE_LIMIT, ge=1, le=100, description="每页条目数 / Items per page"),
+def _project_filters(
+    current_project_id: int | None = Query(None, ge=1, description="当前项目范围 / Current project scope"),
     name: Optional[str] = Query(default=None, description="通过名称搜索 / Search in name"),
     url: Optional[str] = Query(default=None, description="通过 URL 搜索 / Search in url"),
     project_id: Optional[int] = Query(default=None, description="通过项目 ID 筛选 / Filter by project ID"),
@@ -105,22 +101,13 @@ def list_projects(
     creation_date_to: Optional[datetime] = Query(default=None, description="至创建日期筛选 / Filter by creation date (to)"),
     public: Optional[bool] = Query(default=None, description="通过公开状态筛选 / Filter by public status"),
     active: Optional[bool] = Query(default=None, description="通过活跃状态筛选 / Filter by active status"),
-    order_by: Optional[str] = Query(default="project_id", description="排序字段：project_id, name, url, creation_date / Sort field: project_id, name, url, creation_date"),
-    order_dir: Optional[str] = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction")
-) -> Any:
-    """
-    列出所有带有分页 and 搜索功能的项目。 / List all projects with pagination and search.
-
-    - 管理者/管理员 (Managers/Admins)：可以查看所有项目或他们拥有管理权限的项目。 / Managers/Admins: can see all projects or projects they have manage access to.
-    - 普通用户 (Regular users)：禁止访问 (403)。 / Regular users: forbidden (403).
-    
-    搜索字段：name, url, project_id, uuid, doi, creator_id, creation_date, public, active / Search fields: name, url, project_id, uuid, doi, creator_id, creation_date, public, active
-    """
-    filters = {
+) -> dict[str, Any]:
+    return {
         k: v for k, v in {
             "name": name,
             "url": url,
             "project_id": project_id,
+            "current_project_id": current_project_id,
             "uuid": parse_uuid(uuid),
             "doi": doi,
             "creator_id": creator_id,
@@ -131,6 +118,26 @@ def list_projects(
             "active": active,
         }.items() if v is not None
     }
+
+
+@router.get("", response_model=PagedApiResponse[list[ProjectPublic]], summary="列出项目 / List Projects")
+def list_projects(
+    session: SessionDep,
+    current_user: ActiveManager,
+    page: int = Query(default=1, ge=1, description="页码 / Page number"),
+    page_size: int = Query(default=settings.DEFAULT_PAGE_LIMIT, ge=1, le=100, description="每页条目数 / Items per page"),
+    filters: dict[str, Any] = Depends(_project_filters),
+    order_by: Optional[str] = Query(default="project_id", description="排序字段：project_id, name, url, creation_date / Sort field: project_id, name, url, creation_date"),
+    order_dir: Optional[str] = Query(default="asc", pattern="^(asc|desc)$", description="排序方向 / Sort direction")
+) -> Any:
+    """
+    列出所有带有分页 and 搜索功能的项目。 / List all projects with pagination and search.
+
+    - 管理者/管理员 (Managers/Admins)：可以查看所有项目或他们拥有管理权限的项目。 / Managers/Admins: can see all projects or projects they have manage access to.
+    - 普通用户 (Regular users)：禁止访问 (403)。 / Regular users: forbidden (403).
+
+    搜索字段：name, url, project_id, uuid, doi, creator_id, creation_date, public, active / Search fields: name, url, project_id, uuid, doi, creator_id, creation_date, public, active
+    """
     return project_service.get_projects(
         session, current_user,
         page=page,
@@ -145,8 +152,8 @@ def list_projects(
 def export_projects(
     session: SessionDep,
     current_user: ActiveManager,
-    project_id: Optional[int] = Query(default=None, description="通过项目 ID 筛选 / Filter by project ID"),
     collection_id: Optional[int] = Query(default=None, description="通过集合 ID 筛选 / Filter by collection ID"),
+    filters: dict[str, Any] = Depends(_project_filters),
     order_by: str = Query(default="project_id", description="排序字段 / Sort field"),
     order_dir: str = Query(default="asc", pattern="^(asc|desc)$", description="排序方向：asc 或 desc / Sort direction"),
 ):
@@ -158,10 +165,10 @@ def export_projects(
     """
     csv_content = project_service.export_projects_csv(
         session, current_user,
-        project_id=project_id,
         collection_id=collection_id,
         order_by=order_by,
         order_dir=order_dir,
+        **filters,
     )
 
     return csv_response(csv_content, "projects.csv")
