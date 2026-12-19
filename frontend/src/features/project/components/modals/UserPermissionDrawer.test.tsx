@@ -746,4 +746,66 @@ describe("UserPermissionDrawer", () => {
         const privateCollectionRow = screen.getByText("Private Collection").closest(".upd-collection-row")
         expect(privateCollectionRow?.querySelector('[aria-label="Public collection"]')).toBeNull()
     })
+
+    it("keeps all permission controls accessible and adds title tooltips for long names", async () => {
+        const longProjectName = "SoundEFForts Long Research Project Name Across Multiple Sites"
+        const longCollectionName = "Bat point counts and automated recordings 2019"
+
+        mocks.getUserPermissionConfig.mockResolvedValue({
+            data: {
+                is_admin: false,
+                can_manage_admin_role: false,
+                projects: [{
+                    project_id: 1,
+                    project_name: longProjectName,
+                    can_manage_project: true,
+                    stored_permissions: ["project:read"],
+                    effective_permissions: [],
+                    assigned_role: "custom",
+                    is_public: true,
+                    collections: [{
+                        project_id: 1,
+                        collection_id: 10,
+                        collection_name: longCollectionName,
+                        can_manage_collection: true,
+                        stored_permissions: [],
+                        effective_permissions: [],
+                        inherited_permissions: [],
+                        assigned_role: "custom",
+                        is_public: true,
+                    }],
+                }],
+            },
+        })
+        mocks.listAccessRoles.mockResolvedValue({ data: [] })
+
+        render(
+            <MemoryRouter>
+                <UserPermissionDrawer open userId={2} onClose={vi.fn()} />
+            </MemoryRouter>,
+        )
+
+        const projectNameEl = await screen.findByText(longProjectName)
+        expect(projectNameEl).toHaveAttribute("title", longProjectName)
+
+        const projectRow = projectNameEl.closest(".upd-project-row")
+        expect(projectRow?.querySelector(".upd-checkbox-trigger")).not.toBeNull()
+
+        const user = userEvent.setup()
+        await user.click(screen.getByRole("button", { name: new RegExp(longProjectName, "i") }))
+
+        const collectionNameEl = await screen.findByText(longCollectionName)
+        expect(collectionNameEl).toHaveAttribute("title", longCollectionName)
+
+        const collectionRow = collectionNameEl.closest(".upd-collection-row")
+        expect(collectionRow?.querySelector(".upd-checkbox-trigger")).not.toBeNull()
+        expect(collectionRow?.querySelector(".upd-divider")).not.toBeNull()
+
+        const collectionIcons = collectionRow?.querySelectorAll(".upd-icon-item")
+        expect(collectionIcons).toHaveLength(4)
+        expect(collectionRow?.querySelector('[data-resource="media"]')).not.toBeNull()
+        expect(collectionRow?.querySelector('[data-resource="site"]')).not.toBeNull()
+        expect(collectionRow?.querySelector('[data-resource="annotation"]')).not.toBeNull()
+        expect(collectionRow?.querySelector('[data-resource="review"]')).not.toBeNull()
+    })
 })

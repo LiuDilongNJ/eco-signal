@@ -875,6 +875,7 @@ export function UserPermissionDrawer({ open, userId, userIds, currentUserId, onC
                 styles={{
                     wrapper: {
                         width: 800,
+                        maxWidth: "100vw",
                     },
                     header: {
                         padding: "20px 24px",
@@ -931,6 +932,7 @@ export function UserPermissionDrawer({ open, userId, userIds, currentUserId, onC
                                                 <div className="upd-row  upd-project-row">
                                                     <div className="upd-project-info">
                                                         <div
+                                                            className="upd-checkbox-trigger"
                                                             onClick={(e) => {
                                                                 e.stopPropagation()
                                                                 if (canEditProject) toggleProjectEnabled(project.project_id)
@@ -955,10 +957,10 @@ export function UserPermissionDrawer({ open, userId, userIds, currentUserId, onC
                                                                     ) : (
                                                                         <ChevronRight size={16} className="upd-tree-toggle-icon" />
                                                                     )}
-                                                                    <span className="upd-project-name">{project.project_name}</span>
+                                                                    <span className="upd-project-name" title={project.project_name}>{project.project_name}</span>
                                                                 </ESButton>
                                                             ) : (
-                                                                <span className="upd-project-name">{project.project_name}</span>
+                                                                <span className="upd-project-name" title={project.project_name}>{project.project_name}</span>
                                                             )}
                                                             {project.is_public && (
                                                                 <Tooltip title="Public project (accessible to all users)">
@@ -1019,6 +1021,7 @@ export function UserPermissionDrawer({ open, userId, userIds, currentUserId, onC
                                                         <div key={col.collection_id} className="upd-row  upd-collection-row">
                                                             <div className="upd-collection-info">
                                                                 <div
+                                                                    className="upd-checkbox-trigger"
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
                                                                         if (!isProjectNamedRole && canEditCollection) {
@@ -1036,7 +1039,7 @@ export function UserPermissionDrawer({ open, userId, userIds, currentUserId, onC
                                                                     )}
                                                                 </div>
                                                                 <div className="upd-collection-name-wrap">
-                                                                    <span className="upd-collection-name">{col.collection_name}</span>
+                                                                    <span className="upd-collection-name" title={col.collection_name}>{col.collection_name}</span>
                                                                     {col.is_public && (
                                                                         <Tooltip title="Public collection (accessible to all users)">
                                                                             <span className="upd-public-icon" aria-label="Public collection">

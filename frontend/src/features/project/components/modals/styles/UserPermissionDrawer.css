@@ -76,11 +76,16 @@
 }
 
 .upd-header-project {
-    flex: 0 0 280px;
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .upd-header-divider-spacer {
     width: 1px;
+    flex-shrink: 0;
 }
 
 .upd-header-role {
@@ -88,7 +93,7 @@
 }
 
 .upd-header-actions {
-    flex: 1;
+    flex: 0 0 auto;
     display: flex;
     justify-content: flex-end;
     gap: 16px;
@@ -190,11 +195,16 @@
 }
 
 .upd-project-info {
-    flex: 0 0 280px;
+    flex: 1 1 0;
     display: flex;
     align-items: center;
     gap: 16px;
     min-width: 0;
+}
+
+.upd-checkbox-trigger {
+    display: inline-flex;
+    flex-shrink: 0;
 }
 
 .upd-checkbox-checked {
@@ -206,6 +216,7 @@
     align-items: center;
     justify-content: center;
     color: var(--text-invert);
+    flex-shrink: 0;
 }
 
 .upd-checkbox-unchecked {
@@ -214,11 +225,13 @@
     border: 1.5px solid var(--border-color);
     border-radius: 4px;
     background: transparent;
+    flex-shrink: 0;
 }
 
 .upd-project-name-wrap,
 .upd-collection-name-wrap {
-    display: inline-flex;
+    flex: 1 1 0;
+    display: flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
@@ -227,6 +240,7 @@
 .upd-project-name {
     font-weight: 600;
     color: var(--text-main);
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -246,16 +260,20 @@
     color: var(--text-main);
 }
 
-.upd-tree-toggle {
+.upd-tree-toggle,
+.upd-tree-toggle.es-button-unstyled {
     display: inline-flex;
     align-items: center;
+    justify-content: flex-start;
     gap: 8px;
     min-width: 0;
+    max-width: 100%;
     padding: 0;
     border: none;
     background: transparent;
     color: inherit;
     cursor: pointer;
+    overflow: hidden;
 }
 
 .upd-tree-toggle-icon {
@@ -268,6 +286,7 @@
     height: 20px;
     background: var(--border-light);
     margin: 0;
+    flex-shrink: 0;
 }
 
 .upd-role-container {
@@ -321,7 +340,7 @@
 }
 
 .upd-actions-container {
-    flex: 1;
+    flex: 0 0 auto;
     display: flex;
     justify-content: flex-end;
 }
@@ -334,7 +353,8 @@
 }
 
 .upd-collection-info {
-    flex: 0 0 240px;
+    flex: 1 1 0;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -362,6 +382,7 @@
 .upd-collection-name {
     font-size: 14px;
     color: var(--text-main);
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
