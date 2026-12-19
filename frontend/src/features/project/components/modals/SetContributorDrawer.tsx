@@ -33,7 +33,10 @@ export function SetContributorDrawer({
 }: SetContributorDrawerProps) {
     const [form] = Form.useForm()
     const isDark = useAppStore((s) => s.effectiveTheme === "dark")
-    const { currentProjectId, currentCollectionId } = useProjectStore()
+    const { currentProjectId, currentCollectionId, currentCollection } = useProjectStore()
+    const roleScope = currentCollectionId
+        ? currentCollection()?.name?.trim() || `Collection #${currentCollectionId}`
+        : "Project"
     const drawerTheme = useAntdBrandConfig(isDark)
     const [saving, setSaving] = useState(false)
     const targetUserIds = useMemo(
@@ -157,7 +160,7 @@ export function SetContributorDrawer({
                     >
                         <Form.Item
                             name="contribution_role"
-                            label={`Contribution Role (${currentCollectionId ? 'Collection' : 'Project'})`}
+                            label={<span className="contributor-role-label">Contribution Role ({roleScope})</span>}
                             rules={[{ required: true, message: "Please select a role" }]}
                         >
                             <Select

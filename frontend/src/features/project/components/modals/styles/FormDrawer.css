@@ -17,6 +17,11 @@
     font-weight: 500;
 }
 
+.shared-drawer-form .contributor-role-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 /* Validation feedback must remain visible against the themed form text color. */
 .shared-drawer-form .ant-form-item-explain-error {
     color: var(--danger) !important;
