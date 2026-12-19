@@ -49,6 +49,8 @@
 
 Annotator 只能创建和维护本人 Annotation；Reviewer 可以读取 Annotation、Review，并只能创建和维护本人 Review；Viewer 仅可读取，Manager 可操作其被分配路径内的全部对象。权限会同时按当前 Project 和 Collection 判断，不能借用同一 Collection 在其他 Project 下的权限。
 
+在 **Data → Reviews** 中选中一条或多条记录，点击 **Edit**。对全部所选标注拥有完整评审写权限时，可在 **Reviewer** 中搜索并选择有权评审所有这些标注的用户。未修改该字段时保留各自的评审人。如果修改会导致同一评审人在同一标注下有多条评审，整批修改均不保存。
+
 分析操作会创建后台任务。请在 Queue 中跟踪进度，并在完成后打开媒体或结果记录查看输出。若没有可用操作，请向管理者申请对应的集合权限。
 
 ## 导入表格数据

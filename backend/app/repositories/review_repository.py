@@ -1,13 +1,16 @@
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy as sa
 from sqlmodel import Session, func, select
 
+from app.core.config import settings
 from app.models.annotation import Annotation, AnnotationReview, AnnotationReviewStatus
+from app.models.effective_permission import UserEffectivePermission
 from app.models.media import Media, MediaCollection
 from app.models.project import ProjectCollection
 from app.models.taxon import Taxon
-from app.models.user import User
+from app.models.user import Role, User
 from app.repositories.base import BaseRepository
 from app.repositories.query_helpers import (
     FilterOp,
@@ -259,25 +262,77 @@ class ReviewRepository(BaseRepository[AnnotationReview, Any, Any]):
         return session.exec(stmt).first()
 
     def get_review_project_collection_ids(
+        self, session: Session, annotation_id: int, project_id: int
+    ) -> list[int]:
+        scopes = self.annotation_collections(session, {annotation_id}, project_id)
+        return list(scopes.get(annotation_id, set()))
+
+    def annotation_collections(
+        self, session: Session, annotation_ids: set[int], project_id: int
+    ) -> dict[int, set[int]]:
+        stmt = (
+            select(Annotation.annotation_id, MediaCollection.collection_id)
+            .join(MediaCollection, Annotation.media_id == MediaCollection.media_id)
+            .join(ProjectCollection, ProjectCollection.collection_id == MediaCollection.collection_id)
+            .where(Annotation.annotation_id.in_(annotation_ids), ProjectCollection.project_id == project_id)
+        )
+        scopes: dict[int, set[int]] = {}
+        for annotation_id, collection_id in session.exec(stmt):
+            scopes.setdefault(annotation_id, set()).add(collection_id)
+        return scopes
+
+    def reviewer_options(
         self,
         session: Session,
-        annotation_id: int,
         project_id: int,
-    ) -> list[int]:
-        """Get collection IDs for an annotation's media within one project scope."""
-        stmt = (
-            select(MediaCollection.collection_id)
+        scopes: dict[int, set[int]],
+        reviewer_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        # A reviewer needs a writable path for each annotation, even in mixed selections.
+        grants = UserEffectivePermission
+        eligible = (
+            select(grants.user_id)
+            .join(MediaCollection, MediaCollection.collection_id == grants.collection_id)
             .join(Annotation, Annotation.media_id == MediaCollection.media_id)
-            .join(
-                ProjectCollection,
-                ProjectCollection.collection_id == MediaCollection.collection_id,
-            )
             .where(
-                Annotation.annotation_id == annotation_id,
-                ProjectCollection.project_id == project_id,
+                grants.scope_type == "project_collection",
+                grants.project_id == project_id,
+                grants.collection_id.in_(set().union(*scopes.values())),
+                grants.resource_type == "review",
+                grants.action.in_(("write", "write_own")),
+                Annotation.annotation_id.in_(list(scopes)),
+            )
+            .group_by(grants.user_id)
+            .having(func.count(sa.distinct(Annotation.annotation_id)) == len(scopes))
+        )
+        stmt = (
+            select(User.user_id, User.name)
+            .join(Role, Role.role_id == User.role_id)
+            .where(
+                User.active.is_(True),
+                sa.or_(
+                    Role.code == "administrator",
+                    Role.name == settings.ADMIN_ROLE_NAME,
+                    User.user_id.in_(eligible),
+                ),
             )
         )
-        return list(session.exec(stmt).all())
+        stmt = apply_filters(stmt, {"user_id": reviewer_id}, [("user_id", User.user_id, FilterOp.EQ)])
+        stmt = apply_ordering(stmt, "name", "asc", {"name": User.name}, User.name, User.user_id)
+        return [{"user_id": uid, "name": name} for uid, name in session.exec(stmt)]
+
+    def lock_reviews(
+        self, session: Session, keys: set[tuple[int, int]]
+    ) -> dict[tuple[int, int], AnnotationReview]:
+        # Overlapping edits must acquire locks in a consistent order.
+        stmt = (
+            select(AnnotationReview)
+            .where(sa.tuple_(AnnotationReview.annotation_id, AnnotationReview.reviewer_id).in_(keys))
+            .order_by(AnnotationReview.annotation_id, AnnotationReview.reviewer_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return {(row.annotation_id, row.reviewer_id): row for row in session.exec(stmt)}
 
 
 review_repository = ReviewRepository()

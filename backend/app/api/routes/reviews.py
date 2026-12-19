@@ -9,9 +9,21 @@ from app.csv_import import attach_import_metadata, parse_import_upload
 from app.enums import MediaType
 from app.schemas.batch import BatchUpdateResponse
 from app.schemas.response import ApiResponse, PagedApiResponse, api_page, api_success
-from app.schemas.review import ReviewBatchUpdateRequest, ReviewCreate, ReviewRead, ReviewUpdate
+from app.schemas.review import (
+    ReviewBatchUpdateRequest,
+    ReviewCreate,
+    ReviewKey,
+    ReviewRead,
+    ReviewUpdate,
+)
+from app.schemas.user import UserOption
 from app.services import authorization_service, review_service, tabular_import_service
 from app.services.authorization_policy import AuthorizationAction
+from app.services.batch_helpers import (
+    ensure_batch_updates,
+    parse_positive_int_csv,
+    reject_null_fields,
+)
 
 router = APIRouter(prefix="/reviews", tags=["评审 / reviews"])
 router_views = APIRouter(tags=["评审 / reviews"])
@@ -168,6 +180,69 @@ def create_review(
     return api_success()
 
 
+def _reviewer_scopes(
+    session: SessionDep, current_user: CurrentUser, project_id: int, annotation_ids: set[int]
+) -> dict[int, set[int]]:
+    scopes = review_service.annotation_collections(session, project_id, annotation_ids)
+    authz = authorization_service.evaluator(session, current_user, project_id)
+    for collections in scopes.values():
+        authz.require(
+            AuthorizationAction.REVIEW_REASSIGN,
+            authorization_service.AuthorizationSubject(frozenset(collections)),
+            detail="Changing reviewers requires review:write on every selected annotation",
+        )
+        if not authz.admin:
+            collections.intersection_update(authz.collection_grants("review", "write"))
+    return scopes
+
+
+@router.get(
+    "/reviewer-options",
+    response_model=ApiResponse[list[UserOption]],
+    summary="获取可选评审人 | List eligible reviewers",
+)
+def reviewer_options(
+    session: SessionDep,
+    current_user: CurrentUser,
+    project_id: int = Query(..., gt=0, description="项目 ID | Project ID"),
+    annotation_ids: str = Query(..., description="逗号分隔的标注 ID | Comma-separated annotation IDs"),
+) -> Any:
+    """仅返回能评审全部所选标注的用户。 / Return reviewers eligible for every selected annotation."""
+    ids = set(parse_positive_int_csv(annotation_ids, "annotation_ids"))
+    scopes = _reviewer_scopes(session, current_user, project_id, ids)
+    return api_success(data=review_service.reviewer_options(session, project_id, scopes))
+
+
+def _update_reviews(
+    session: SessionDep,
+    current_user: CurrentUser,
+    project_id: int,
+    items: list[ReviewKey],
+    updates: ReviewUpdate,
+) -> int:
+    changes = updates.model_dump(exclude_unset=True)
+    reject_null_fields(changes, ("reviewer_id", "annotation_review_status_id"))
+    keys = {(item.annotation_id, item.reviewer_id) for item in items}
+    ids = {annotation_id for annotation_id, _ in keys}
+    target = changes.get("reviewer_id")
+    if target is not None and any(owner != target for _, owner in keys):
+        scopes = _reviewer_scopes(session, current_user, project_id, ids)
+        review_service.validate_reviewer(session, project_id, scopes, target)
+    else:
+        authz = authorization_service.evaluator(session, current_user, project_id)
+        if not authz.admin:
+            scopes = review_service.annotation_collections(session, project_id, ids)
+            for annotation_id, owner in keys:
+                authz.require(
+                    AuthorizationAction.REVIEW_EDIT,
+                    authorization_service.AuthorizationSubject(
+                        frozenset(scopes[annotation_id]), owner_id=owner
+                    ),
+                    detail="Not enough permissions to edit this review",
+                )
+    return review_service.update_reviews(session, keys, changes)
+
+
 @router.patch(
     "",
     response_model=ApiResponse[BatchUpdateResponse],
@@ -181,16 +256,12 @@ def batch_update_reviews(
     payload: ReviewBatchUpdateRequest,
 ) -> Any:
     """
-    批量更新多条评审信息，并在同一事务中同步标记关联任务为已评审；任意失败整批回滚。 /
-    Atomically batch update annotation reviews and mark related tasks as reviewed.
+    items 使用原评审人，updates.reviewer_id 指定新评审人。评审与任务状态在同一事务中更新。 /
+    Use original reviewers in items and the new reviewer in updates.reviewer_id.
+    Review and task changes are atomic.
     """
-    updated_count = review_service.batch_update_reviews(
-        session=session,
-        user=current_user,
-        project_id=project_id,
-        items=payload.items,
-        update_data=payload.updates.model_dump(exclude_unset=True),
-    )
+    ensure_batch_updates(payload.updates.model_fields_set)
+    updated_count = _update_reviews(session, current_user, project_id, payload.items, payload.updates)
     return api_success(
         data=BatchUpdateResponse(updated_count=updated_count),
         message=f"Successfully updated {updated_count} review(s)",
@@ -203,24 +274,16 @@ def update_review(
     session: SessionDep,
     current_user: CurrentUser,
     project_id: int = Query(..., description="项目 ID | Project ID"),
-    annotation_id: int = Path(..., description="注释 ID | Annotation ID"),
-    reviewer_id: int = Path(..., description="评审者 ID | Reviewer ID"),
+    annotation_id: int = Path(..., gt=0, description="注释 ID | Annotation ID"),
+    reviewer_id: int = Path(..., gt=0, description="评审者 ID | Reviewer ID"),
     review_update: ReviewUpdate,
 ) -> Any:
     """
-    修改评审信息，需要所在集合的 review:write 权限。
-    
-    Update review data, requires review:write permission on the collection.
+    路径为原评审人，修改评审人需完整评审写权限。 /
+    The path identifies the original reviewer. Changing reviewer_id requires review:write.
     """
-    update_data = review_update.model_dump(exclude_unset=True)
-    review_service.update_review(
-        session=session,
-        user=current_user,
-        project_id=project_id,
-        annotation_id=annotation_id,
-        reviewer_id=reviewer_id,
-        update_data=update_data
-    )
+    key = ReviewKey(annotation_id=annotation_id, reviewer_id=reviewer_id)
+    _update_reviews(session, current_user, project_id, [key], review_update)
     return api_success()
 
 

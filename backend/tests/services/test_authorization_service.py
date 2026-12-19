@@ -55,6 +55,18 @@ def test_every_business_action_has_one_policy():
             False,
         ),
         (
+            AuthorizationAction.REVIEW_REASSIGN,
+            {("review", "write_own"): {10}},
+            authorization_service.AuthorizationSubject(frozenset({10}), owner_id=7),
+            False,
+        ),
+        (
+            AuthorizationAction.REVIEW_REASSIGN,
+            {("review", "write"): {10}},
+            authorization_service.AuthorizationSubject(frozenset({10}), owner_id=8),
+            True,
+        ),
+        (
             AuthorizationAction.REVIEW_EDIT,
             {("review", "write"): {10}},
             authorization_service.AuthorizationSubject(frozenset({10}), owner_id=8),

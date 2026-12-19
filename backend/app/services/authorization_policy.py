@@ -26,6 +26,7 @@ class AuthorizationAction(StrEnum):
     ANNOTATION_ASSIGN = "annotation.assign"
     ANNOTATION_CREATE_REVIEW = "review.create"
     REVIEW_EDIT = "review.edit"
+    REVIEW_REASSIGN = "review.reassign"
     REVIEW_DELETE = "review.delete"
     TASK_DELETE = "task.delete"
     TASK_VIEW = "task.view"
@@ -75,6 +76,7 @@ AUTHORIZATION_POLICIES: dict[AuthorizationAction, AuthorizationPolicy] = {
     AuthorizationAction.REVIEW_EDIT: AuthorizationPolicy(
         "review", "write", "write_own", allow_owner=True
     ),
+    AuthorizationAction.REVIEW_REASSIGN: AuthorizationPolicy("review", "write"),
     AuthorizationAction.REVIEW_DELETE: AuthorizationPolicy(
         "review", "write", "write_own", allow_owner=True
     ),

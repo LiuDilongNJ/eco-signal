@@ -10,10 +10,13 @@ import type { FormFieldDef } from "../data/DataPageLayout"
 import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
 import { isSelectScrollNearBottom } from "@/hooks/usePagedSelectOptions"
 import { useTaxonSearchOptions } from "@/hooks/useTaxonSearchOptions"
+import { ReviewerSelect } from "./ReviewerSelect"
 import "./styles/FormDrawer.css"
 
 export interface ReviewFormDrawerProps {
     open: boolean
+    projectId: number | null
+    canReassign: boolean
     mode: "add" | "edit"
     fields: FormFieldDef[]
     initialData?: Record<string, unknown>
@@ -35,6 +38,8 @@ function isCorrectedStatus(value: unknown): boolean {
 
 export function ReviewFormDrawer({
     open,
+    projectId,
+    canReassign,
     mode,
     fields,
     initialData,
@@ -226,10 +231,6 @@ export function ReviewFormDrawer({
                         className="shared-drawer-form"
                         style={{ padding: "24px" }}
                     >
-                        {/* Hidden fields to ensure IDs are passed in values object */}
-                        <Form.Item name="annotation_id" hidden><Input /></Form.Item>
-                        <Form.Item name="reviewer_id" hidden><Input /></Form.Item>
-                        
                         <div className="form-drawer-layout">
                             <div className="form-drawer-main-col">
                                 {editableFields.map(f => renderFieldItem(f))}
@@ -237,19 +238,27 @@ export function ReviewFormDrawer({
                             <div className="form-drawer-side-col">
                                 {initialData && (
                                     <>
-                                        <Form.Item 
-                                            label="Annotation ID" 
-                                            required={false}
-                                            name="annotation_id" // Ensure name is present for value collection
-                                        >
-                                            <Input readOnly />
+                                        <Form.Item label="Annotation ID">
+                                            <Input readOnly value={String(initialData.annotation_id ?? "")} />
                                         </Form.Item>
                                         <Form.Item label="Media Name" required={false}>
                                             <Input readOnly value={String(initialData.media_name ?? "")} />
                                         </Form.Item>
-                                        <Form.Item label="Reviewer" required={false}>
-                                            <Input readOnly value={String(initialData.reviewer ?? "")} />
-                                        </Form.Item>
+                                        {canReassign ? (
+                                            <Form.Item label="Reviewer" name="reviewer_id">
+                                                <ReviewerSelect
+                                                    open={open}
+                                                    projectId={projectId}
+                                                    annotationIds={[Number(initialData.annotation_id)]}
+                                                    currentId={Number(initialData.reviewer_id)}
+                                                    currentName={String(initialData.reviewer_name ?? "")}
+                                                />
+                                            </Form.Item>
+                                        ) : (
+                                            <Form.Item label="Reviewer">
+                                                <Input readOnly value={String(initialData.reviewer_name ?? "")} />
+                                            </Form.Item>
+                                        )}
                                         <Form.Item label="Created" required={false}>
                                             <Input readOnly value={String(initialData.creation_date ?? "")} />
                                         </Form.Item>

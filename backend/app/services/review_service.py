@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.csv_export import CsvColumn, export_columns_csv
@@ -10,10 +11,9 @@ from app.models.taxon import Taxon
 from app.models.user import User
 from app.repositories import permission_repository, review_repository
 from app.repositories.task_repository import task_repository
-from app.schemas.review import ReviewCreate, ReviewKey, ReviewRead
+from app.schemas.review import ReviewCreate, ReviewRead
 from app.services import authorization_service, permission_service
 from app.services.authorization_policy import AuthorizationAction
-from app.services.batch_helpers import ensure_batch_updates
 
 _REVIEW_EXPORT_COLUMNS = [
     CsvColumn("annotation_id"), CsvColumn("media_name"), CsvColumn("media_type"),
@@ -209,64 +209,37 @@ def validate_review_create(session: Session, user: User, data: ReviewCreate) -> 
 
 
 
-def update_review(
-    session: Session,
-    user: User,
-    project_id: int,
-    annotation_id: int,
-    reviewer_id: int,
-    update_data: dict[str, Any],
+def annotation_collections(
+    session: Session, project_id: int, annotation_ids: set[int]
+) -> dict[int, set[int]]:
+    scopes = review_repository.annotation_collections(session, annotation_ids, project_id)
+    if scopes.keys() != annotation_ids:
+        raise HTTPException(status_code=404, detail="Annotation not found in this project")
+    return scopes
+
+
+def reviewer_options(
+    session: Session, project_id: int, scopes: dict[int, set[int]]
+) -> list[dict[str, Any]]:
+    return review_repository.reviewer_options(session, project_id, scopes)
+
+
+def validate_reviewer(
+    session: Session, project_id: int, scopes: dict[int, set[int]], reviewer_id: int
 ) -> None:
-    """Update a review, validating permissions, and mark the annotation task as reviewed."""
-    review = review_repository.get_review(session, annotation_id, reviewer_id)
-    if not review:
-        raise HTTPException(status_code=404, detail="Review not found")
-
-    if not permission_service.is_admin(user):
-        collection_ids = review_repository.get_review_project_collection_ids(
-            session, annotation_id, project_id
-        )
-        if not collection_ids:
-            raise HTTPException(
-                status_code=404,
-                detail="Collection not found for this annotation in the given project",
-            )
-
-        authorization_service.evaluator(session, user, project_id).require(
-            AuthorizationAction.REVIEW_EDIT,
-            authorization_service.AuthorizationSubject(
-                frozenset(collection_ids), owner_id=review.reviewer_id
-            ),
-            detail="Not enough permissions to edit this review",
+    if not review_repository.reviewer_options(session, project_id, scopes, reviewer_id):
+        raise HTTPException(
+            status_code=422, detail="Reviewer is not eligible for every selected annotation"
         )
 
-    review_repository.update(session, db_obj=review, obj_in=update_data)
 
-    task_repository.mark_annotation_task_reviewed(
-        session=session,
-        annotation_id=annotation_id,
-        assignee_id=reviewer_id,
-    )
-    session.commit()
-
-
-def batch_update_reviews(
-    session: Session,
-    user: User,
-    project_id: int,
-    items: list[ReviewKey],
-    update_data: dict[str, Any],
+def update_reviews(
+    session: Session, keys: set[tuple[int, int]], update_data: dict[str, Any]
 ) -> int:
-    """Atomically update multiple annotation reviews in a single transaction."""
-    ensure_batch_updates(update_data)
-
+    """Preserve the original keys until all source and destination rows have been checked."""
     is_corrected_status: bool | None = None
     if "annotation_review_status_id" in update_data:
         status_id = update_data["annotation_review_status_id"]
-        if status_id is None:
-            raise HTTPException(
-                status_code=422, detail="annotation_review_status_id cannot be null"
-            )
         status_row = session.get(AnnotationReviewStatus, status_id)
         if status_row is None:
             raise HTTPException(status_code=422, detail="Review status not found")
@@ -276,58 +249,42 @@ def batch_update_reviews(
         if session.get(Taxon, update_data["taxon_id"]) is None:
             raise HTTPException(status_code=422, detail="Taxon not found")
 
-    unique_keys = list(
-        dict.fromkeys((item.annotation_id, item.reviewer_id) for item in items)
-    )
-    reviews: list[AnnotationReview] = []
-    for annotation_id, reviewer_id in unique_keys:
-        review = review_repository.get_review(session, annotation_id, reviewer_id)
-        if not review:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Review not found for annotation {annotation_id}, reviewer {reviewer_id}",
-            )
-        reviews.append(review)
+    target = update_data.get("reviewer_id")
+    destinations = {(annotation_id, target) for annotation_id, _ in keys} if target else set()
+    if target and len(destinations) != len(keys):
+        raise HTTPException(
+            status_code=409, detail="Select only one review per annotation when changing reviewers"
+        )
 
-    is_admin = permission_service.is_admin(user)
-    authz = authorization_service.evaluator(session, user, project_id) if not is_admin else None
-    for review in reviews:
-        if authz is not None:
-            collection_ids = review_repository.get_review_project_collection_ids(
-                session, review.annotation_id, project_id
-            )
-            if not collection_ids:
-                raise HTTPException(
-                    status_code=404,
-                    detail="Collection not found for this annotation in the given project",
-                )
-            authz.require(
-                AuthorizationAction.REVIEW_EDIT,
-                authorization_service.AuthorizationSubject(
-                    frozenset(collection_ids), owner_id=review.reviewer_id
-                ),
-                detail="Not enough permissions to edit one or more reviews",
-            )
+    conflict = "The selected reviewer already has a review for this annotation"
+    if is_corrected_status is False:
+        update_data.setdefault("taxon_id", None)
 
-    effective_update = dict(update_data)
-    if is_corrected_status is False and "taxon_id" not in effective_update:
-        effective_update["taxon_id"] = None
+    reviews = review_repository.lock_reviews(session, keys | destinations)
+    if not keys.issubset(reviews):
+        raise HTTPException(status_code=404, detail="Review not found")
+    if (destinations - keys).intersection(reviews):
+        raise HTTPException(status_code=409, detail=conflict)
 
     try:
-        for review in reviews:
-            for field, value in effective_update.items():
+        for annotation_id, owner in sorted(keys):
+            review = reviews[annotation_id, owner]
+            for field, value in update_data.items():
                 setattr(review, field, value)
-            session.add(review)
-            task_repository.mark_annotation_task_reviewed(
-                session=session,
-                annotation_id=review.annotation_id,
-                assignee_id=review.reviewer_id,
-            )
+            if owner != review.reviewer_id:
+                task_repository.mark_annotation_task_assigned(session, annotation_id, owner)
+            task_repository.mark_annotation_task_reviewed(session, annotation_id, review.reviewer_id)
         session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        # A concurrent insert can claim a destination that was absent when we locked the rows.
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "annotation_review_pkey":
+            raise HTTPException(status_code=409, detail=conflict) from exc
+        raise
     except Exception:
         session.rollback()
         raise
-    return len(unique_keys)
+    return len(keys)
 
 
 def delete_review(

@@ -962,6 +962,7 @@ export function normalizeAnnotationReviews(raw: unknown): AnnotationReviewRead[]
         if (capsRaw && typeof capsRaw === "object") {
             const c = capsRaw as Record<string, unknown>
             capabilities = {
+                reassign: c.reassign === true,
                 edit: c.edit === true,
                 delete: c.delete === true,
             }

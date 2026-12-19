@@ -3,7 +3,7 @@ import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { collectAllPages } from "../headerSelectStep"
 import { message } from "@/components/ui"
-import { reviewsApi, type ReviewsExportParams, type ReviewsListParams } from "../../../../../api/endpoints/reviews"
+import { reviewsApi, type ReviewsExportParams, type ReviewsListParams, type ReviewUpdatePayload } from "../../../../../api/endpoints/reviews"
 import { useProjectStore } from "../../../stores/useProjectStore"
 import { ClipboardCheck } from "lucide-react"
 import { ReviewFormDrawer } from "../../modals/ReviewFormDrawer"
@@ -77,7 +77,6 @@ const FORM_FIELDS: FormFieldDef[] = [
     { key: "taxon", label: "Taxon", type: "select" },
     { key: "media_name", label: "Media Name", type: "text", readonly: true },
     { key: "note", label: "Note", type: "textarea" },
-    { key: "reviewer_name", label: "Reviewer", type: "text", readonly: true },
     { key: "creation_date", label: "Created", type: "text", readonly: true },
 ]
 
@@ -90,6 +89,7 @@ export function ReviewsPage() {
     const [editDrawerOpen, setEditDrawerOpen] = useState(false)
     const [editData, setEditData] = useState<Record<string, any>>({})
     const [submitting, setSubmitting] = useState(false)
+    const [selectionResetKey, setSelectionResetKey] = useState(0)
     const [batchEditRecords, setBatchEditRecords] = useState<BatchEditReviewRecord[]>([])
 
     const currentProjectId = useProjectStore((s) => s.currentProjectId)
@@ -204,8 +204,8 @@ export function ReviewsPage() {
     }
 
     const handleSubmit = async (values: Record<string, any>) => {
-        const annotationId = Number(values.annotation_id)
-        const reviewerId = Number(values.reviewer_id)
+        const annotationId = Number(editData.annotation_id)
+        const reviewerId = Number(editData.reviewer_id)
         if (!annotationId || !reviewerId || !currentProjectId) return
 
         setSubmitting(true)
@@ -216,19 +216,18 @@ export function ReviewsPage() {
         else if (s.includes("correct") || s.includes("revis")) statusId = 2
         else if (s.includes("reject")) statusId = 3
 
-        const payload: any = {
-            annotation_review_status_id: statusId,
-            note: values.note || "",
+        const payload: ReviewUpdatePayload = {}
+        if (values.reviewer_id != null && values.reviewer_id !== reviewerId) {
+            payload.reviewer_id = values.reviewer_id
         }
-
-        if (statusId === 2 && values.taxon) {
-            payload.taxon_id = Number(values.taxon)
-        } else {
-            payload.taxon_id = null
+        if (values.status !== editData.status) payload.annotation_review_status_id = statusId
+        if (values.note !== editData.note) payload.note = values.note || ""
+        if (statusId === 2 && (values.taxon || null) !== (editData.taxon || null)) {
+            payload.taxon_id = values.taxon ? Number(values.taxon) : null
         }
 
         try {
-            await reviewsApi.update(Number(annotationId), Number(reviewerId), Number(currentProjectId), payload)
+            await reviewsApi.update(annotationId, reviewerId, Number(currentProjectId), payload)
             message.success("Review updated successfully")
             setEditDrawerOpen(false)
             if (tableState) handleTableChange(tableState)
@@ -369,6 +368,7 @@ export function ReviewsPage() {
                 rowKey="id"
                 onTableStateChange={handleTableChange}
                 loadAllMatchingRows={loadAllMatchingRows}
+                selectionResetKey={selectionResetKey}
                 defaultSortKey="annotation_id"
                 defaultSortDir="asc"
                 allowMultiEdit={true}
@@ -384,6 +384,8 @@ export function ReviewsPage() {
             />
             <ReviewFormDrawer
                 open={editDrawerOpen}
+                projectId={currentProjectId ? Number(currentProjectId) : null}
+                canReassign={rowCan(editData, "reassign")}
                 onClose={() => setEditDrawerOpen(false)}
                 mode="edit"
                 fields={FORM_FIELDS}
@@ -397,6 +399,7 @@ export function ReviewsPage() {
                 records={batchEditRecords}
                 onClose={() => setBatchEditRecords([])}
                 onSuccess={() => {
+                    setSelectionResetKey((key) => key + 1)
                     if (tableState) handleTableChange(tableState)
                 }}
             />

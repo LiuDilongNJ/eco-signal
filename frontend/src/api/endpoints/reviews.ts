@@ -1,5 +1,5 @@
 import { apiClient } from "../client"
-import { getApiData, type BatchUpdateResponse, type FilterOptionReviewStatus, type FilterOptionTaxon, type FilterOptionUser } from "../utils"
+import { getApiData, type BatchUpdateResponse, type FilterOptionUser } from "../utils"
 import type { ReviewCapabilities } from "../capabilities"
 
 /** 与 GET 标注详情内嵌 reviews、POST/PUT 响应一致 */
@@ -28,7 +28,8 @@ export interface ReviewCreatePayload {
 }
 
 export interface ReviewUpdatePayload {
-    annotation_review_status_id: number
+    reviewer_id?: number
+    annotation_review_status_id?: number
     taxon_id?: number | null
     note?: string | null
 }
@@ -95,13 +96,12 @@ function cleanParams(params: Record<string, unknown>): Record<string, string | n
 }
 
 export const reviewsApi = {
-    /** Data > Reviews：筛选下拉（project_id 必填） */
-    getFilterOptions(params: { project_id: number; collection_id?: number }) {
-        return apiClient.get<{
-            code: number
-            message: string
-            data: { reviewer: FilterOptionUser[]; status: FilterOptionReviewStatus[]; taxon: FilterOptionTaxon[] }
-        }>("/v1/reviews/filter-options", { params: cleanParams(params) })
+    async getReviewerOptions(projectId: number, annotationIds: string): Promise<FilterOptionUser[]> {
+        const res = await apiClient.get<{ code: number; message: string; data: FilterOptionUser[] }>(
+            "/v1/reviews/reviewer-options",
+            { params: { project_id: projectId, annotation_ids: annotationIds } },
+        )
+        return getApiData(res)
     },
 
     /** 获取 Reviews 分页列表（原始响应） */

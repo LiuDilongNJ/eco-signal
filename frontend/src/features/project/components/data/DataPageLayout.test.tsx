@@ -552,6 +552,28 @@ describe("DataPageLayout select all matching rows", () => {
         expect(records).toHaveLength(3)
     })
 
+    it("clears selected keys across pages when a batch edit changes row identities", async () => {
+        const table = (version: number) => (
+            <DataPageLayout
+                title="Reviews"
+                columns={[{ key: "id", label: "ID", type: "text" }]}
+                rows={[{ id: version === 0 ? "1-8" : "1-10" }]}
+                formFields={[]}
+                serverSide
+                totalRows={2}
+                selectionResetKey={version}
+                loadAllMatchingRows={async () => [{ id: "1-8" }, { id: "2-9" }]}
+            />
+        )
+        const { rerender } = render(table(0))
+        const header = screen.getAllByRole("checkbox")[0]!
+        await userEvent.click(header)
+        await userEvent.click(header)
+        expect(await screen.findByRole("button", { name: "Delete (2)" })).toBeEnabled()
+        rerender(table(1))
+        expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled()
+    })
+
     it("clears a fully selected page when the table cannot load the remaining rows", async () => {
         render(
             <DataPageLayout

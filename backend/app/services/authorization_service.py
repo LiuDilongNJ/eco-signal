@@ -200,6 +200,7 @@ class AuthorizationEvaluator:
         )
         return ReviewCapabilities(
             edit=self.allows(AuthorizationAction.REVIEW_EDIT, subject),
+            reassign=self.allows(AuthorizationAction.REVIEW_REASSIGN, subject),
             delete=self.allows(AuthorizationAction.REVIEW_DELETE, subject),
         )
 

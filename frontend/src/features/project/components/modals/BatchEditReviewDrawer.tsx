@@ -3,6 +3,7 @@ import { Input, LoadingState, Select, message } from "@/components/ui"
 import { reviewsApi } from "../../../../api/endpoints/reviews"
 import { isSelectScrollNearBottom } from "@/hooks/usePagedSelectOptions"
 import { useTaxonSearchOptions } from "@/hooks/useTaxonSearchOptions"
+import { ReviewerSelect } from "./ReviewerSelect"
 import { BatchEditDrawerShell } from "./BatchEditDrawerShell"
 import { BatchEditFieldHeader } from "./BatchEditFieldHeader"
 import {
@@ -15,6 +16,8 @@ import {
 export interface BatchEditReviewRecord {
     annotation_id: number
     reviewer_id: number
+    reviewer_name?: string
+    capabilities?: { reassign?: boolean }
     annotation_review_status_id: number
     status_name?: string | null
     taxon_id?: number | null
@@ -23,6 +26,7 @@ export interface BatchEditReviewRecord {
 }
 
 type ReviewBatchValues = {
+    reviewer_id: number | null
     annotation_review_status_id: number | null
     taxon_id: number | null
     note: string | null
@@ -54,6 +58,7 @@ export function BatchEditReviewDrawer({
     const taxonSearch = useTaxonSearchOptions()
 
     const summaries = useMemo(() => ({
+        reviewer_id: summarizeBatchField(records, (r) => r.reviewer_id),
         annotation_review_status_id: summarizeBatchField(records, (r) => r.annotation_review_status_id),
         taxon_id: summarizeBatchField(records, (r) => r.taxon_id ?? null),
         note: summarizeBatchField(records, (r) => r.note ?? null),
@@ -78,6 +83,9 @@ export function BatchEditReviewDrawer({
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, summaries])
+
+    const canReassign = records.length > 0 && records.every((record) => record.capabilities?.reassign)
+    const mixedReviewers = summaries.reviewer_id.kind === "mixed"
 
     const allCurrentlyCorrected = useMemo(
         () =>
@@ -199,6 +207,29 @@ export function BatchEditReviewDrawer({
                         setField("taxon_id", v ?? null)
                     }}
                 />
+            </div>
+
+            <div className="batch-edit-field">
+                <BatchEditFieldHeader
+                    label="Reviewer"
+                    isMixed={mixedReviewers}
+                    isDirty={dirtyFields.has("reviewer_id")}
+                    onReset={() => resetField("reviewer_id")}
+                />
+                {canReassign ? (
+                    <ReviewerSelect
+                        open={open}
+                        projectId={projectId}
+                        annotationIds={records.map((record) => record.annotation_id)}
+                        currentId={mixedReviewers ? null : records[0]?.reviewer_id}
+                        currentName={records[0]?.reviewer_name}
+                        placeholder={mixedReviewers ? MIXED_VALUE_PLACEHOLDER : undefined}
+                        value={values.reviewer_id}
+                        onChange={(value) => setField("reviewer_id", value)}
+                    />
+                ) : (
+                    <Input readOnly value={mixedReviewers ? MIXED_VALUE_PLACEHOLDER : records[0]?.reviewer_name ?? ""} />
+                )}
             </div>
 
             <div className="batch-edit-field">

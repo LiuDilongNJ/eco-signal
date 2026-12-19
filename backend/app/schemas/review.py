@@ -16,6 +16,7 @@ class ReviewCreate(SQLModel):
 
 
 class ReviewUpdate(SQLModel):
+    reviewer_id: int | None = Field(default=None, gt=0)
     annotation_review_status_id: Optional[int] = Field(default=None, gt=0)
     taxon_id: Optional[int] = Field(default=None, gt=0)
     note: Optional[str] = Field(default=None, max_length=200)

@@ -35,6 +35,7 @@ export interface AnnotationCapabilities {
 }
 
 export interface ReviewCapabilities {
+    reassign: boolean
     edit: boolean
     delete: boolean
 }

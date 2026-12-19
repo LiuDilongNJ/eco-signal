@@ -368,6 +368,8 @@ export interface DataPageLayoutProps {
      * The header checkbox uses this for its third state: page → all matching rows → clear.
      */
     loadAllMatchingRows?: (state: TableState) => Promise<RowData[]>
+    /** Invalidate cached cross-page selections after a change to row identities. */
+    selectionResetKey?: number
     /** Custom handler for Add button - if provided, replaces the built-in CrudFormModal */
     onAddCustom?: () => void
     /** Allow editing when multiple rows are selected */
@@ -477,6 +479,7 @@ export function DataPageLayout({
     totalRows = 0,
     onTableStateChange,
     loadAllMatchingRows,
+    selectionResetKey,
     onAddCustom,
     allowMultiEdit = false,
     onEditCustom,
@@ -842,7 +845,8 @@ export function DataPageLayout({
         currentProjectId,
         currentCollectionId,
         title,
-    }), [columnFilters, searchQuery, sortKey, sortDir, navFilter, currentProjectId, currentCollectionId, title])
+        selectionResetKey,
+    }), [columnFilters, searchQuery, sortKey, sortDir, navFilter, currentProjectId, currentCollectionId, title, selectionResetKey])
     const selectionScopeReadyRef = useRef(false)
     useEffect(() => {
         if (!selectionScopeReadyRef.current) {

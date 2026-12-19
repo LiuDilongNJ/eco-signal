@@ -6,17 +6,21 @@ import datetime
 
 import jwt as pyjwt
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.core.config import settings
-from app.models import Permission, UserPermission, Role
+from app.core.security import create_access_token
+from app.models import Permission, Role, Task, UserPermission
 from app.models.annotation import Annotation, AnnotationReview, AnnotationReviewStatus
 from app.models.collection import Collection
 from app.models.media import Media, MediaCollection, PhotoSetting
 from app.models.project import Project, ProjectCollection
 from app.models.taxon import SoundClassification
 from app.models.user import User
+from app.repositories import review_repository
+from app.services import review_service
 from tests.utils.csv import read_csv_dict_rows, read_csv_header
 from tests.utils.utils import random_lower_string
 
@@ -605,3 +609,245 @@ class TestReviewPermissionLogic:
         # Should now see the other user's review
         other_reviews = [r for r in items if r["annotation_id"] == review.annotation_id and r["reviewer_id"] == other_user.user_id]
         assert len(other_reviews) >= 1
+
+
+def _review_headers(user: User) -> dict[str, str]:
+    token = create_access_token(user.user_id, expires_delta=datetime.timedelta(minutes=30))
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_change_reviewer_preserves_review_and_updates_both_tasks(client: TestClient, db: Session):
+    editor, target = _create_normal_user(db), _create_normal_user(db)
+    review, status, col, media, project = create_test_review_env(db, 1)
+    aid = review.annotation_id
+    _grant_collection_perm(db, editor.user_id, col.collection_id, "review:write")
+    _grant_collection_perm(db, target.user_id, col.collection_id, "review:write_own")
+    tasks = [
+        Task(
+            type="annotation", status=state, assigner_id=editor.user_id,
+            assignee_id=owner, annotation_id=aid, media_id=media.media_id,
+        )
+        for owner, state in [(1, "reviewed"), (target.user_id, "assigned")]
+    ]
+    db.add_all(tasks)
+    db.commit()
+    headers = _review_headers(editor)
+    params = {"project_id": project.project_id}
+    row = client.get(f"{settings.API_V1_STR}/reviews", params=params, headers=headers).json()["data"][0]
+    assert row["capabilities"]["reassign"]
+    response = client.put(
+        f"{settings.API_V1_STR}/annotations/{aid}/reviews/1",
+        params=params, headers=headers, json={"reviewer_id": target.user_id},
+    )
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert db.get(AnnotationReview, (aid, 1)) is None
+    moved = db.get(AnnotationReview, (aid, target.user_id))
+    assert moved.note == "Test Note"
+    assert moved.annotation_review_status_id == status.annotation_review_status_id
+    assert [task.status for task in tasks] == ["assigned", "reviewed"]
+
+
+def test_own_review_editor_cannot_change_reviewer(client: TestClient, db: Session):
+    user = _create_normal_user(db)
+    review, _, col, _, project = create_test_review_env(db, user.user_id)
+    _grant_collection_perm(db, user.user_id, col.collection_id, "review:write_own")
+    headers = _review_headers(user)
+    params = {"project_id": project.project_id}
+    url = f"{settings.API_V1_STR}/reviews"
+    row = client.get(url, params=params, headers=headers).json()["data"][0]
+    assert row["capabilities"]["edit"] and not row["capabilities"]["reassign"]
+    assert client.get(
+        f"{url}/reviewer-options", params={**params, "annotation_ids": review.annotation_id},
+        headers=headers,
+    ).status_code == 403
+    original = {"annotation_id": review.annotation_id, "reviewer_id": user.user_id}
+    assert client.patch(
+        url, params=params, headers=headers, json={"items": [original], "updates": {"reviewer_id": 1}},
+    ).status_code == 403
+    single = f"{settings.API_V1_STR}/annotations/{review.annotation_id}/reviews/{user.user_id}"
+    assert client.put(single, params=params, headers=headers, json={"reviewer_id": 1}).status_code == 403
+    assert client.put(single, params=params, headers=headers, json={"note": "Edited"}).status_code == 200
+
+
+@pytest.mark.parametrize("invalid", ["inactive", "no_grant", "null", "missing"])
+def test_reviewer_must_be_eligible(client: TestClient, db: Session, superuser_token_headers, invalid):
+    user = _create_normal_user(db)
+    review, _, col, _, project = create_test_review_env(db, 1)
+    if invalid == "inactive":
+        _grant_collection_perm(db, user.user_id, col.collection_id, "review:write")
+        user.active = False
+        db.add(user)
+        db.commit()
+    target = {"null": None, "missing": 99999999}.get(invalid, user.user_id)
+    response = client.put(
+        f"{settings.API_V1_STR}/annotations/{review.annotation_id}/reviews/1",
+        params={"project_id": project.project_id}, headers=superuser_token_headers,
+        json={"reviewer_id": target},
+    )
+    assert response.status_code == 422, response.text
+
+
+def test_batch_reviewer_must_cover_all_collections(client: TestClient, db: Session, superuser_token_headers):
+    target = _create_normal_user(db)
+    a, _, first, _, project = create_test_review_env(db, 1)
+    b, _, second, _, _ = create_test_review_env(db, 1)
+    db.add(ProjectCollection(project_id=project.project_id, collection_id=second.collection_id))
+    db.commit()
+    _grant_collection_perm(db, target.user_id, first.collection_id, "review:write_own")
+    url = f"{settings.API_V1_STR}/reviews"
+    params = {"project_id": project.project_id}
+    ids = [a.annotation_id, b.annotation_id]
+    headers = superuser_token_headers
+
+    def candidates():
+        response = client.get(
+            f"{url}/reviewer-options", params={**params, "annotation_ids": ",".join(map(str, ids))},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        return {row["user_id"] for row in response.json()["data"]}
+
+    body = {
+        "items": [{"annotation_id": aid, "reviewer_id": 1} for aid in ids],
+        "updates": {"reviewer_id": target.user_id, "note": "Updated"},
+    }
+    assert target.user_id not in candidates()
+    assert client.patch(url, params=params, headers=headers, json=body).status_code == 422
+    perm = db.exec(select(Permission).where(Permission.name == "review:write")).one()
+    db.add(UserPermission(
+        user_id=target.user_id, project_id=project.project_id,
+        collection_id=second.collection_id, permission_id=perm.permission_id,
+    ))
+    db.commit()
+    assert {1, target.user_id} <= candidates()
+    response = client.patch(url, params=params, headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["updated_count"] == 2
+    db.expire_all()
+    for aid in ids:
+        assert db.get(AnnotationReview, (aid, 1)) is None
+        assert db.get(AnnotationReview, (aid, target.user_id)).note == "Updated"
+
+
+@pytest.mark.parametrize("same_annotation", [False, True])
+def test_batch_reviewer_conflict_is_atomic(client: TestClient, db: Session, superuser_token_headers, same_annotation):
+    old = _create_normal_user(db)
+    other = _create_normal_user(db)
+    review, status, _, media, project = create_test_review_env(db, old.user_id)
+    aid = review.annotation_id
+    second_id = aid
+    if not same_annotation:
+        ann = Annotation(
+            media_id=media.media_id, sound_id=1, min_x=3, max_x=4, min_y=0, max_y=500, creator_id=1,
+        )
+        db.add(ann)
+        db.flush()
+        second_id = ann.annotation_id
+        db.add(AnnotationReview(
+            annotation_id=second_id, reviewer_id=1, annotation_review_status_id=status.annotation_review_status_id,
+        ))
+    db.add(AnnotationReview(
+        annotation_id=second_id, reviewer_id=other.user_id,
+        annotation_review_status_id=status.annotation_review_status_id, note="Second",
+    ))
+    db.commit()
+    response = client.patch(
+        f"{settings.API_V1_STR}/reviews", params={"project_id": project.project_id},
+        headers=superuser_token_headers,
+        json={
+            "items": [
+                {"annotation_id": aid, "reviewer_id": old.user_id},
+                {"annotation_id": second_id, "reviewer_id": other.user_id},
+            ],
+            "updates": {"reviewer_id": 1, "note": "Should roll back"},
+        },
+    )
+    assert response.status_code == 409, response.text
+    db.expire_all()
+    assert db.get(AnnotationReview, (aid, old.user_id)).note == "Test Note"
+    assert db.get(AnnotationReview, (second_id, other.user_id)).note == "Second"
+    assert db.get(AnnotationReview, (aid, 1)) is None
+
+
+@pytest.mark.parametrize("field", ["annotation_review_status_id", "taxon_id"])
+def test_change_reviewer_rejects_invalid_related_id(client: TestClient, db: Session, superuser_token_headers, field):
+    old = _create_normal_user(db)
+    review, _, _, _, project = create_test_review_env(db, old.user_id)
+    response = client.put(
+        f"{settings.API_V1_STR}/annotations/{review.annotation_id}/reviews/{old.user_id}",
+        params={"project_id": project.project_id}, headers=superuser_token_headers,
+        json={"reviewer_id": 1, field: 99999999},
+    )
+    assert response.status_code == 422
+    db.refresh(review)
+    assert review.reviewer_id == old.user_id
+
+
+def test_reviewer_options_reject_other_project(client: TestClient, db: Session, superuser_token_headers):
+    review, _, _, _, project = create_test_review_env(db, 1)
+    response = client.get(
+        f"{settings.API_V1_STR}/reviews/reviewer-options",
+        params={"project_id": project.project_id + 1, "annotation_ids": review.annotation_id},
+        headers=superuser_token_headers,
+    )
+    assert response.status_code == 404
+
+
+def test_change_reviewer_rejects_missing_source(client: TestClient, db: Session, superuser_token_headers):
+    review, _, _, _, project = create_test_review_env(db, 1)
+    response = client.put(
+        f"{settings.API_V1_STR}/annotations/{review.annotation_id}/reviews/99999999",
+        params={"project_id": project.project_id}, headers=superuser_token_headers,
+        json={"reviewer_id": 1},
+    )
+    assert response.status_code == 404
+
+
+def test_reviewer_can_edit_and_delete_transferred_review(client: TestClient, db: Session, superuser_token_headers):
+    target = _create_normal_user(db)
+    review, _, col, _, project = create_test_review_env(db, 1)
+    aid = review.annotation_id
+    _grant_collection_perm(db, target.user_id, col.collection_id, "review:write_own")
+    params = {"project_id": project.project_id}
+    url = f"{settings.API_V1_STR}/annotations/{aid}/reviews"
+    assert client.put(
+        f"{url}/1", params=params, headers=superuser_token_headers, json={"reviewer_id": target.user_id},
+    ).status_code == 200
+    headers = _review_headers(target)
+    assert client.put(
+        f"{url}/{target.user_id}", params=params, headers=headers, json={"note": "Reviewed"},
+    ).status_code == 200
+    assert client.delete(f"{url}/{target.user_id}", params=params, headers=headers).status_code == 200
+
+
+def test_late_reviewer_conflict_rolls_back_task_and_review(db: Session, monkeypatch):
+    target = _create_normal_user(db)
+    review, status, _, media, _ = create_test_review_env(db, 1)
+    aid, uid = review.annotation_id, target.user_id
+    status_id = status.annotation_review_status_id
+    task = Task(
+        type="annotation", status="reviewed", assigner_id=1, assignee_id=1,
+        annotation_id=aid, media_id=media.media_id,
+    )
+    db.add(task)
+    db.commit()
+    lock_reviews = review_repository.lock_reviews
+
+    def claim_destination_after_check(session, keys):
+        rows = lock_reviews(session, keys)
+        session.add(AnnotationReview(
+            annotation_id=aid, reviewer_id=uid, annotation_review_status_id=status_id,
+        ))
+        session.flush()
+        return rows
+
+    monkeypatch.setattr(review_repository, "lock_reviews", claim_destination_after_check)
+    with Session(bind=db.connection(), join_transaction_mode="create_savepoint") as session:
+        with pytest.raises(HTTPException) as error:
+            review_service.update_reviews(session, {(aid, 1)}, {"reviewer_id": uid, "note": "Changed"})
+        assert error.value.status_code == 409
+    db.refresh(review)
+    db.refresh(task)
+    assert review.reviewer_id == 1 and review.note == "Test Note"
+    assert task.status == "reviewed"

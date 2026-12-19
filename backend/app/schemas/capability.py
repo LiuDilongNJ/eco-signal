@@ -39,6 +39,7 @@ class AnnotationCapabilities(SQLModel):
 
 class ReviewCapabilities(SQLModel):
     edit: bool = False
+    reassign: bool = False
     delete: bool = False
 
 
