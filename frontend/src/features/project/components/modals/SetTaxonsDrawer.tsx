@@ -226,7 +226,6 @@ export function SetTaxonsDrawer({
                     })
                 }
                 setSelectedList(existing)
-                onDraftChange?.(toDrafts(existing))
             }
         } catch (error) {
             console.error("Failed to fetch taxons:", error)
@@ -234,14 +233,13 @@ export function SetTaxonsDrawer({
         } finally {
             setLoading(false)
         }
-    }, [collectionId, projectId, onDraftChange])
+    }, [collectionId, projectId])
 
     useEffect(() => {
         if (open && collectionId && projectId) {
             void fetchExistingTaxons()
         } else if (!open) {
             setSelectedList([])
-            onDraftChange?.([])
             setSelectedTaxonId(null)
             setSelectedTaxonData(null)
             setNotes("")
@@ -249,7 +247,7 @@ export function SetTaxonsDrawer({
         }
         // Pagination state methods are stable and drawer identity defines a reset.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, collectionId, projectId, fetchExistingTaxons, onDraftChange])
+    }, [open, collectionId, projectId, fetchExistingTaxons])
 
     const handleSelectTaxon = (val: string | null) => {
         setSelectedTaxonId(val)

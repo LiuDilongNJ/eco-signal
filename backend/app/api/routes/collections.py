@@ -15,7 +15,7 @@ from app.api.responses import csv_response
 from app.core.config import settings
 from app.csv_import import attach_import_metadata, parse_import_upload
 from app.enums.collection import CollectionSphere
-from app.models import Project, User
+from app.models import Collection, Project, User
 from app.schemas.batch import BatchUpdateResponse
 from app.schemas.collection import (
     CollectionBatchUpdateRequest,
@@ -32,6 +32,7 @@ from app.schemas.collection import (
 )
 from app.schemas.option import CollectionOption
 from app.schemas.response import ApiResponse, PagedApiResponse, api_success
+from app.schemas.user import UserOption
 from app.services import (
     authorization_service,
     collection_service,
@@ -282,6 +283,42 @@ def patch_collection_project_links(
     )
 
 
+def _editable_collections(
+    session: SessionDep, user: User, collection_ids: list[int], project_id: int | None,
+) -> tuple[dict[int, Collection], dict[int, set[int]]]:
+    records, links = collection_service.collection_edit_targets(session, collection_ids)
+    admin = authorization_service.is_admin(user)
+    grants = set() if admin else authorization_service.collection_write_scopes(session, user, project_id)
+    scopes = {}
+    for cid, projects in links.items():
+        if project_id is not None and project_id not in projects:
+            raise HTTPException(status_code=400, detail="Collection does not belong to the specified project")
+        paths = {project_id} if project_id is not None else projects
+        if not admin:
+            paths = {pid for pid in paths if (pid, cid) in grants}
+            if not paths:
+                raise HTTPException(status_code=403, detail="Access denied")
+        scopes[cid] = paths
+    return records, scopes
+
+
+@router.get(
+    "/creator-options",
+    response_model=ApiResponse[list[UserOption]],
+    summary="获取可选集合创建者 / List eligible collection creators",
+)
+def collection_creator_options(
+    session: SessionDep,
+    current_user: CurrentUser,
+    collection_ids: str = Query(..., description="逗号分隔的集合 ID / Comma-separated collection IDs"),
+    project_id: int | None = Query(None, gt=0, description="项目 ID / Project ID"),
+) -> Any:
+    """仅返回全部所选集合的共同候选人。 / Return eligible creators common to all selected collections."""
+    ids = parse_positive_int_csv(collection_ids, "collection_ids")
+    _, scopes = _editable_collections(session, current_user, ids, project_id)
+    return api_success(data=collection_service.creator_options(session, scopes))
+
+
 @router.get("/{collection_id}", response_model=ApiResponse[CollectionDetail], summary="获取集合 / Get Collection")
 def get_collection(
     session: SessionDep,
@@ -326,13 +363,15 @@ def update_collection(
     collection_id: int,
     collection_in: CollectionUpdate,
     current_user: CurrentUser,
+    project_id: int | None = Query(None, gt=0, description="项目 ID / Project ID"),
 ) -> Any:
     """
     更新集合。 / Update a collection.
 
     需要对该集合拥有 collection:write 权限。 / Requires collection:write permission on the collection.
     """
-    collection_service.update_collection(session, collection_id, collection_in, current_user)
+    records, scopes = _editable_collections(session, current_user, [collection_id], project_id)
+    collection_service.update_collections(session, records, scopes, collection_in)
     return api_success()
 
 
@@ -345,14 +384,14 @@ def batch_update_collections(
     session: SessionDep,
     payload: CollectionBatchUpdateRequest,
     current_user: ActiveManager,
+    project_id: int | None = Query(None, gt=0, description="项目 ID / Project ID"),
 ) -> Any:
     """
     批量更新多个集合；对每个集合校验 collection:write 与公开策略，任意失败整批回滚。 /
     Atomically batch update collections after checking collection:write and public access rules.
     """
-    updated_count = collection_service.batch_update_collections(
-        session, payload.collection_ids, payload.updates, current_user
-    )
+    records, scopes = _editable_collections(session, current_user, payload.collection_ids, project_id)
+    updated_count = collection_service.update_collections(session, records, scopes, payload.updates)
     return api_success(
         data=BatchUpdateResponse(updated_count=updated_count),
         message=f"Successfully updated {updated_count} collection(s)",

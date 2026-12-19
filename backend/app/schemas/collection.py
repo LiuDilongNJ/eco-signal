@@ -47,34 +47,10 @@ class CollectionCreate(SQLModel):
         return validate_optional_http_url(value)
 
 
-class CollectionUpdate(SQLModel):
-    """Schema for updating a collection (all fields optional)."""
-    name: Optional[str] = Field(None, max_length=100)
-    doi: Optional[str] = Field(None, max_length=255)
-    description: Optional[str] = None
-    sphere: Optional[str] = Field(None, max_length=100)
-    external_media_url: Optional[str] = Field(None, max_length=255)
-    project_url: Optional[str] = Field(None, max_length=255)
-    public_access: Optional[bool] = None
-    public_tags: Optional[bool] = None
-    
-    @field_validator('sphere')
-    @classmethod
-    def validate_sphere(cls, v: Optional[str]) -> Optional[str]:
-        if not v:
-            return None
-        if v not in [e.value for e in CollectionSphere]:
-            raise ValueError(f"sphere must be one of: {[e.value for e in CollectionSphere]}")
-        return v
-
-    @field_validator("external_media_url", "project_url")
-    @classmethod
-    def validate_urls(cls, value: Optional[str]) -> Optional[str]:
-        return validate_optional_http_url(value)
-
-
 class CollectionBatchUpdateFields(SQLModel):
     """Fields eligible for batch updating collections."""
+
+    creator_id: PositiveInt | None = None
 
     doi: str | None = Field(default=None, max_length=255)
     description: str | None = None
@@ -83,6 +59,13 @@ class CollectionBatchUpdateFields(SQLModel):
     project_url: str | None = Field(default=None, max_length=255)
     public_access: bool | None = None
     public_tags: bool | None = None
+
+    @field_validator("creator_id", mode="before")
+    @classmethod
+    def validate_creator_id(cls, value: object) -> int:
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError("Creator must be a positive user ID")
+        return value
 
     @field_validator("sphere")
     @classmethod
@@ -97,6 +80,10 @@ class CollectionBatchUpdateFields(SQLModel):
     @classmethod
     def validate_urls(cls, value: Optional[str]) -> Optional[str]:
         return validate_optional_http_url(value)
+
+
+class CollectionUpdate(CollectionBatchUpdateFields):
+    name: str | None = Field(default=None, max_length=100)
 
 
 class CollectionBatchUpdateRequest(SQLModel):

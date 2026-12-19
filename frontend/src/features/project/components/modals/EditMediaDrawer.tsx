@@ -10,7 +10,8 @@ import dayjs from "dayjs"
 import { EmptyState } from "@/components/ui"
 import { useAppStore } from "@/store/useAppStore"
 import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
-import { mediaApi } from "../../../../api/endpoints/media"
+import { CreatorSelect } from "./CreatorSelect"
+import { mediaApi, type MediaPublic } from "../../../../api/endpoints/media"
 
 import type { SiteOption } from "../../../../api/endpoints/sites"
 import type { LicenseOption } from "../../../../api/endpoints/licenses"
@@ -46,6 +47,7 @@ export interface EditMediaDrawerProps {
     licenseOptions?: LicenseOption[]
     sensorOptions?: SensorOption[]
     userOptions?: UserOption[]
+    creatorsLoading?: boolean
     onClose: () => void
     onSuccess?: () => void
 }
@@ -58,6 +60,7 @@ export function EditMediaDrawer({
     licenseOptions = [],
     sensorOptions = [],
     userOptions = [],
+    creatorsLoading,
     onClose,
     onSuccess
 }: EditMediaDrawerProps) {
@@ -66,36 +69,25 @@ export function EditMediaDrawer({
     const [form] = Form.useForm()
     const [loading, setLoading] = useState(false)
     const [saving, setSaving] = useState(false)
-    const [detailMediaType, setDetailMediaType] = useState<string | null>(null)
-    const [detailIsMetadata, setDetailIsMetadata] = useState(false)
+    const [detail, setDetail] = useState<MediaPublic | null>(null)
+    const detailMediaType = detail?.media_type?.trim().toLowerCase() || null
 
     const selectEmptyState = (
         <EmptyState className="media-state form-drawer-select-empty" title="No Data" />
     )
 
     useEffect(() => {
-        if (open && mediaId && projectId) {
-            fetchDetail(mediaId)
-        } else {
-            setDetailMediaType(null)
-            setDetailIsMetadata(false)
-            form.resetFields()
-        }
-    }, [open, mediaId, projectId, form])
-
-    const fetchDetail = async (id: number) => {
-        if (!projectId) return
+        form.resetFields()
+        setDetail(null)
+        if (!open || !mediaId || !projectId) return
+        let active = true
         setLoading(true)
-        try {
-            const res = await mediaApi.getMediaDetail(id, projectId)
-            if (res.data) {
-                const { audio_setting, ...rest } = res.data as any
-                const rawMediaType =
-                    typeof rest.media_type === "string" ? rest.media_type.trim().toLowerCase() : ""
+        mediaApi.getMediaDetail(mediaId, projectId)
+            .then((res) => {
+                if (!active || !res.data) return
+                setDetail(res.data)
+                const { audio_setting, ...rest } = res.data
                 const isMetadata = rest.is_metadata === true
-                setDetailMediaType(rawMediaType || null)
-                setDetailIsMetadata(isMetadata)
-
                 const dateForPicker = rest.date_time ?? rest.creation_date
                 form.setFieldsValue({
                     name: rest.name,
@@ -114,32 +106,31 @@ export function EditMediaDrawer({
                     doi: rest.doi,
                     note: rest.note,
                     // Read only fields populated for completeness
-                    id: rest.media_id || id,
+                    id: rest.media_id || mediaId,
                     uuid: rest.uuid,
                     media_type: rest.media_type,
                     type: isMetadata ? "metadata" : "file",
                     filename: rest.filename,
                     size_b: rest.size_b,
-                    uploader: rest.uploader_name ?? rest.uploader ?? null,
-                    creator: rest.creator_name ?? rest.creator ?? null,
+                    uploader: rest.uploader_name ?? rest.uploader_id,
                     creator_id: rest.creator_id,
                     creation_date: rest.creation_date ? dayjs(rest.creation_date).format('YYYY-MM-DD HH:mm:ss') : null,
                 })
-            }
-        } catch (err: any) {
-            console.error('[fetchDetail] failed:', err)
-            message.error(err.message || 'Failed to fetch media details')
-
-        } finally {
-            setLoading(false)
-        }
-    }
+            })
+            .catch((err: unknown) => {
+                if (active) message.error(err instanceof Error ? err.message : "Failed to fetch media details")
+            })
+            .finally(() => {
+                if (active) setLoading(false)
+            })
+        return () => { active = false }
+    }, [open, mediaId, projectId, form])
 
     const onFinish = async (values: any) => {
-        if (!mediaId || !projectId) return
+        if (!mediaId || !projectId || !detail) return
         setSaving(true)
         try {
-            const payload = buildMediaUpdatePayload(values, mediaKind)
+            const payload = buildMediaUpdatePayload(values, mediaKind, detail.creator_id)
             await mediaApi.updateMedia(mediaId, projectId, payload)
             message.success(`${mediaLabel} updated successfully`)
             if (onSuccess) onSuccess()
@@ -153,7 +144,7 @@ export function EditMediaDrawer({
         }
     }
 
-    const mediaKind = resolveEditableMediaKind(detailMediaType, detailIsMetadata)
+    const mediaKind = resolveEditableMediaKind(detailMediaType, detail?.is_metadata === true)
     const isAudioMedia = mediaKind === "audio"
     const isMetadataMedia = mediaKind === "metadata"
     const mediaLabel = mediaKind === "metadata" ? "Metadata" : "Audio"
@@ -200,6 +191,7 @@ export function EditMediaDrawer({
                             type="primary"
                             onClick={() => form.submit()}
                             loading={saving}
+                            disabled={loading || !detail}
                             style={{ background: "var(--brand)", borderColor: "var(--brand)" }}
                         >
                             <StableText>Save</StableText>
@@ -384,13 +376,12 @@ export function EditMediaDrawer({
                                 </Form.Item>
 
                                 <Form.Item name="creator_id" label={<StableText>Creator</StableText>} required={false}>
-                                    <Select
-                                        className="form-drawer-select"
-                                        classNames={{ popup: { root: selectPopupClassName } }}
-                                        getPopupContainer={(trigger) => trigger.parentElement ?? document.body}
-                                        options={userOptions.map((user) => ({ label: user.name, value: user.user_id }))}
+                                    <CreatorSelect
                                         allowClear
-                                        notFoundContent={selectEmptyState}
+                                        users={userOptions}
+                                        loading={creatorsLoading}
+                                        currentId={detail?.creator_id}
+                                        currentName={detail?.creator_name}
                                     />
                                 </Form.Item>
                             </div>

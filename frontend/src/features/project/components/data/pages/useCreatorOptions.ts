@@ -9,18 +9,18 @@ function hasProjectScope(projectId: ScopeId): boolean {
 
 export function useCreatorOptions(projectId: ScopeId, collectionId: ScopeId) {
     const [creatorOptions, setCreatorOptions] = useState<UserOption[]>([])
+    const [creatorsLoading, setCreatorsLoading] = useState(false)
     const [currentUser, setCurrentUser] = useState<UserOption | null>(null)
 
     useEffect(() => {
         let cancelled = false
+        setCreatorOptions([])
+        setCurrentUser(null)
+        setCreatorsLoading(true)
 
         const load = async () => {
             try {
-                if (!hasProjectScope(projectId)) {
-                    setCreatorOptions([])
-                    setCurrentUser(null)
-                    return
-                }
+                if (!hasProjectScope(projectId)) return
 
                 const normalizedProjectId = Number(projectId)
                 const normalizedCollectionId = collectionId && collectionId !== "all"
@@ -39,10 +39,7 @@ export function useCreatorOptions(projectId: ScopeId, collectionId: ScopeId) {
                 }
                 setCurrentUser(me)
 
-                if (!meResponse.data.can_write_media) {
-                    setCreatorOptions([])
-                    return
-                }
+                if (!meResponse.data.can_write_media) return
 
                 const response = await usersApi.getCreatorOptions({
                     project_id: normalizedProjectId,
@@ -68,6 +65,8 @@ export function useCreatorOptions(projectId: ScopeId, collectionId: ScopeId) {
                 console.error("Failed to fetch creator options:", error)
                 setCreatorOptions([])
                 setCurrentUser(null)
+            } finally {
+                if (!cancelled) setCreatorsLoading(false)
             }
         }
 
@@ -77,5 +76,5 @@ export function useCreatorOptions(projectId: ScopeId, collectionId: ScopeId) {
         }
     }, [collectionId, projectId])
 
-    return { creatorOptions, currentUserId: currentUser?.user_id ?? null }
+    return { creatorOptions, creatorsLoading, currentUserId: currentUser?.user_id ?? null }
 }

@@ -156,7 +156,7 @@ export function CollectionsPage() {
         return {
             rows: data.map((p: any) => ({
                 ...p,
-                creator_name: p.creator_name || String(p.creator_id || ""),
+                creator_name: p.creator_name || `#${p.creator_id}`,
                 public_access: p.public_access ? "True" : "False",
                 public_tags: p.public_tags ? "True" : "False",
             })) as RowData[],
@@ -190,11 +190,14 @@ export function CollectionsPage() {
         scheduleTableFetch(state)
     }, [scheduleTableFetch])
 
-    const handleAddSubmit = useCallback(async (values: Record<string, any>, taxons: CollectionTaxonDraft[]) => {
+    const editProjectId = Number(tableState?.filters.project_id || (navFilter === "current" ? currentProjectId : null)) || undefined
+
+    const handleAddSubmit = useCallback(async (values: Record<string, any>, taxons: CollectionTaxonDraft[] | null) => {
         try {
             setLoading(true)
             const payload = {
                 name: values.name,
+                ...(editCollectionId && values.creator_id != null ? { creator_id: values.creator_id } : {}),
                 description: values.description,
                 sphere: values.sphere ?? null,
                 external_media_url: values.external_media_url,
@@ -213,14 +216,14 @@ export function CollectionsPage() {
             }
 
             const res = isEdit
-                ? await collectionsApi.updateCollection(editCollectionId, payload)
+                ? await collectionsApi.updateCollection(editCollectionId, payload, editProjectId)
                 : await collectionsApi.createCollection(payload, Number(currentProjectId!))
 
             if (res.code === 0 || res.code === 200) {
                 const savedCollectionId = isEdit
                     ? editCollectionId
                     : Number(res.data?.collection_id ?? res.data?.id ?? 0) || null
-                if (savedCollectionId && currentProjectId && (isEdit || taxons.length > 0)) {
+                if (savedCollectionId && currentProjectId && taxons !== null) {
                     const taxaRes = await collectionsApi.setCollectionTaxons(
                         savedCollectionId,
                         currentProjectId,
@@ -249,7 +252,7 @@ export function CollectionsPage() {
         } finally {
             setLoading(false)
         }
-    }, [tableState, handleTableChange, editCollectionId, currentProjectId, fetchCollectionOptions, requestDataMenuRefresh])
+    }, [tableState, handleTableChange, editCollectionId, editProjectId, currentProjectId, fetchCollectionOptions, requestDataMenuRefresh])
 
     const handleDeleteSubmit = useCallback(async (selectedKeys: any[]) => {
         try {
@@ -434,6 +437,7 @@ export function CollectionsPage() {
             <AddCollectionDrawer
                 open={addDrawerOpen}
                 editId={editCollectionId}
+                editProjectId={editProjectId}
                 projectId={currentProjectId ? Number(currentProjectId) : null}
                 onClose={() => {
                     setAddDrawerOpen(false)
@@ -456,6 +460,7 @@ export function CollectionsPage() {
             <BatchEditCollectionDrawer
                 open={batchEditCollectionIds.length > 0}
                 collectionIds={batchEditCollectionIds}
+                projectId={editProjectId}
                 records={batchEditRecords}
                 onClose={() => {
                     setBatchEditCollectionIds([])

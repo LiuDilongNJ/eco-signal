@@ -1,10 +1,11 @@
 from typing import Any, Sequence
 
-from sqlalchemy import union
+from sqlalchemy import or_, tuple_, union
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, delete, func, select
 
-from app.models import Collection, CollectionTaxon, User
+from app.core.config import settings
+from app.models import Collection, CollectionTaxon, Role, User
 from app.models.effective_permission import UserEffectivePermission
 from app.models.project import Project, ProjectCollection
 from app.repositories.base import BaseRepository
@@ -318,6 +319,41 @@ class CollectionRepository(BaseRepository[Collection, CollectionCreate, Collecti
         statement = self._apply_filters(statement, **filters)
         
         return session.exec(statement).one()
+
+    def creator_options(
+        self,
+        session: Session,
+        scopes: dict[int, set[int]],
+        creator_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        # Match whole paths so a grant in another project cannot qualify a user.
+        paths = [(pid, cid) for cid, projects in scopes.items() for pid in projects]
+        grants = UserEffectivePermission
+        eligible = (
+            select(grants.user_id)
+            .where(
+                grants.scope_type == "project_collection",
+                # Subresource access also qualifies, including project-level inherited grants.
+                tuple_(grants.project_id, grants.collection_id).in_(paths),
+            )
+            .group_by(grants.user_id)
+            .having(func.count(grants.collection_id.distinct()) == len(scopes))
+        )
+        stmt = (
+            select(User.user_id, User.name)
+            .join(Role, Role.role_id == User.role_id)
+            .where(
+                User.active.is_(True),
+                or_(
+                    Role.code == "administrator",
+                    Role.name == settings.ADMIN_ROLE_NAME,
+                    User.user_id.in_(eligible),
+                ),
+            )
+        )
+        stmt = apply_filters(stmt, {"user_id": creator_id}, [("user_id", User.user_id, FilterOp.EQ)])
+        stmt = apply_ordering(stmt, "name", "asc", {"name": User.name}, User.name, User.user_id)
+        return [{"user_id": uid, "name": name} for uid, name in session.exec(stmt)]
 
     def get_by_ids(self, session: Session, collection_ids: list[int]) -> list[Collection]:
         """Return Collection records matching the given IDs."""

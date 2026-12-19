@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
@@ -13,6 +14,8 @@ from app.models import (
     AnnotationReviewStatus,
     Camera,
     Collection,
+    CollectionContributor,
+    CollectionTaxon,
     IucnGet,
     Lens,
     Media,
@@ -831,3 +834,139 @@ def test_batch_update_collections_projects_and_users(
     assert r_user.json()["data"] == {"updated_count": 1}
     db.refresh(target_user)
     assert target_user.color == "#11AA22"
+
+
+COLLECTIONS = f"{settings.API_V1_STR}/collections"
+
+
+def test_collection_creator_change_preserves_permissions_and_attribution(client: TestClient, db: Session):
+    manager, candidate = _create_user(db), _create_user(db)
+    project, collection = _create_project_with_collection(db, manager)
+    _grant_perm(db, manager, project, "collection:write", collection)
+    _grant_perm(db, candidate, project, "media:read")
+    cid = collection.collection_id
+    taxon = CollectionTaxon(collection_id=cid, col_taxon_id="test", asserted_by=manager.user_id)
+    contributor = CollectionContributor(collection_id=cid, user_id=manager.user_id, contribution_role="Recorder")
+    db.add_all([taxon, contributor])
+    db.commit()
+    created, asserted = collection.creation_date, taxon.asserted_at
+    headers = _auth_headers(manager)
+    path = f"{COLLECTIONS}/{cid}"
+    params = {"project_id": project.project_id}
+    response = client.patch(path, headers=headers, params=params, json={"creator_id": candidate.user_id})
+    assert response.status_code == 200, response.text
+    db.refresh(collection)
+    db.refresh(taxon)
+    db.refresh(contributor)
+    assert collection.creator_id == candidate.user_id
+    assert collection.creation_date == created
+    assert (taxon.asserted_by, taxon.asserted_at) == (manager.user_id, asserted)
+    assert contributor.contribution_role == "Recorder"
+    assert client.get(path, headers=headers).json()["data"]["creator_name"] == candidate.name
+    assert client.patch(path, headers=_auth_headers(candidate), json={"creator_id": manager.user_id}).status_code == 403
+
+
+def test_collection_creator_options_do_not_cross_project_paths(client: TestClient, db: Session):
+    manager, outsider = _create_user(db), _create_user(db)
+    project, collection = _create_project_with_collection(db, manager, public_project=True, public_collection=True)
+    other, another = _create_project_with_collection(db, manager, public_project=True)
+    cid = collection.collection_id
+    db.add(ProjectCollection(project_id=other.project_id, collection_id=cid))
+    _grant_perm(db, manager, project, "project:write")
+    _grant_perm(db, outsider, other, "collection:read", collection)
+    _grant_perm(db, outsider, project, "project:read")
+    _grant_perm(db, manager, other, "collection:write", another)
+    headers = _auth_headers(manager)
+    params = {"collection_ids": str(cid)}
+    path = f"{COLLECTIONS}/creator-options"
+    options = client.get(path, headers=headers, params=params).json()["data"]
+    assert manager.user_id in {u["user_id"] for u in options}
+    assert outsider.user_id not in {u["user_id"] for u in options}
+    assert client.get(path, headers=headers, params={**params, "project_id": other.project_id}).status_code == 403
+    assert client.patch(
+        f"{COLLECTIONS}/{cid}", headers=headers, json={"creator_id": outsider.user_id}
+    ).status_code == 422
+    assert client.patch(
+        f"{COLLECTIONS}/{another.collection_id}", headers=headers, params={"project_id": project.project_id},
+        json={"creator_id": manager.user_id},
+    ).status_code == 400
+
+
+def test_collection_creator_batch_requires_common_candidate(client: TestClient, db: Session):
+    manager, candidate, partial = _create_user(db), _create_user(db), _create_user(db)
+    first, a = _create_project_with_collection(db, manager)
+    second, b = _create_project_with_collection(db, manager)
+    _grant_perm(db, manager, first, "project:write")
+    _grant_perm(db, manager, second, "collection:write", b)
+    _grant_perm(db, candidate, first, "collection:read", a)
+    _grant_perm(db, candidate, second, "site:read", b)
+    _grant_perm(db, partial, second, "collection:read", b)
+    headers = _auth_headers(manager)
+    ids = [a.collection_id, b.collection_id, a.collection_id]
+    result = client.get(
+        f"{COLLECTIONS}/creator-options", headers=headers, params={"collection_ids": ",".join(map(str, ids))}
+    )
+    assert result.status_code == 200
+    options = [u["user_id"] for u in result.json()["data"]]
+    assert candidate.user_id in options and partial.user_id not in options
+    failed = client.patch(COLLECTIONS, headers=headers, json={
+        "collection_ids": ids, "updates": {"creator_id": partial.user_id, "description": "Wrong"},
+    })
+    assert failed.status_code == 422
+    for record in (a, b):
+        db.refresh(record)
+        assert record.creator_id == manager.user_id and record.description != "Wrong"
+    saved = client.patch(COLLECTIONS, headers=headers, json={
+        "collection_ids": ids, "updates": {"creator_id": candidate.user_id},
+    })
+    assert saved.json()["data"] == {"updated_count": 2}
+    for record in (a, b):
+        db.refresh(record)
+        assert record.creator_id == candidate.user_id
+
+
+def test_collection_creator_rechecks_active_status_and_preserves_inactive_credit(
+    client: TestClient, db: Session, superuser_token_headers: dict[str, str],
+):
+    owner = _create_user(db)
+    project, collection = _create_project_with_collection(db, owner)
+    _grant_perm(db, owner, project, "collection:read", collection)
+    path = f"{COLLECTIONS}/{collection.collection_id}"
+    params = {"collection_ids": str(collection.collection_id), "project_id": project.project_id}
+    headers = superuser_token_headers
+    options = client.get(f"{COLLECTIONS}/creator-options", params=params, headers=headers).json()["data"]
+    assert owner.user_id in {u["user_id"] for u in options}
+    owner.active = False
+    db.add(owner)
+    db.commit()
+    options = client.get(f"{COLLECTIONS}/creator-options", params=params, headers=headers).json()["data"]
+    assert owner.user_id not in {u["user_id"] for u in options}
+    assert client.patch(path, headers=headers, json={"description": "Updated"}).status_code == 200
+    assert client.get(path, headers=headers).json()["data"]["creator_name"] == owner.name
+    assert client.patch(path, headers=headers, json={"creator_id": owner.user_id}).status_code == 422
+    admin = _create_user(db, role_name=settings.ADMIN_ROLE_NAME)
+    assert client.patch(path, headers=headers, json={"creator_id": admin.user_id}).status_code == 200
+
+
+@pytest.mark.parametrize("creator_id", [None, True, 0, -1, 999999999])
+def test_collection_creator_rejects_invalid_id(
+    client: TestClient, db: Session, superuser_token_headers: dict[str, str], creator_id: int | None,
+):
+    owner = _create_user(db)
+    _, collection = _create_project_with_collection(db, owner)
+    response = client.patch(
+        f"{COLLECTIONS}/{collection.collection_id}", headers=superuser_token_headers, json={"creator_id": creator_id}
+    )
+    assert response.status_code == 422
+    db.refresh(collection)
+    assert collection.creator_id == owner.user_id
+
+
+def test_collection_creator_requires_more_than_media_write(client: TestClient, db: Session):
+    user = _create_user(db)
+    project, collection = _create_project_with_collection(db, user, public_project=True, public_collection=True)
+    _grant_perm(db, user, project, "media:write", collection)
+    response = client.get(
+        f"{COLLECTIONS}/creator-options", headers=_auth_headers(user), params={"collection_ids": collection.collection_id},
+    )
+    assert response.status_code == 403

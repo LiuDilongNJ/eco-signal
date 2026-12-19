@@ -11,6 +11,7 @@ import { renderRequiredLabel, renderRequiredMark } from "@/components/ui"
 import { useAppStore } from "@/store/useAppStore"
 import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
 import type { QueueFile } from "./UploadAudioDrawer"
+import { CreatorSelect } from "./CreatorSelect"
 import { mediaApi, type MediaPublic } from "../../../../api/endpoints/media"
 import type { LicenseOption } from "../../../../api/endpoints/licenses"
 import type { SiteOption } from "../../../../api/endpoints/sites"
@@ -56,6 +57,7 @@ type EditPhotoProps = {
     licenses: LicenseOption[]
     sensors: SensorOption[]
     userOptions?: UserOption[]
+    creatorsLoading?: boolean
     onClose: () => void
     onSuccess?: () => void
 }
@@ -107,6 +109,7 @@ export function PhotoMediaDrawer(props: PhotoMediaDrawerProps) {
         if (!editMediaId || !editProjectId) return
 
         let cancelled = false
+        setDetail(null)
         setLoading(true)
         mediaApi.getMediaDetail(editMediaId, editProjectId)
             .then((response) => {
@@ -133,7 +136,6 @@ export function PhotoMediaDrawer(props: PhotoMediaDrawerProps) {
                     aperture: media.photo_setting?.aperture,
                     iso: media.photo_setting?.iso,
                     uploader: media.uploader_name ?? media.uploader_id,
-                    creator: media.creator_name ?? media.creator_id,
                     creator_id: media.creator_id,
                     creation_date: media.creation_date,
                 })
@@ -158,11 +160,11 @@ export function PhotoMediaDrawer(props: PhotoMediaDrawerProps) {
                 await props.onSave({ ...values, date_from_filename: dateFromFilename })
                 return
             }
-            if (!props.mediaId || !props.projectId) return
+            if (!props.mediaId || !props.projectId || !detail) return
             await mediaApi.updateMedia(
                 props.mediaId,
                 props.projectId,
-                buildMediaUpdatePayload(values, "photo"),
+                buildMediaUpdatePayload(values, "photo", detail.creator_id),
             )
             message.success("Photo updated successfully")
             props.onSuccess?.()
@@ -361,14 +363,12 @@ export function PhotoMediaDrawer(props: PhotoMediaDrawerProps) {
                 <Input.TextArea autoSize={{ minRows: 3, maxRows: 12 }} />
             </Form.Item>
             <Form.Item name="creator_id" label={<StableText>Creator</StableText>}>
-                <Select
-                    showSearch
-                    optionFilterProp="label"
-                    className="form-drawer-select"
-                    classNames={{ popup: { root: selectPopupClassName } }}
-                    notFoundContent={selectEmptyState}
-                    options={userOptions.map((user) => ({ value: user.user_id, label: user.name }))}
+                <CreatorSelect
                     allowClear
+                    users={userOptions}
+                    loading={props.mode === "edit" && props.creatorsLoading}
+                    currentId={detail?.creator_id}
+                    currentName={detail?.creator_name}
                 />
             </Form.Item>
         </>
@@ -401,7 +401,7 @@ export function PhotoMediaDrawer(props: PhotoMediaDrawerProps) {
                             type="primary"
                             className="photo-media-drawer-save-btn"
                             loading={saving}
-                            disabled={props.mode === "add" && (active || !hasCompletedFiles)}
+                            disabled={props.mode === "add" ? active || !hasCompletedFiles : loading || !detail}
                             onClick={() => form.submit()}
                         >
                             Save

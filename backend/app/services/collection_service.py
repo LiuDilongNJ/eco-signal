@@ -33,7 +33,6 @@ from app.schemas.collection import (
     CollectionPublic,
     CollectionTaxonResponse,
     CollectionTaxonsSet,
-    CollectionUpdate,
     CollectionViewResponse,
 )
 from app.schemas.response import ApiResponse, PagedApiResponse, api_page
@@ -283,80 +282,51 @@ def validate_collection_create(session: Session, collection_in: CollectionCreate
         _ensure_public_collection_allowed_in_projects(session, [project_id])
 
 
-def update_collection(
-    session: Session,
-    collection_id: int,
-    collection_in: CollectionUpdate,
-    user: User
-) -> None:
-    """
-    Update a collection.
-    
-    Requires collection:write permission.
-    """
-    collection = collection_repository.get(session, collection_id)
-    if not collection:
-        raise HTTPException(status_code=404, detail="Collection not found")
-
-    authorization_service.evaluator(session, user, None).require(
-        AuthorizationAction.COLLECTION_EDIT,
-        authorization_service.AuthorizationSubject(frozenset({collection_id})),
-        detail="Access denied",
-    )
-
-    # Update fields
-    update_data = collection_in.model_dump(exclude_unset=True)
-    if update_data.get("public_access") is True:
-        project_ids = permission_repository.get_project_ids_for_collection(session, collection_id)
-        _ensure_public_collection_allowed_in_projects(session, project_ids)
-
-    for field, value in update_data.items():
-        setattr(collection, field, value)
-    
-    collection_repository.update(session, db_obj=collection, obj_in=update_data)
-
-
-def batch_update_collections(
-    session: Session,
-    collection_ids: list[int],
-    updates: CollectionBatchUpdateFields,
-    user: User,
-) -> int:
-    """Atomically batch update collections after checking collection:write and public rules."""
-    update_data = updates.model_dump(exclude_unset=True)
-    ensure_batch_updates(update_data)
-    reject_null_fields(update_data, ("public_access", "public_tags"))
-    unique_ids, col_by_id = resolve_batch_records(
+def collection_edit_targets(
+    session: Session, collection_ids: list[int],
+) -> tuple[dict[int, Collection], dict[int, set[int]]]:
+    ids, records = resolve_batch_records(
         collection_ids,
         lambda ids: collection_repository.get_by_ids(session, ids),
         lambda c: c.collection_id,
         "Collection(s)",
     )
+    return records, collection_repository.get_project_links_by_collection_ids(session, ids)
 
-    authz = authorization_service.evaluator(session, user, None)
-    for cid in unique_ids:
-        authz.require(
-            AuthorizationAction.COLLECTION_EDIT,
-            authorization_service.AuthorizationSubject(frozenset({cid})),
-            detail="Access denied",
-        )
+
+def creator_options(session: Session, scopes: dict[int, set[int]]) -> list[dict]:
+    return collection_repository.creator_options(session, scopes)
+
+
+def update_collections(
+    session: Session,
+    records: dict[int, Collection],
+    scopes: dict[int, set[int]],
+    updates: CollectionBatchUpdateFields,
+) -> int:
+    """Validate all selected records before committing a single transaction."""
+    update_data = updates.model_dump(exclude_unset=True)
+    ensure_batch_updates(update_data)
+    reject_null_fields(update_data, ("public_access", "public_tags"))
+    if "creator_id" in update_data and not collection_repository.creator_options(
+        session, scopes, update_data["creator_id"]
+    ):
+        raise HTTPException(status_code=422, detail="Creator is not eligible for every selected collection")
 
     if update_data.get("public_access") is True:
-        for cid in unique_ids:
-            project_ids = permission_repository.get_project_ids_for_collection(session, cid)
-            _ensure_public_collection_allowed_in_projects(session, project_ids)
+        # Public visibility affects all linked projects, including those outside the edit scope.
+        links = collection_repository.get_project_links_by_collection_ids(session, list(records))
+        _ensure_public_collection_allowed_in_projects(session, list(set().union(*links.values())))
 
     try:
-        for cid in unique_ids:
-            collection = col_by_id[cid]
-            for field, value in update_data.items():
-                setattr(collection, field, value)
+        for collection in records.values():
+            collection.sqlmodel_update(update_data)
             session.add(collection)
         session.commit()
     except Exception:
         session.rollback()
         raise
-    return len(unique_ids)
+    return len(records)
 
 
 def delete_collection(session: Session, collection_id: int, user: User) -> ApiResponse:

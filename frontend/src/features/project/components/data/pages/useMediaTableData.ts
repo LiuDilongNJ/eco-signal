@@ -89,7 +89,7 @@ export function useMediaTableData(
                 aperture: item.photo_setting?.aperture,
                 iso: item.photo_setting?.iso,
                 uploader_name: item.uploader_name || String(item.uploader_id || ""),
-                creator_name: item.creator_name || String(item.creator_id || ""),
+                creator_name: item.creator_name || (item.creator_id ? `#${item.creator_id}` : ""),
                 hierarchy: Array.isArray(item.hierarchy)
                     ? item.hierarchy.join(" > ")
                     : item.hierarchy,

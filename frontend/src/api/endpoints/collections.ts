@@ -16,10 +16,7 @@ export interface CollectionPublic {
     creator_id: number;
     creation_date: string;
     capabilities?: CollectionCapabilities;
-    creator?: {
-        user_id: number;
-        name: string;
-    };
+    creator_name?: string | null;
     taxons?: any[];
     [key: string]: any;
 }
@@ -165,11 +162,20 @@ export const collectionsApi = {
         )
     },
 
+    async getCreatorOptions(collectionIds: string, projectId?: number) {
+        const res = await apiClient.get<{ code: number; message: string; data: FilterOptionUser[] }>(
+            "/v1/collections/creator-options",
+            { params: { collection_ids: collectionIds, project_id: projectId } },
+        )
+        return getApiData(res)
+    },
+
     /** 更新 Collection */
-    updateCollection(id: number | string, payload: Partial<CollectionPublic>) {
+    updateCollection(id: number | string, payload: Partial<CollectionPublic>, projectId?: number) {
         return apiClient.patch<{ code: number; message: string; data: any }>(
             `/v1/collections/${id}`,
             payload,
+            { params: { project_id: projectId } },
         )
     },
 
@@ -177,10 +183,11 @@ export const collectionsApi = {
     async batchUpdate(payload: {
         collection_ids: number[]
         updates: Record<string, unknown>
-    }): Promise<BatchUpdateResponse> {
+    }, projectId?: number): Promise<BatchUpdateResponse> {
         const res = await apiClient.patch<{ code: number; message: string; data: BatchUpdateResponse }>(
             "/v1/collections",
             payload,
+            { params: { project_id: projectId } },
         )
         return getApiData(res)
     },

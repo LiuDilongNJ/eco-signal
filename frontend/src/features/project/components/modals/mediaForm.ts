@@ -75,6 +75,7 @@ export function formatSensorOptionLabel(sensor: SensorOption): string {
 export function buildMediaUpdatePayload(
     values: MediaUpdateFormValues,
     kind: EditableMediaKind,
+    originalCreatorId: number | null | undefined,
 ): UpdateMediaPayload {
     const payload: UpdateMediaPayload = {
         name: values.name,
@@ -83,9 +84,11 @@ export function buildMediaUpdatePayload(
         sensor_id: values.sensor_id ?? null,
         medium: values.medium ?? null,
         license_id: values.license_id ?? null,
-        creator_id: values.creator_id ?? null,
         doi: values.doi,
         note: values.note,
+    }
+    if (values.creator_id !== undefined && values.creator_id !== (originalCreatorId ?? null)) {
+        payload.creator_id = values.creator_id
     }
     if (kind === "photo") return payload
 

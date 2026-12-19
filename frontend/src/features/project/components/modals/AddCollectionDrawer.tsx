@@ -5,14 +5,15 @@
  */
 
 import { useEffect, useState } from "react"
-import { Form, Input, Select, Switch, Button, ConfigProvider, Space } from "@/components/ui"
+import { Form, message, Input, Select, Switch, Button, ConfigProvider, Space } from "@/components/ui"
 import { FormDrawer } from "@/components/ui"
 import { renderRequiredMark } from "@/components/ui"
 
 import { EditorModal } from "./EditorModal"
 import { SetTaxonsDrawer, type CollectionTaxonDraft } from "./SetTaxonsDrawer"
 import { CustomScrollArea } from "@/components/ui"
-import { collectionsApi } from "../../../../api/endpoints/collections"
+import { CollectionCreatorSelect } from "./CreatorSelect"
+import { collectionsApi, type CollectionPublic } from "../../../../api/endpoints/collections"
 import { useAppStore } from "@/store/useAppStore"
 import { useAntdBrandConfig } from "../../hooks/useAntdBrandConfig"
 import { EmptyState } from "@/components/ui"
@@ -24,8 +25,9 @@ interface AddCollectionDrawerProps {
     open: boolean
     editId?: number | null // If provided, drawer operates in edit mode
     projectId?: number | null
+    editProjectId?: number
     onClose: () => void
-    onSubmit: (values: Record<string, any>, taxons: CollectionTaxonDraft[]) => void
+    onSubmit: (values: Record<string, any>, taxons: CollectionTaxonDraft[] | null) => void
 }
 
 const RichTextInput = ({ value, onChange, title }: any) => {
@@ -65,19 +67,23 @@ const RichTextInput = ({ value, onChange, title }: any) => {
     )
 }
 
-export function AddCollectionDrawer({ open, editId, projectId, onClose, onSubmit }: AddCollectionDrawerProps) {
+export function AddCollectionDrawer({ open, editId, projectId, editProjectId, onClose, onSubmit }: AddCollectionDrawerProps) {
     const [form] = Form.useForm()
     const isDark = useAppStore((s) => s.effectiveTheme === "dark")
     const drawerTheme = useAntdBrandConfig(isDark)
     const [loadingData, setLoadingData] = useState(false)
     const [spheres, setSpheres] = useState<{ label: string, value: string }[]>([])
     const [fetchingSpheres, setFetchingSpheres] = useState(false)
-    const [taxons, setTaxons] = useState<CollectionTaxonDraft[]>([])
+    const [taxons, setTaxons] = useState<CollectionTaxonDraft[] | null>(null)
+    const [detail, setDetail] = useState<CollectionPublic | null>(null)
 
     useEffect(() => {
+        let active = true
         if (open) {
             form.resetFields()
-            setTaxons([])
+            setTaxons(null)
+            setDetail(null)
+            setLoadingData(Boolean(editId))
 
             // Fetch spheres
             setFetchingSpheres(true)
@@ -96,30 +102,23 @@ export function AddCollectionDrawer({ open, editId, projectId, onClose, onSubmit
             }).catch(console.error).finally(() => setFetchingSpheres(false))
 
             if (editId) {
-                setLoadingData(true)
                 collectionsApi.getCollection(editId).then(res => {
-                    if (res.code === 0 || res.code === 200) {
-                        const data = res.data
-                        form.setFieldsValue({
-                            ...data,
-                            creator: data.creator?.name || data.creator_name || (typeof data.creator === "string" ? data.creator : ""),
-                        })
-                    }
-                }).catch(err => {
-                    console.error("Failed to fetch collection details:", err)
+                    if (!active) return
+                    setDetail(res.data)
+                    form.setFieldsValue(res.data)
+                }).catch(() => {
+                    if (active) message.error("Failed to load collection details")
                 }).finally(() => {
-                    setLoadingData(false)
+                    if (active) setLoadingData(false)
                 })
             }
         }
+        return () => { active = false }
     }, [open, editId, projectId, form])
 
     const handleFinish = (values: Record<string, any>) => {
-        // Format DatePicker value to ISO string if any are used, though mostly string returned from DB
-        if (values.creation_date && typeof values.creation_date.toISOString === 'function') {
-            values.creation_date = values.creation_date.toISOString()
-        }
-
+        if (editId && !detail) return
+        if (values.creator_id === detail?.creator_id) delete values.creator_id
         onSubmit(values, taxons)
     }
 
@@ -138,6 +137,7 @@ export function AddCollectionDrawer({ open, editId, projectId, onClose, onSubmit
                         <Button
                             type="primary"
                             loading={loadingData}
+                            disabled={Boolean(editId && !detail)}
                             onClick={() => form.submit()}
                             style={{ background: "var(--brand)", borderColor: "var(--brand)" }}
                         >
@@ -177,6 +177,18 @@ export function AddCollectionDrawer({ open, editId, projectId, onClose, onSubmit
                                 <Form.Item name="name" label="Name" rules={[{ required: true, message: "Please enter a collection name" }]}>
                                     <Input />
                                 </Form.Item>
+
+                                {editId && (
+                                    <Form.Item name="creator_id" label="Creator" rules={[{ required: true, message: "Please select a creator" }]}>
+                                        <CollectionCreatorSelect
+                                            open={open}
+                                            projectId={editProjectId}
+                                            collectionIds={[editId]}
+                                            currentId={detail?.creator_id}
+                                            currentName={detail?.creator_name}
+                                        />
+                                    </Form.Item>
+                                )}
 
                                 <Form.Item
                                     name="sphere"
@@ -267,10 +279,6 @@ export function AddCollectionDrawer({ open, editId, projectId, onClose, onSubmit
                                     </Form.Item>
 
                                     <Form.Item name="uuid" label="UUID" required={false}>
-                                        <Input readOnly />
-                                    </Form.Item>
-
-                                    <Form.Item name="creator" label="Creator" required={false}>
                                         <Input readOnly />
                                     </Form.Item>
 

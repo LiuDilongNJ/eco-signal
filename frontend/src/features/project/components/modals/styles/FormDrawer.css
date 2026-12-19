@@ -698,3 +698,21 @@
     box-shadow: none !important;
     animation: none !important;
 }
+
+.creator-select-current-only {
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    color: var(--text-muted);
+    font-weight: normal;
+}
+
+.creator-select-current-only > :first-child {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.creator-select-current-only > :last-child {
+    flex-shrink: 0;
+}

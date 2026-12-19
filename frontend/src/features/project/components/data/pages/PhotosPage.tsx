@@ -106,7 +106,7 @@ export function PhotosPage() {
         currentProjectId ? Number(currentProjectId) : null, currentCollectionId, "photo", refresh,
     )
     const uploadQueue = useMediaUploadQueue("photo", currentCollectionId)
-    const { creatorOptions, currentUserId } = useCreatorOptions(currentProjectId, currentCollectionId)
+    const { creatorOptions, creatorsLoading, currentUserId } = useCreatorOptions(currentProjectId, currentCollectionId)
     const { can } = usePermissions(currentProjectId, currentCollectionId)
     const canWriteMedia = can("media:write")
     const canReadMedia = can("media:read")
@@ -402,6 +402,7 @@ export function PhotosPage() {
                 licenses={licenseOptions}
                 sensors={sensorOptions}
                 userOptions={creatorOptions}
+                creatorsLoading={creatorsLoading}
                 onClose={() => setEditMediaId(null)}
                 onSuccess={refresh}
             />
@@ -416,6 +417,7 @@ export function PhotosPage() {
                 licenseOptions={licenseOptions}
                 sensorOptions={sensorOptions}
                 userOptions={creatorOptions}
+                creatorsLoading={creatorsLoading}
                 onClose={() => {
                     setBatchEditMediaIds([])
                     setBatchEditRecords([])

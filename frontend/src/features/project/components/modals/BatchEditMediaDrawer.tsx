@@ -12,6 +12,7 @@ import {
     GAIN_FIELD_HELP_TEXT,
     LICENSE_CHOOSER_URL,
 } from "./mediaForm"
+import { CreatorSelect } from "./CreatorSelect"
 import { BatchEditDrawerShell } from "./BatchEditDrawerShell"
 import { BatchEditFieldHeader } from "./BatchEditFieldHeader"
 import {
@@ -29,6 +30,7 @@ export interface BatchEditMediaRecord {
     sensor_id?: number | null
     license_id?: number | null
     creator_id?: number | null
+    creator_name?: string | null
     medium?: string | null
     doi?: string | null
     note?: string | null
@@ -69,6 +71,7 @@ export interface BatchEditMediaDrawerProps {
     licenseOptions?: LicenseOption[]
     sensorOptions?: SensorOption[]
     userOptions?: UserOption[]
+    creatorsLoading?: boolean
     onClose: () => void
     onSuccess?: () => void
 }
@@ -98,6 +101,7 @@ export function BatchEditMediaDrawer({
     licenseOptions = [],
     sensorOptions = [],
     userOptions = [],
+    creatorsLoading,
     onClose,
     onSuccess,
 }: BatchEditMediaDrawerProps) {
@@ -447,14 +451,15 @@ export function BatchEditMediaDrawer({
                         isDirty={dirtyFields.has("creator_id")}
                         onReset={() => resetField("creator_id")}
                     />
-                    <Select
+                    <CreatorSelect
                         allowClear
-                        showSearch
-                        optionFilterProp="label"
-                        placeholder={summaries.creator_id.kind === "mixed" && !dirtyFields.has("creator_id") ? MIXED_VALUE_PLACEHOLDER : "Select creator"}
-                        value={values.creator_id ?? undefined}
-                        onChange={(v) => setField("creator_id", v ?? null)}
-                        options={userOptions.map((u) => ({ label: u.name, value: u.user_id }))}
+                        users={userOptions}
+                        loading={creatorsLoading}
+                        currentId={summaries.creator_id.kind === "same" ? summaries.creator_id.value : null}
+                        currentName={records[0]?.creator_name}
+                        placeholder={summaries.creator_id.kind === "mixed" && !dirtyFields.has("creator_id") ? MIXED_VALUE_PLACEHOLDER : undefined}
+                        value={values.creator_id}
+                        onChange={(value) => setField("creator_id", value)}
                     />
                 </div>
             </div>

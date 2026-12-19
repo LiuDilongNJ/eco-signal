@@ -20,6 +20,12 @@ Open a project, then select a collection to work with its audio, photos, sites, 
 
 Use collection-scoped work when recording, uploading, annotating, reviewing, or analysing data. Project and collection managers may expose additional management controls; see the [Administrator Guide](admin-guide.md).
 
+## Change the creator
+
+In **Data → Collections**, select one or more collections and choose **Edit**. Managers can search **Creator** for an active user with access to every selected collection or an active system administrator. The creator is shared across all linked projects. Changing this credit leaves permissions and contributors unchanged.
+
+In **Audios** and **Photos**, **Uploader** is read-only. The original **Creator** remains visible even when unavailable for selection. Leave the field untouched to retain each record’s credit, or clear it to remove the media credit.
+
 ## Upload and process media
 
 Select one or more audio or photo files in the upload drawer, wait until their chunks finish uploading, then save the batch.

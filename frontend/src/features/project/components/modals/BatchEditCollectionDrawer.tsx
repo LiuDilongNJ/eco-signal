@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Input, Select, message } from "@/components/ui"
 import { collectionsApi } from "../../../../api/endpoints/collections"
 import { validateOptionalHttpUrl } from "../../utils/urlValidation"
+import { CollectionCreatorSelect } from "./CreatorSelect"
 import { BatchEditDrawerShell } from "./BatchEditDrawerShell"
 import { BatchEditFieldHeader } from "./BatchEditFieldHeader"
 import {
@@ -16,6 +17,8 @@ import {
 
 export interface BatchEditCollectionRecord {
     collection_id: number
+    creator_id: number
+    creator_name?: string | null
     sphere?: string | null
     doi?: string | null
     project_url?: string | null
@@ -26,6 +29,7 @@ export interface BatchEditCollectionRecord {
 }
 
 type CollectionBatchValues = {
+    creator_id: number | null
     sphere: string | null
     doi: string | null
     project_url: string | null
@@ -37,6 +41,7 @@ type CollectionBatchValues = {
 
 export interface BatchEditCollectionDrawerProps {
     open: boolean
+    projectId?: number
     collectionIds: number[]
     records: BatchEditCollectionRecord[]
     onClose: () => void
@@ -45,6 +50,7 @@ export interface BatchEditCollectionDrawerProps {
 
 export function BatchEditCollectionDrawer({
     open,
+    projectId,
     collectionIds,
     records,
     onClose,
@@ -54,6 +60,7 @@ export function BatchEditCollectionDrawer({
     const [spheres, setSpheres] = useState<Array<{ label: string; value: string }>>([])
 
     const summaries = useMemo(() => ({
+        creator_id: summarizeBatchField(records, (r) => r.creator_id),
         sphere: summarizeBatchField(records, (r) => r.sphere ?? null),
         doi: summarizeBatchField(records, (r) => r.doi ?? null),
         project_url: summarizeBatchField(records, (r) => r.project_url ?? null),
@@ -117,7 +124,7 @@ export function BatchEditCollectionDrawer({
             const res = await collectionsApi.batchUpdate({
                 collection_ids: collectionIds,
                 updates,
-            })
+            }, projectId)
             message.success(`Successfully updated ${res.updated_count} collection(s)`)
             onSuccess?.()
             onClose()
@@ -140,6 +147,26 @@ export function BatchEditCollectionDrawer({
             onSubmit={() => void handleSubmit()}
         >
             <div className="batch-edit-grid">
+                <div className="batch-edit-field">
+                    <BatchEditFieldHeader
+                        label="Creator"
+                        required
+                        isMixed={summaries.creator_id.kind === "mixed"}
+                        isDirty={dirtyFields.has("creator_id")}
+                        onReset={() => resetField("creator_id")}
+                    />
+                    <CollectionCreatorSelect
+                        open={open}
+                        collectionIds={collectionIds}
+                        projectId={projectId}
+                        currentId={summaries.creator_id.kind === "same" ? summaries.creator_id.value : null}
+                        currentName={records[0]?.creator_name}
+                        placeholder={summaries.creator_id.kind === "mixed" ? MIXED_VALUE_PLACEHOLDER : undefined}
+                        value={values.creator_id}
+                        onChange={(value) => setField("creator_id", value)}
+                    />
+                </div>
+
                 <div className="batch-edit-field">
                     <BatchEditFieldHeader
                         label="Sphere"

@@ -307,6 +307,14 @@ def collection_capabilities(
     )
 
 
+def collection_write_scopes(
+    session: Session, user: User, project_id: int | None,
+) -> set[tuple[int, int]]:
+    return set(permission_repository.get_effective_collection_scopes(
+        session, user.user_id, "collection", "write", project_id,
+    ))
+
+
 def require_collection_action(
     session: Session,
     user: User,
