@@ -7,6 +7,8 @@ Covers:
 - PUT /media/{media_id}/tasks
 """
 import csv
+import io
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -15,10 +17,18 @@ from sqlmodel import Session, select
 
 from app.core.config import settings
 from app.core.security import create_access_token
-from app.models import Collection, Permission, Project, ProjectCollection, Role, Task, User, UserPermission
+from app.models import (
+    Collection,
+    Permission,
+    Project,
+    ProjectCollection,
+    Role,
+    Task,
+    User,
+    UserPermission,
+)
 from app.models.annotation import Annotation
 from app.models.media import AudioSetting, Media, MediaCollection, PhotoSetting
-
 
 # Helpers
 
@@ -499,7 +509,7 @@ class TestTaskManagementAPI:
         content = r.text
         header = next(csv.reader([content.splitlines()[0].lstrip("\ufeff")]))
         assert header == [
-            "task_id", "type", "media_name", "media_type", "annotation_id",
+            "task_id", "type", "media_id", "media_name", "media_type", "annotation_id",
             "assigner_name", "assigner_id", "assignee_name", "assignee_id", "status",
             "comment", "creation_date",
         ]
@@ -674,6 +684,14 @@ class TestTaskManagementAPI:
 
 
 class TestTaskImports:
+    @pytest.fixture
+    def scope(self, db: Session):
+        media, collection = _create_media_with_collection(db)
+        project = _create_project_for_collection(db, collection)
+        role = db.exec(select(Role).where(Role.name == "User")).one()
+        user = _create_user(db, role.role_id, "task_editor", "Task Editor")
+        return project.project_id, collection.collection_id, media.media_id, user
+
     def _import_tasks(
         self,
         client: TestClient,
@@ -694,6 +712,167 @@ class TestTaskImports:
             },
             files={"file": ("tasks.csv", csv_text.encode(), "text/csv")},
         )
+
+    def test_export_and_reimport_both_targets(self, client, db, superuser_token_headers, scope):
+        project_id, collection_id, media_id, assigner = scope
+        admin = db.exec(select(User).where(User.role_id == 1)).first()
+        annotation = _create_annotation(db, media_id, admin.user_id)
+        comment = 'Check "call", then\nreview'
+        first = _create_task(db, media_id, assigner.user_id, admin.user_id, comment)
+        second = _create_task(db, media_id, assigner.user_id, assigner.user_id, "Check annotation")
+        second.type = "annotation"
+        second.annotation_id = annotation.annotation_id
+        second.status = "reviewed"
+        db.commit()
+        params = {"project_id": project_id, "collection_id": collection_id, "comment": "Check",
+                  "order_by": "task_id", "order_dir": "desc"}
+        url = f"{settings.API_V1_STR}/tasks"
+        page = client.get(url, headers=superuser_token_headers, params={**params, "page_size": 1})
+        assert len(page.json()["data"]) == 1
+        assert page.json()["page_info"]["total"] == 2
+        exported = client.get(f"{url}/exports", headers=superuser_token_headers, params=params)
+        assert exported.status_code == 200
+        rows = list(csv.DictReader(io.StringIO(exported.text.lstrip("\ufeff"))))
+        assert [(r["type"], r["media_id"]) for r in rows] == [
+            ("annotation", str(media_id)), ("media", str(media_id)),
+        ]
+
+        # Keep one reviewed task at the destination and recreate the other from the CSV.
+        first.status = "reviewed"
+        first.comment = "Unchanged during preview"
+        first.assigner_id = admin.user_id
+        db.delete(second)
+        db.commit()
+        args = (client, superuser_token_headers, project_id, collection_id, exported.text)
+        preview = self._import_tasks(*args, dry_run=True).json()["data"]
+        assert preview["succeeded"] == 2 and not preview["committed"]
+        db.refresh(first)
+        assert first.comment == "Unchanged during preview"
+        result = self._import_tasks(*args, dry_run=False).json()["data"]
+        assert result["committed"] and result["succeeded"] == 2
+        db.expire_all()
+        tasks = db.exec(select(Task).where(Task.media_id == media_id).order_by(Task.task_id)).all()
+        assert len(tasks) == 2
+        assert {t.assigner_id for t in tasks} == {assigner.user_id}
+        assert (tasks[0].comment, tasks[0].status) == (comment, "reviewed")
+        assert (tasks[1].annotation_id, tasks[1].status) == (annotation.annotation_id, "assigned")
+
+    def test_empty_filtered_export_has_only_headers(self, client, superuser_token_headers, db, scope):
+        project_id, _, media_id, user = scope
+        _create_task(db, media_id, user.user_id, user.user_id, "Existing")
+        response = client.get(
+            f"{settings.API_V1_STR}/tasks/exports", headers=superuser_token_headers,
+            params={"project_id": project_id, "comment": "missing"},
+        )
+        assert response.status_code == 200
+        assert len(response.text.splitlines()) == 1
+        assert "media_id" in response.text
+
+    def test_reimport_with_destination_ids(self, client, db, superuser_token_headers, scope):
+        project_id, _, media_id, user = scope
+        admin = db.exec(select(User).where(User.role_id == 1)).first()
+        source = _create_task(db, media_id, admin.user_id, user.user_id, "Transfer")
+        source.type = "annotation"
+        source.annotation_id = _create_annotation(db, media_id, admin.user_id).annotation_id
+        db.commit()
+        exported = client.get(
+            f"{settings.API_V1_STR}/tasks/exports", headers=superuser_token_headers,
+            params={"project_id": project_id},
+        )
+        row = next(csv.DictReader(io.StringIO(exported.text.lstrip("\ufeff"))))
+        media, collection = _create_media_with_collection(db)
+        project = _create_project_for_collection(db, collection)
+        target = _create_annotation(db, media.media_id, user.user_id)
+        row.update(media_id=media.media_id, annotation_id=target.annotation_id,
+                   assigner_id=user.user_id, assignee_id=admin.user_id)
+        output = io.StringIO()
+        writer = csv.DictWriter(output, fieldnames=list(row))
+        writer.writeheader()
+        writer.writerow(row)
+        result = self._import_tasks(
+            client, superuser_token_headers, project.project_id, collection.collection_id,
+            output.getvalue(), dry_run=False,
+        ).json()["data"]
+        assert result["committed"]
+        task = db.exec(select(Task).where(Task.media_id == media.media_id)).one()
+        assert task.task_id != source.task_id
+        assert (task.annotation_id, task.assigner_id, task.assignee_id) == (
+            target.annotation_id, user.user_id, admin.user_id,
+        )
+
+    @pytest.mark.parametrize("permission", ["project:write", "collection:write"])
+    def test_manager_imports_as_self(self, client, db, scope, permission):
+        project_id, collection_id, media_id, user = scope
+        _grant_collection_permission(db, user_id=user.user_id, project_id=project_id,
+                                     collection_id=collection_id if permission == "collection:write" else None,
+                                     permission_name=permission)
+        record = {"media_id": media_id, "assignee_id": user.user_id, "type": "media",
+                  "assigner_id": user.user_id if permission == "collection:write" else None, "comment": "first"}
+        response = client.post(
+            f"{settings.API_V1_STR}/tasks/imports", headers=_auth_headers_for_user(user),
+            data={"project_id": project_id, "collection_id": collection_id, "dry_run": "false"},
+            files={"file": ("tasks.json", json.dumps([record, {**record, "comment": "second"}]), "application/json")},
+        )
+        assert response.status_code == 200
+        report = response.json()["data"]
+        assert report["committed"] and report["skipped"] == 1
+        task = db.exec(select(Task).where(Task.media_id == media_id)).one()
+        assert (task.assigner_id, task.comment) == (user.user_id, "first")
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    @pytest.mark.parametrize("duplicate", [True, False])
+    def test_manager_cannot_specify_another_assigner(self, client, db, scope, dry_run, duplicate):
+        project_id, collection_id, media_id, user = scope
+        admin = db.exec(select(User).where(User.role_id == 1)).first()
+        _grant_collection_permission(db, user_id=user.user_id, project_id=project_id,
+                                     collection_id=collection_id, permission_name="collection:write")
+        assignee_id = user.user_id if duplicate else admin.user_id
+        result = self._import_tasks(
+            client, _auth_headers_for_user(user), project_id, collection_id,
+            "media_id,type,assigner_id,assignee_id\n"
+            f"{media_id},media,,{user.user_id}\n{media_id},media,{admin.user_id},{assignee_id}\n",
+            dry_run=dry_run,
+        ).json()["data"]
+        assert not result["committed"]
+        assert result["rows"][1]["field"] == "assigner_id"
+        assert "Clear assigner_id" in result["rows"][1]["reason"]
+        assert not db.exec(select(Task).where(Task.media_id == media_id)).all()
+
+    @pytest.mark.parametrize("permission", ["media:write", "collection:read", None])
+    def test_import_requires_management_on_selected_path(self, client, db, scope, permission):
+        project_id, collection_id, media_id, user = scope
+        other = _create_project_for_collection(db, db.get(Collection, collection_id))
+        _grant_collection_permission(db, user_id=user.user_id, project_id=other.project_id,
+                                     collection_id=collection_id, permission_name="collection:write")
+        if permission:
+            _grant_collection_permission(db, user_id=user.user_id, project_id=project_id,
+                                         collection_id=collection_id, permission_name=permission)
+        response = self._import_tasks(
+            client, _auth_headers_for_user(user), project_id, collection_id,
+            f"media_id,type,assignee_id\n{media_id},media,{user.user_id}\n", dry_run=False,
+        )
+        assert response.status_code == 403
+
+    @pytest.mark.parametrize(
+        ("case", "reason"),
+        [("unknown_assigner", "Assigner not found"), ("outside", "selected project and collection"),
+         ("mismatch", "does not belong to media"), ("missing", "annotation_id is required")],
+    )
+    def test_invalid_task_target_or_assigner(self, client, db, superuser_token_headers, scope, case, reason):
+        project_id, collection_id, media_id, user = scope
+        other, _ = _create_media_with_collection(db)
+        annotation = _create_annotation(db, other.media_id, user.user_id)
+        target = other.media_id if case == "outside" else media_id
+        task_type = "annotation" if case in {"mismatch", "missing"} else "media"
+        ann_id = annotation.annotation_id if case == "mismatch" else ""
+        assigner = 999999 if case == "unknown_assigner" else ""
+        report = self._import_tasks(
+            client, superuser_token_headers, project_id, collection_id,
+            "assignee_id,annotation_id,type,media_id,assigner_id\n"
+            f"{user.user_id},{ann_id},{task_type},{target},{assigner}\n", dry_run=True,
+        ).json()["data"]
+        assert report["failed"] == 1
+        assert reason in report["rows"][0]["reason"]
 
     def test_unknown_assignee_fails_dry_run(
         self, client: TestClient, superuser_token_headers: dict, db: Session
@@ -777,7 +956,7 @@ def _grant_collection_permission(
     *,
     user_id: int,
     project_id: int,
-    collection_id: int,
+    collection_id: int | None,
     permission_name: str,
 ) -> None:
     perm = db.exec(select(Permission).where(Permission.name == permission_name)).one()

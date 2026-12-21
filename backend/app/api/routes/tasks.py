@@ -239,19 +239,21 @@ def get_task_navigation(
 async def import_tasks(
     session: SessionDep,
     current_user: CurrentUser,
-    project_id: int = Form(...),
-    collection_id: int = Form(...),
+    project_id: int = Form(..., gt=0),
+    collection_id: int = Form(..., gt=0),
     file: UploadFile = File(...),
     dry_run: bool = Form(True),
 ) -> Any:
-    """校验或原子导入任务。 / Validate or atomically import tasks."""
+    """校验或原子导入任务。仅系统管理员可指定其他分配者。
+    Validate or atomically import tasks. Only administrators may specify another assigner.
+    """
     authorization_service.require_collection_action(
         session,
         current_user,
-        AuthorizationAction.MEDIA_EDIT,
+        AuthorizationAction.MEDIA_ASSIGN,
         collection_id=collection_id,
         project_id=project_id,
-        denied_detail="No media:write permission on collection",
+        denied_detail="No permission to assign tasks in this collection",
     )
     parsed = parse_import_upload(file.filename or "", await file.read())
     report = tabular_import_service.import_tasks(
@@ -260,6 +262,7 @@ async def import_tasks(
         current_user,
         project_id,
         collection_id,
+        can_set_assigner=authorization_service.is_admin(current_user),
         dry_run=dry_run,
     )
     return api_success(message="Import validation completed" if dry_run else "Import completed", data=attach_import_metadata(report, parsed, dry_run=dry_run))

@@ -16,8 +16,9 @@ from app.schemas.task import TaskNavigationResponse
 from app.services import access_scope_service, authorization_service, permission_service
 from app.services.authorization_policy import AuthorizationAction
 
-_TASK_EXPORT_COLUMNS = [
-    CsvColumn("task_id"), CsvColumn("type"), CsvColumn("media_name"), CsvColumn("media_type"),
+TASK_EXPORT_COLUMNS = [
+    CsvColumn("task_id"), CsvColumn("type"), CsvColumn("media_id"),
+    CsvColumn("media_name"), CsvColumn("media_type"),
     CsvColumn("annotation_id"), CsvColumn("assigner_name"),
     CsvColumn("assigner_id"), CsvColumn("assignee_name"),
     CsvColumn("assignee_id"), CsvColumn("status"), CsvColumn("comment"),
@@ -428,7 +429,7 @@ def export_tasks(
         order_dir=order_dir,
         **filters,
     )
-    return export_columns_csv(_TASK_EXPORT_COLUMNS, items)
+    return export_columns_csv(TASK_EXPORT_COLUMNS, items)
 
 
 def get_task(

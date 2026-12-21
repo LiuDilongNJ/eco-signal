@@ -52,7 +52,7 @@ def test_export_tasks_forwards_scope_and_sorting(monkeypatch) -> None:
         "order_by": "status",
         "order_dir": "desc",
     }
-    assert csv_data.startswith("task_id,type,media_name,media_type")
+    assert csv_data.startswith("task_id,type,media_id,media_name,media_type")
 
 
 def test_navigation_uses_current_coordinates_after_task_review(monkeypatch):

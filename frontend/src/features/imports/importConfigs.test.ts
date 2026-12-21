@@ -42,6 +42,19 @@ describe("import resource templates", () => {
         })
     })
 
+    it("uses matching media and annotation assignments in task CSV and JSON templates", () => {
+        const tasks = IMPORT_RESOURCE_CONFIGS.tasks
+        const [header, ...records] = tasks.template.trimEnd().split("\n")
+        expect(header).toBe("media_id,type,annotation_id,assigner_id,assignee_id,comment")
+        expect(tasks.example).toMatchObject({ type: "media", annotation_id: null, assigner_id: null })
+        expect(tasks.additionalExample).toMatchObject({ type: "annotation", annotation_id: 201, assigner_id: 5 })
+        expect(records.map(parseCsvRecord)).toEqual(
+            [tasks.example, tasks.additionalExample].map((row) => Object.values(row).map((v) => String(v ?? ""))),
+        )
+        expect(tasks.instructionsIntro).toContain("Tasks CSV export")
+        expect(tasks.fields.find((field) => field.name === "assigner_id")?.description).toContain("Only system administrators")
+    })
+
     it("restores the audio and photo metadata templates", () => {
         expect(IMPORT_RESOURCE_CONFIGS.audioMetadata.templateFileName).toBe("audio_metadata_template.csv")
         expect(IMPORT_RESOURCE_CONFIGS.photoMetadata.templateFileName).toBe("photo_metadata_template.csv")
@@ -75,10 +88,11 @@ describe("import resource templates", () => {
     })
 
     it("excludes scoped and generated fields while retaining the user password input", () => {
-        const forbidden = ["project_id", "collection_id", "media_type", "uuid", "creation_date", "creator_id", "reviewer_id", "assigner_id"]
+        const forbidden = ["project_id", "collection_id", "media_type", "uuid", "creation_date", "creator_id", "reviewer_id"]
         Object.values(IMPORT_RESOURCE_CONFIGS).forEach((config) => {
             const fields = config.fields.map((field) => field.name)
             forbidden.forEach((name) => expect(fields).not.toContain(name))
+            if (config !== IMPORT_RESOURCE_CONFIGS.tasks) expect(fields).not.toContain("assigner_id")
         })
         expect(IMPORT_RESOURCE_CONFIGS.users.fields.map((field) => field.name)).toContain("password")
     })

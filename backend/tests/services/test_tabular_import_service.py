@@ -1,11 +1,51 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 
 from app.csv_import import ImportResult, ImportRowResult
-from app.services.tabular_import_service import _execute
+from app.models import User
+from app.services.tabular_import_service import _execute, import_tasks
+
+
+@pytest.mark.parametrize(
+    ("header", "error"),
+    [
+        ("type,assignee_id,media_name", "missing required column(s): media_id"),
+        ("type,assignee_id,media_id,assignr_id", "unrecognized column 'assignr_id'"),
+        ("type,assignee_id,media_id,MEDIA_ID", "duplicate column 'MEDIA_ID'"),
+        ("type,assignee_id,media_id,status,Status", "duplicate column 'Status'"),
+    ],
+)
+def test_task_import_rejects_invalid_headers(header: str, error: str) -> None:
+    session = MagicMock()
+    report = import_tasks(
+        session, f"{header}\nmedia,7,1,2\n", User(user_id=7), 1, 2,
+        can_set_assigner=False, dry_run=False,
+    )
+    assert error in report.global_errors[0]
+    assert not report.committed
+    session.commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("row", "field"),
+    [
+        ("1,media,2,,7", "annotation_id"),
+        ("1,media,,-1,7", "assigner_id"),
+        ("1,audio,,,7", "type"),
+        ("1,annotation,2,5,0", "assignee_id"),
+    ],
+)
+def test_task_import_identifies_invalid_field(row: str, field: str) -> None:
+    report = import_tasks(
+        MagicMock(), f"media_id,type,annotation_id,assigner_id,assignee_id\n{row}\n",
+        User(user_id=7), 1, 2, can_set_assigner=False, dry_run=True,
+    )
+    assert report.failed == 1
+    assert report.rows[0].field == field
 
 
 def _report_with_succeeded_rows(*row_numbers: int) -> ImportResult:

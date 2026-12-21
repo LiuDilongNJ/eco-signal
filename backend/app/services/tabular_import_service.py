@@ -5,9 +5,9 @@ from collections.abc import Callable, Hashable
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import Field, ValidationError, ValidationInfo, field_validator
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Field, Session, SQLModel, select
+from sqlmodel import Session, SQLModel, select
 
 from app.csv_import import (
     ImportResult,
@@ -18,7 +18,15 @@ from app.csv_import import (
     read_cell,
     resolve_header_positions,
 )
-from app.models import Annotation, Media, MediaCollection, Project, ProjectCollection, User
+from app.models import (
+    Annotation,
+    Media,
+    MediaCollection,
+    Project,
+    ProjectCollection,
+    User,
+)
+from app.repositories import task_repository, user_repository
 from app.schemas.annotation import AnnotationCreate
 from app.schemas.collection import CollectionCreate
 from app.schemas.index_log import IndexLogCreateRequest
@@ -41,9 +49,19 @@ from app.services import (
 class TaskImportRow(SQLModel):
     media_id: int = Field(gt=0)
     type: Literal["media", "annotation"]
-    annotation_id: int | None = Field(default=None, gt=0)
+    annotation_id: int | None = Field(default=None, gt=0, validate_default=True)
+    assigner_id: int | None = Field(default=None, gt=0)
     assignee_id: int = Field(gt=0)
     comment: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("annotation_id")
+    @classmethod
+    def validate_annotation_target(cls, value: int | None, info: ValidationInfo) -> int | None:
+        if info.data.get("type") == "annotation" and value is None:
+            raise ValueError("annotation_id is required for annotation tasks")
+        if info.data.get("type") == "media" and value is not None:
+            raise ValueError("Leave annotation_id empty for media tasks")
+        return value
 
 
 def _require_media_scope(
@@ -111,13 +129,14 @@ def _parse_json_cell(value: str | None, field: str) -> dict[str, Any]:
     return parsed
 
 
-def _parse_models(
+def _parse_models[T: SQLModel](
     text: str,
-    schema: type[SQLModel],
+    schema: type[T],
     *,
     injected: dict[str, Any] | None = None,
     converters: dict[str, Callable[[str | None], Any]] | None = None,
-) -> tuple[ImportResult, list[tuple[int, SQLModel]]]:
+    readonly_headers: tuple[str, ...] = (),
+) -> tuple[ImportResult, list[tuple[int, T]]]:
     injected = injected or {}
     converters = converters or {}
     report = ImportResult()
@@ -135,7 +154,8 @@ def _parse_models(
         for name, field in schema.model_fields.items()
         if name not in injected
     }
-    field_headers = {name: name for name in fields}
+    # Validate duplicate display columns, but only pass model fields to the writer.
+    field_headers = {name: name for name in (*fields, *readonly_headers)}
     required = [
         name
         for name, field in fields.items()
@@ -150,7 +170,7 @@ def _parse_models(
         report.reject_data_rows(data_rows, str(exc.detail))
         return report.finalize(), []
 
-    valid: list[tuple[int, SQLModel]] = []
+    valid: list[tuple[int, T]] = []
     for row_number, row in enumerate(data_rows, start=2):
         if not row or not any(value.strip() for value in row):
             report.rows.append(ImportRowResult(row_number=row_number, status="skipped", reason="Blank row"))
@@ -184,15 +204,15 @@ def _parse_models(
     return report.finalize(), valid
 
 
-def _execute(
+def _execute[T](
     session: Session,
     report: ImportResult,
-    rows: list[tuple[int, SQLModel]],
-    writer: Callable[[SQLModel], None],
+    rows: list[tuple[int, T]],
+    writer: Callable[[T], None],
     *,
     dry_run: bool,
-    key: Callable[[SQLModel], Hashable] | None = None,
-    preflight: Callable[[SQLModel], None] | None = None,
+    key: Callable[[T], Hashable] | None = None,
+    preflight: Callable[[T], None] | None = None,
 ) -> ImportResult:
     results = {row.row_number: row for row in report.rows}
     if report.global_errors or report.failed:
@@ -200,7 +220,7 @@ def _execute(
             report.reject_candidates()
         return report
 
-    accepted: list[tuple[int, SQLModel]] = []
+    accepted: list[tuple[int, T]] = []
     seen: set[Hashable] = set()
     for row_number, item in rows:
         if key is not None:
@@ -473,6 +493,40 @@ def import_index_logs(
     )
 
 
+def _validate_task_assigners(
+    session: Session,
+    report: ImportResult,
+    rows: list[tuple[int, TaskImportRow]],
+    user_id: int,
+    can_set_assigner: bool,
+) -> None:
+    # Check ownership before deduplication so a repeated row cannot mask an invalid assigner.
+    invalid_ids = {
+        task.assigner_id
+        for _, task in rows
+        if task.assigner_id is not None and task.assigner_id != user_id
+    }
+    if can_set_assigner and invalid_ids:
+        users = user_repository.get_by_ids(session, list(invalid_ids))
+        invalid_ids.difference_update(person.user_id for person in users)
+    if not invalid_ids:
+        return
+
+    results = {row.row_number: row for row in report.rows}
+    for row_number, task in rows:
+        if task.assigner_id not in invalid_ids:
+            continue
+        result = results[row_number]
+        result.status = "failed"
+        result.field = "assigner_id"
+        result.reason = (
+            "Assigner not found"
+            if can_set_assigner
+            else "Only administrators can set another assigner. Clear assigner_id or enter your own user ID."
+        )
+    report.finalize()
+
+
 def import_tasks(
     session: Session,
     text: str,
@@ -480,21 +534,36 @@ def import_tasks(
     project_id: int,
     collection_id: int,
     *,
+    can_set_assigner: bool,
     dry_run: bool,
 ) -> ImportResult:
-    report, rows = _parse_models(text, TaskImportRow)
+    report, rows = _parse_models(
+        text,
+        TaskImportRow,
+        readonly_headers=tuple(
+            column.header for column in task_service.TASK_EXPORT_COLUMNS
+            if column.header not in TaskImportRow.model_fields
+        ),
+    )
+    _validate_task_assigners(session, report, rows, user.user_id, can_set_assigner)
 
-    def write(item: SQLModel) -> None:
-        task = TaskImportRow.model_validate(item)
+    def preflight(task: TaskImportRow) -> None:
         _require_media_scope(session, task.media_id, project_id, collection_id)
-        task_service.assign_tasks(
-            session,
-            task.media_id,
-            user,
-            task.type,
-            [{"user_id": task.assignee_id, "comment": task.comment}],
+        task_service.validate_task_assignments(
+            session, task.media_id, user, task.type,
+            [{"user_id": task.assignee_id}],
             [task.annotation_id] if task.annotation_id is not None else None,
             project_id=project_id,
+        )
+
+    def write(task: TaskImportRow) -> None:
+        task_repository.upsert_assignments(
+            session,
+            media_id=task.media_id,
+            annotation_id=task.annotation_id,
+            assigner_id=task.assigner_id if task.assigner_id is not None else user.user_id,
+            task_type=task.type,
+            assignments=[{"user_id": task.assignee_id, "comment": task.comment}],
             commit=False,
         )
 
@@ -504,15 +573,8 @@ def import_tasks(
         rows,
         write,
         dry_run=dry_run,
-        key=lambda item: (item.type, item.media_id, item.annotation_id, item.assignee_id),
-        preflight=lambda item: (
-            _require_media_scope(session, item.media_id, project_id, collection_id),
-            task_service.validate_task_assignments(
-                session, item.media_id, user, item.type,
-                [{"user_id": item.assignee_id, "comment": item.comment}],
-                [item.annotation_id] if item.annotation_id is not None else None,
-            ),
-        ),
+        key=lambda task: (task.type, task.media_id, task.annotation_id, task.assignee_id),
+        preflight=preflight,
     )
 
 
