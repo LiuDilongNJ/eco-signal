@@ -10,7 +10,13 @@ function Test-BuildSpace {
         throw 'Invalid Docker filesystem capacity'
     }
     $reserveKiB = [Math]::Max(5242880, [Math]::Floor($totalKiB / 10))
-    Write-Host "Docker storage: total=$totalKiB KiB free=$freeKiB KiB required=$reserveKiB KiB"
+    Write-Host ([string]::Format(
+        [System.Globalization.CultureInfo]::InvariantCulture,
+        'Docker storage: total={0:F1} GB free={1:F1} GB required={2:F1} GB',
+        ($totalKiB / 1048576.0),
+        ($freeKiB / 1048576.0),
+        ($reserveKiB / 1048576.0)
+    ))
     if ($freeKiB -lt $reserveKiB) { throw 'Insufficient Docker storage; release space before building' }
 }
 

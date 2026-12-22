@@ -82,6 +82,9 @@ def _annotation_filters(
     uuid: Optional[str] = Query(None, description="UUID 筛选（精确，非法值忽略） / UUID filter (exact, invalid ignored)"),
     media_name: Optional[str] = Query(None, description="媒体文件名模糊筛选 / Media filename fuzzy filter"),
     media_type: Optional[MediaType] = Query(None, description="媒体类型精确筛选 / Exact media type filter"),
+    object_type: Literal["organism", "other"] | None = Query(
+        None, description="照片标注对象类型精确筛选 / Exact object type filter for photo annotations",
+    ),
     animal_sound_type: Optional[str] = Query(None, description="动物声音类型模糊筛选 / Fuzzy filter by animal sound type"),
     confidence: Optional[str] = Query(None, description="置信度区间，格式 min,max / Confidence range, format min,max"),
     sound_distance_m: Optional[str] = Query(None, description="声源距离区间（m），格式 min,max / Sound distance range (m), format min,max"),
@@ -122,6 +125,7 @@ def _annotation_filters(
             "uuid": parse_uuid(uuid),
             "media_name": media_name,
             "media_type": media_type,
+            "object_type": object_type,
             "animal_sound_type": animal_sound_type,
             "distance_not_estimable": distance_not_estimable,
             "reference": reference,

@@ -6,6 +6,7 @@ import { useState, useCallback, useEffect } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { collectAllPages } from "../headerSelectStep"
+import { MEDIA_TYPE_COLUMN } from "../mediaTypeColumn"
 import { message } from "@/components/ui"
 import { tasksApi } from "../../../../../api/endpoints/tasks"
 import type { TaskListItem } from "../../../../../api/endpoints/tasks"
@@ -27,7 +28,7 @@ const COLUMNS: ColumnDef[] = [
         filterable: true,
     },
     { key: "media_name", label: "Media Name", type: "text", width: "220px", sortable: true, filterable: true },
-    { key: "media_type", label: "Media Type", type: "text", width: "150px", sortable: true, filterable: true },
+    MEDIA_TYPE_COLUMN,
     { key: "annotation_id", label: "Annotation ID", type: "number", width: "220px", sortable: true, filterable: true },
     { key: "assigner_name", label: "Assigner", type: "text", width: "220px", sortable: true, filterable: true },
     { key: "assignee_name", label: "Assignee", type: "text", width: "220px", sortable: true, filterable: true },

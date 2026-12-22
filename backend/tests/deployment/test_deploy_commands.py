@@ -339,8 +339,17 @@ def test_deployment_stops_before_build_when_docker_space_is_low(entrypoint):
     _, run = entrypoint
     result, commands = run('deploy', STORAGE_FREE_KIB='1000')
     assert result.returncode != 0
+    assert 'Docker storage: total=95.4 GB free=0.0 GB required=9.5 GB' in result.stdout + result.stderr
     assert 'Insufficient Docker storage' in result.stdout + result.stderr
     assert not any('build' in command for command in commands)
+
+
+def test_deployment_reports_docker_storage_in_gb(entrypoint):
+    _, run = entrypoint
+    result, _ = run('deploy')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Docker storage: total=95.4 GB free=85.8 GB required=9.5 GB' in result.stdout
+    assert 'KiB' not in result.stdout + result.stderr
 
 
 def test_deployment_prunes_only_project_dangling_images(entrypoint):

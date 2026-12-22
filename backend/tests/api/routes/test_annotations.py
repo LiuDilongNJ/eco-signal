@@ -18,7 +18,7 @@ from app.models.media import AudioSetting, Media, MediaCollection, PhotoSetting
 from app.models.project import Project, ProjectCollection
 from app.models.taxon import SoundClassification
 from app.models.user import User
-from tests.utils.csv import read_csv_header
+from tests.utils.csv import read_csv_dict_rows, read_csv_header
 from tests.utils.utils import random_lower_string
 
 
@@ -436,6 +436,72 @@ def test_list_annotations_filters_and_orders_by_media_type(
         headers=superuser_token_headers,
     )
     assert [item["media_type"] for item in ordered.json()["data"]] == ["photo", "audio"]
+
+
+@pytest.mark.parametrize("object_type", ["organism", "other"])
+def test_object_type_filters_pages_and_exports_all_matches(
+    client: TestClient, superuser_token_headers: dict[str, str], db: Session, object_type: str,
+) -> None:
+    photo, collection, project = create_test_media(db, media_type="photo")
+    audio, _, _ = create_test_media(db)
+    db.add(MediaCollection(media_id=audio.media_id, collection_id=collection.collection_id, added_by=1))
+    annotations = [
+        Annotation(
+            media_id=photo.media_id if kind else audio.media_id, object_type=kind,
+            creator_id=1, min_x=i, max_x=i + 1, min_y=0, max_y=1,
+        )
+        for i, kind in enumerate(["organism", "other", None, "organism", "other"])
+    ]
+    db.add_all(annotations)
+    db.commit()
+    expected = sorted((a.annotation_id for a in annotations if a.object_type == object_type), reverse=True)
+    url = f"{settings.API_V1_STR}/annotations"
+    params = {
+        "project_id": project.project_id, "collection_id": collection.collection_id,
+        "object_type": object_type, "order_by": "annotation_id", "order_dir": "desc",
+    }
+    for page, annotation_id in enumerate(expected, start=1):
+        response = client.get(url, params={**params, "page": page, "page_size": 1}, headers=superuser_token_headers)
+        assert response.status_code == 200
+        assert response.json()["page_info"]["total"] == 2
+        assert [row["annotation_id"] for row in response.json()["data"]] == [annotation_id]
+
+    export = client.get(f"{url}/exports", params=params, headers=superuser_token_headers)
+    assert export.status_code == 200
+    rows = read_csv_dict_rows(export.text)
+    assert [int(row["annotation_id"]) for row in rows] == expected
+    assert {row["object_type"] for row in rows} == {object_type}
+
+
+def test_object_type_excludes_audio_from_list_and_csv(
+    client: TestClient, superuser_token_headers: dict[str, str], db: Session,
+) -> None:
+    audio, _, project = create_test_media(db)
+    db.add(Annotation(media_id=audio.media_id, creator_id=1, min_x=0, max_x=1, min_y=0, max_y=1))
+    db.commit()
+    url = f"{settings.API_V1_STR}/annotations"
+    params = {"project_id": project.project_id, "media_type": "audio", "object_type": "other"}
+    response = client.get(url, params=params, headers=superuser_token_headers)
+    assert response.status_code == 200
+    assert response.json()["page_info"]["total"] == 0
+    assert response.json()["data"] == []
+    export = client.get(f"{url}/exports", params=params, headers=superuser_token_headers)
+    assert export.status_code == 200
+    assert "object_type" in read_csv_header(export.text)
+    assert read_csv_dict_rows(export.text) == []
+
+
+@pytest.mark.parametrize("suffix", ["", "/exports", "/all"])
+def test_annotation_queries_reject_invalid_object_type(
+    client: TestClient, superuser_token_headers: dict[str, str], suffix: str,
+) -> None:
+    response = client.get(
+        f"{settings.API_V1_STR}/annotations{suffix}",
+        params={"project_id": 1, "object_type": "oks"},
+        headers=superuser_token_headers,
+    )
+    assert response.status_code == 422
+    assert "object_type" in response.text
 
 
 def test_list_annotations_supports_fuzzy_text_filters(

@@ -15,7 +15,8 @@ check_build_space() {
     fi
     reserve_kib=$((total_kib / 10))
     if (( reserve_kib < 5242880 )); then reserve_kib=5242880; fi
-    echo "Docker storage: total=${total_kib} KiB free=${free_kib} KiB required=${reserve_kib} KiB"
+    LC_ALL=C awk -v total="$total_kib" -v free="$free_kib" -v required="$reserve_kib" \
+        'BEGIN { printf "Docker storage: total=%.1f GB free=%.1f GB required=%.1f GB\n", total / 1048576, free / 1048576, required / 1048576 }'
     if (( free_kib < reserve_kib )); then
         echo "ERROR: Insufficient Docker storage; release space before building" >&2
         return 1

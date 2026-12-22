@@ -6,6 +6,7 @@ import { Input as ESInput, Button as ESButton, DropdownMenu, message } from "@/c
 import { useState, useCallback, useRef, useEffect } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData } from "../DataPageLayout"
+import { FILE_TYPE_COLUMN } from "../mediaTypeColumn"
 import { createUuidColumn } from "../uuidColumn"
 import { mediaApi } from "../../../../../api/endpoints/media"
 import { useProjectStore } from "../../../stores/useProjectStore"
@@ -53,10 +54,6 @@ const AiModelsIcon = ANALYSIS_ICONS.aiModels
 const AcousticIndicesIcon = ANALYSIS_ICONS.acousticIndices
 const AcousticAnalysisIcon = ANALYSIS_ICONS.acousticAnalysis
 
-function formatIsMetadataDisplay(isMetadata: unknown): string {
-    return isMetadata === true ? "metadata" : "file"
-}
-
 function isMetadataValue(value: unknown): boolean {
     return value === true || value === "true" || value === 1 || value === "1"
 }
@@ -64,23 +61,7 @@ function isMetadataValue(value: unknown): boolean {
 const COLUMNS: ColumnDef[] = [
     { key: "media_id", label: "ID", type: "number", width: "80px", sortable: true, filterable: true },
     createUuidColumn(),
-    {
-        key: "media_type",
-        label: "Media Type",
-        type: "text",
-        width: "150px",
-        sortable: true,
-        filterable: true,
-    },
-    {
-        key: "is_metadata",
-        label: "Type",
-        type: "text",
-        width: "150px",
-        sortable: true,
-        filterable: true,
-        renderCell: (value) => formatIsMetadataDisplay(value),
-    },
+    FILE_TYPE_COLUMN,
     { key: "name", label: "Name", type: "text", width: "160px", sortable: true, filterable: true },
     { key: "filename", label: "Filename", type: "text", width: "200px", sortable: true, filterable: true },
     { key: "site_name", label: "Site", type: "text", width: "140px", sortable: true, filterable: true },

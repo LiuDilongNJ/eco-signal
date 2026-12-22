@@ -266,6 +266,7 @@ export interface ColumnDef {
     /** 是否可过滤 */
     filterable?: boolean
     filterOptions?: (string | { label: string, value: string | number })[]
+    filterAllLabel?: string
     filterSearch?: boolean
     /** 可过滤类型 ('dateRange', 'numberRange', or default input) */
     filterType?: "dateRange" | "numberRange"
@@ -1372,7 +1373,7 @@ export function DataPageLayout({
                                             setCurrentPage(1)
                                         }}
                                         options={[
-                                            { value: 'all', label: 'All' },
+                                            { value: "all", label: col.filterAllLabel ?? "All" },
                                             ...col.filterOptions!.map(opt => typeof opt === "string" ? { value: opt, label: opt } : opt)
                                         ]}
                                         filterOption={(input, option) => {

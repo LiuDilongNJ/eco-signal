@@ -7,6 +7,7 @@ import { useState, useCallback, useMemo } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { collectAllPages } from "../headerSelectStep"
+import { MEDIA_TYPE_COLUMN } from "../mediaTypeColumn"
 import { createUuidColumn } from "../uuidColumn"
 import { message } from "@/components/ui"
 import { annotationsApi } from "../../../../../api/endpoints/annotations"
@@ -29,8 +30,11 @@ function buildAnnotationColumns(onOpenModelRun: (modelRunId: number) => void): C
         { key: "annotation_id", label: "ID", type: "number", width: "80px", sortable: true, filterable: true },
         createUuidColumn(),
         { key: "media_name", label: "Media Name", type: "text", width: "180px", sortable: true, filterable: true },
-        { key: "media_type", label: "Media Type", type: "text", width: "150px", sortable: true, filterable: true },
-        { key: "object_type", label: "Object Type", type: "text", width: "130px", sortable: true, filterable: true },
+        MEDIA_TYPE_COLUMN,
+        {
+            key: "object_type", label: "Object Type", type: "text", width: "130px",
+            sortable: true, filterable: true, filterAllLabel: "all", filterOptions: ["organism", "other"],
+        },
         { key: "min_x", label: "Min X", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
         { key: "max_x", label: "Max X", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },
         { key: "min_y", label: "Min Y", type: "number", width: "130px", sortable: true, filterable: true, filterType: "numberRange" },

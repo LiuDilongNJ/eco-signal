@@ -2,6 +2,7 @@ import { useState, useCallback } from "react"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData, TableState } from "../DataPageLayout"
 import { collectAllPages } from "../headerSelectStep"
+import { MEDIA_TYPE_COLUMN } from "../mediaTypeColumn"
 import { message } from "@/components/ui"
 import { reviewsApi, type ReviewsListParams, type ReviewUpdatePayload } from "../../../../../api/endpoints/reviews"
 import { useProjectStore } from "../../../stores/useProjectStore"
@@ -16,7 +17,7 @@ import { rowCan } from "../rowCapabilities"
 const COLUMNS: ColumnDef[] = [
     { key: "annotation_id", label: "Annotation ID", type: "number", width: "160px", sortable: true, filterable: true },
     { key: "media_name", label: "Media Name", type: "text", width: "180px", sortable: true, filterable: true },
-    { key: "media_type", label: "Media Type", type: "text", width: "150px", sortable: true, filterable: true },
+    MEDIA_TYPE_COLUMN,
     { key: "reviewer_name", label: "Reviewer", type: "text", width: "160px", sortable: true, filterable: true },
     {
         key: "status_name",

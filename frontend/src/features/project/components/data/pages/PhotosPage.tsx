@@ -8,6 +8,7 @@ import { downloadFile } from "@/utils/download"
 import { useProjectStore } from "../../../stores/useProjectStore"
 import { DataPageLayout } from "../DataPageLayout"
 import type { ColumnDef, FormFieldDef, RowData } from "../DataPageLayout"
+import { FILE_TYPE_COLUMN } from "../mediaTypeColumn"
 import { createUuidColumn } from "../uuidColumn"
 import { PhotoMediaDrawer } from "../../modals/UploadPhotoDrawer"
 import { BatchEditMediaDrawer, type BatchEditMediaRecord } from "../../modals/BatchEditMediaDrawer"
@@ -32,23 +33,7 @@ import { rowCan, selectionCan } from "../rowCapabilities"
 const COLUMNS: ColumnDef[] = [
     { key: "media_id", label: "ID", type: "number", width: "80px", sortable: true, filterable: true },
     createUuidColumn(),
-    {
-        key: "media_type",
-        label: "Media Type",
-        type: "text",
-        width: "150px",
-        sortable: true,
-        filterable: true,
-    },
-    {
-        key: "is_metadata",
-        label: "Type",
-        type: "text",
-        width: "150px",
-        sortable: true,
-        filterable: true,
-        renderCell: (value) => formatIsMetadataDisplay(value),
-    },
+    FILE_TYPE_COLUMN,
     { key: "name", label: "Name", type: "text", width: "160px", sortable: true, filterable: true },
     { key: "filename", label: "Filename", type: "text", width: "200px", sortable: true, filterable: true },
     { key: "site_name", label: "Site", type: "text", width: "140px", sortable: true, filterable: true },
@@ -68,10 +53,6 @@ const COLUMNS: ColumnDef[] = [
 ]
 
 const FORM_FIELDS: FormFieldDef[] = []
-
-function formatIsMetadataDisplay(isMetadata: unknown): string {
-    return isMetadata === true ? "metadata" : "file"
-}
 
 function isMetadataValue(value: unknown): boolean {
     return value === true || value === "true" || value === 1 || value === "1"
