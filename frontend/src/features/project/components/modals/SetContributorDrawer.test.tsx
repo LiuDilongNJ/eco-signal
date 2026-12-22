@@ -91,18 +91,35 @@ describe("SetContributorDrawer", () => {
         expect(screen.getByLabelText("Contribution Role (Wetland)")).toBeInTheDocument()
     })
 
-    it("keeps the project label and saves without a collection when all collections are selected", async () => {
+    it("shows the current project name and saves without a collection when all collections are selected", async () => {
         useProjectStore.setState({
             currentProjectId: 3,
+            projects: [{ id: 2, name: "Forest" }, { id: 3, name: "River Survey" }],
             currentCollectionId: "",
             collectionOptions: [{ id: "", name: "ALL Collections" }],
         })
         const save = vi.spyOn(usersApi, "setContributorRole").mockResolvedValue({ code: 0, message: "", data: null })
         renderDrawer()
-        expect(screen.getByLabelText("Contribution Role (Project)")).toBeInTheDocument()
+        expect(screen.getByLabelText("Contribution Role (River Survey)")).toBeInTheDocument()
         fireEvent.click(screen.getByRole("button", { name: "Save" }))
         await waitFor(() => expect(save).toHaveBeenCalledWith(7, {
             project_id: 3, collection_id: undefined, contribution_role: "Coordinator",
         }))
+    })
+
+    it("replaces the project ID with the full name when project options arrive for a batch", async () => {
+        useProjectStore.setState({ currentProjectId: "3", currentCollectionId: "all" })
+        const save = vi.spyOn(usersApi, "setContributorRole").mockResolvedValue({ code: 0, message: "", data: null })
+        const onClose = renderDrawer([7, 8])
+        expect(screen.getByLabelText("Contribution Role (Project #3)")).toBeInTheDocument()
+        const name = "Long Project Name ".repeat(5).trim()
+        act(() => useProjectStore.setState({ projects: [{ id: 3, name }] }))
+        fireEvent.mouseDown(screen.getByLabelText(`Contribution Role (${name})`))
+        fireEvent.click(await screen.findByTitle("Coordinator"))
+        fireEvent.click(screen.getByRole("button", { name: "Save" }))
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(save.mock.calls.map(([id, body]) => [id, body.project_id, body.collection_id])).toEqual([
+            [7, 3, undefined], [8, 3, undefined],
+        ])
     })
 })

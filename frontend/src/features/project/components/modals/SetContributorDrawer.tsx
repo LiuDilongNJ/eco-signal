@@ -33,10 +33,11 @@ export function SetContributorDrawer({
 }: SetContributorDrawerProps) {
     const [form] = Form.useForm()
     const isDark = useAppStore((s) => s.effectiveTheme === "dark")
-    const { currentProjectId, currentCollectionId, currentCollection } = useProjectStore()
-    const roleScope = currentCollectionId
+    const { currentProjectId, currentCollectionId, currentCollection, currentProject } = useProjectStore()
+    const collectionId = currentCollectionId && currentCollectionId !== "all" ? Number(currentCollectionId) : undefined
+    const roleScope = collectionId
         ? currentCollection()?.name?.trim() || `Collection #${currentCollectionId}`
-        : "Project"
+        : currentProject()?.name?.trim() || (currentProjectId ? `Project #${currentProjectId}` : "Project")
     const drawerTheme = useAntdBrandConfig(isDark)
     const [saving, setSaving] = useState(false)
     const targetUserIds = useMemo(
@@ -64,7 +65,7 @@ export function SetContributorDrawer({
             setSaving(true)
             const payload = {
                 project_id: Number(currentProjectId),
-                collection_id: currentCollectionId ? Number(currentCollectionId) : undefined,
+                collection_id: collectionId,
                 contribution_role: values.contribution_role
             }
 
@@ -166,7 +167,7 @@ export function SetContributorDrawer({
                             <Select
                                 className="form-drawer-select"
                                 classNames={{ popup: { root: "form-drawer-select-popup" } }}
-                                options={(currentCollectionId ? collectionRoles : projectRoles).map(r => ({ label: r, value: r }))}
+                                options={(collectionId ? collectionRoles : projectRoles).map(r => ({ label: r, value: r }))}
                                 allowClear
                             />
                         </Form.Item>
