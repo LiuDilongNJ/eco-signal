@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { FederationSettingsTab } from "./FederationSettingsTab"
@@ -74,6 +75,17 @@ describe("FederationSettingsTab", () => {
         await waitFor(() => expect(updateSettings).toHaveBeenCalledOnce())
         const { app_url: _address, ...editable } = baseSettings
         expect(updateSettings).toHaveBeenCalledWith(editable)
+    })
+
+    it("allows copying the read-only App URL", async () => {
+        const user = userEvent.setup()
+        render(<FederationSettingsTab />)
+        const address = await screen.findByDisplayValue(baseSettings.app_url)
+        expect(address).toBeEnabled()
+        await user.click(address)
+        await user.keyboard("{Control>}a{/Control}")
+        await user.copy()
+        expect(await navigator.clipboard.readText()).toBe(baseSettings.app_url)
     })
 
     it("explains child registration on Save focus", async () => {

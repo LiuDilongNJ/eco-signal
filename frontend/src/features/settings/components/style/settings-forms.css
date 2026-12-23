@@ -271,7 +271,7 @@
     background-position: right 12px center;
 }
 
-.settings-form__input:hover:not(:disabled):not(.settings-form__input--error),
+.settings-form__input:read-write:hover:not(.settings-form__input--error),
 .settings-form__select:hover:not(:disabled):not(.settings-form__select--error) {
     background: var(--bg-surface);
     border-color: var(--brand);
@@ -292,6 +292,12 @@
 .settings-form__input:disabled {
     opacity: 0.6;
     cursor: not-allowed;
+}
+
+.settings-form__input[readonly] {
+    background-color: color-mix(in srgb, var(--bg-surface-secondary), var(--text-muted) 16%);
+    color: color-mix(in srgb, var(--text-main), var(--text-muted) 32%);
+    cursor: text;
 }
 
 .settings-form__input--mono {
